@@ -7,8 +7,18 @@
 struct il_output;
 struct il_server;
 
+enum il_hud_action {
+	IL_HUD_NONE = 0,
+	IL_HUD_NEW_TERM,
+	IL_HUD_HOME,
+	IL_HUD_LOCK_TOGGLE,
+};
+
 /* Compute screen-space bounding box of the corner minimap HUD. */
 struct wlr_box il_render_minimap_box(int vp_w, int vp_h);
+
+/* Hit-test touch-friendly quick action buttons on the HUD. */
+enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy);
 
 /*
  * Map a screen point inside the minimap HUD to the corresponding world-space

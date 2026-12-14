@@ -12,6 +12,8 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 
+#include "xdg-shell-protocol.h"
+
 struct wlr_surface *il_view_surface(const struct il_view *view)
 {
 	if (!view || !view->xdg_toplevel || !view->xdg_toplevel->base) {
@@ -169,9 +171,12 @@ static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 
 	if (xdg_surface->initial_commit) {
 		wlr_xdg_toplevel_set_size(view->xdg_toplevel, 0, 0);
-		wlr_xdg_toplevel_set_wm_capabilities(view->xdg_toplevel,
-				WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
-				WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
+		if (xdg_surface->client && xdg_surface->client->shell &&
+		    xdg_surface->client->shell->version >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
+			wlr_xdg_toplevel_set_wm_capabilities(view->xdg_toplevel,
+					WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
+					WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
+		}
 		return;
 	}
 
@@ -371,7 +376,7 @@ static void on_new_xdg_popup(struct wl_listener *listener, void *data)
 
 void il_xdg_shell_init(struct il_server *server)
 {
-	server->xdg_shell = wlr_xdg_shell_create(server->wl_display, 3);
+	server->xdg_shell = wlr_xdg_shell_create(server->wl_display, 5);
 	wlr_xdg_decoration_manager_v1_create(server->wl_display);
 
 	server->new_xdg_toplevel.notify = on_new_xdg_toplevel;

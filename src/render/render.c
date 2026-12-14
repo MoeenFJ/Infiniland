@@ -20,6 +20,10 @@
 #define MINIMAP_H 112
 #define MINIMAP_MARGIN 16
 
+#define HUD_BTN_SIZE 44
+#define HUD_BTN_GAP 10
+#define HUD_MARGIN 16
+
 static struct wlr_box to_buffer_box(struct wlr_output *output,
 		double lx, double ly, double lw, double lh)
 {
@@ -66,6 +70,34 @@ struct wlr_box il_render_minimap_box(int vp_w, int vp_h)
 		.width = MINIMAP_W,
 		.height = MINIMAP_H,
 	};
+}
+
+static struct wlr_box hud_button_box(int vp_h, int index)
+{
+	return (struct wlr_box){
+		.x = HUD_MARGIN + index * (HUD_BTN_SIZE + HUD_BTN_GAP),
+		.y = vp_h - HUD_BTN_SIZE - HUD_MARGIN,
+		.width = HUD_BTN_SIZE,
+		.height = HUD_BTN_SIZE,
+	};
+}
+
+enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy)
+{
+	(void)vp_w;
+	const enum il_hud_action actions[3] = {
+		IL_HUD_NEW_TERM,
+		IL_HUD_HOME,
+		IL_HUD_LOCK_TOGGLE,
+	};
+	for (int i = 0; i < 3; i++) {
+		struct wlr_box b = hud_button_box(vp_h, i);
+		if (sx >= b.x && sx <= b.x + b.width &&
+		    sy >= b.y && sy <= b.y + b.height) {
+			return actions[i];
+		}
+	}
+	return IL_HUD_NONE;
 }
 
 static void compute_minimap_bounds(struct il_server *server, int vp_w, int vp_h,
@@ -396,6 +428,58 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 			(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
 }
 
+static void render_hud_buttons(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	if (vp_w < 320 || vp_h < 180) {
+		return;
+	}
+	const struct il_canvas *c = &output->server->canvas;
+	const struct wlr_render_color bg = {0.07f, 0.09f, 0.13f, 0.86f};
+	const struct wlr_render_color border = {0.28f, 0.34f, 0.45f, 0.85f};
+	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
+
+	for (int i = 0; i < 3; i++) {
+		struct wlr_box b = hud_button_box(vp_h, i);
+		struct wlr_render_color bc = (i == 2 && c->locked)
+			? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f}
+			: border;
+
+		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, bg);
+		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, 1.5, bc);
+		add_logical_rect(pass, output->wlr_output, b.x, b.y + b.height - 1.5, b.width, 1.5, bc);
+		add_logical_rect(pass, output->wlr_output, b.x, b.y, 1.5, b.height, bc);
+		add_logical_rect(pass, output->wlr_output, b.x + b.width - 1.5, b.y, 1.5, b.height, bc);
+
+		double cx = b.x + b.width * 0.5;
+		double cy = b.y + b.height * 0.5;
+		if (i == 0) {
+			/* "+" icon: launch terminal */
+			add_logical_rect(pass, output->wlr_output, cx - 9.0, cy - 1.5, 18.0, 3.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx - 1.5, cy - 9.0, 3.0, 18.0, fg);
+		} else if (i == 1) {
+			/* Crosshair / home icon: fly to origin (0,0) */
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 8.0, 16.0, 2.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 16.0, 2.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 8.0, 2.0, 16.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx + 6.0, cy - 8.0, 2.0, 16.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx - 2.0, cy - 2.0, 4.0, 4.0,
+					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+		} else {
+			/* Lock icon: toggle canvas pan/zoom lock */
+			struct wlr_render_color lc = c->locked
+				? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 1.0f}
+				: fg;
+			add_logical_rect(pass, output->wlr_output, cx - 5.0, cy - 9.0, 10.0, 2.0, lc);
+			add_logical_rect(pass, output->wlr_output, cx - 5.0, cy - 9.0, 2.0, 7.0, lc);
+			if (c->locked) {
+				add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 9.0, 2.0, 7.0, lc);
+			}
+			add_logical_rect(pass, output->wlr_output, cx - 7.0, cy - 2.0, 14.0, 10.0, lc);
+		}
+	}
+}
+
 void il_render_output(struct il_output *output)
 {
 	struct wlr_output *wlr_output = output->wlr_output;
@@ -422,6 +506,7 @@ void il_render_output(struct il_output *output)
 	render_layer_range(pass, output, vp_w, vp_h, 0, 1, &now);
 	render_views(pass, output, vp_w, vp_h, &now);
 	render_minimap_hud(pass, output, vp_w, vp_h);
+	render_hud_buttons(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 
 	wlr_render_pass_submit(pass);

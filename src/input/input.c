@@ -33,6 +33,25 @@ static void spawn_cmd(const char *cmd)
 	}
 }
 
+static bool trigger_hud_action(struct il_server *server, enum il_hud_action action)
+{
+	switch (action) {
+	case IL_HUD_NEW_TERM:
+		spawn_cmd("foot");
+		return true;
+	case IL_HUD_HOME:
+		il_canvas_fly_to(&server->canvas, 0.0, 0.0, 1.0);
+		il_outputs_damage_all(server);
+		return true;
+	case IL_HUD_LOCK_TOGGLE:
+		server->canvas.locked = !server->canvas.locked;
+		il_outputs_damage_all(server);
+		return true;
+	default:
+		return false;
+	}
+}
+
 static bool primary_viewport(struct il_server *server, int *vp_w, int *vp_h)
 {
 	struct il_output *output = il_output_primary(server);
@@ -350,6 +369,10 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 
 	double jump_wx, jump_wy;
 	if (ev->button == BTN_LEFT &&
+	    trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
+		return;
+	}
+	if (ev->button == BTN_LEFT &&
 	    il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
 		il_canvas_fly_to(&server->canvas, jump_wx, jump_wy, server->canvas.zoom);
 		il_outputs_damage_all(server);
@@ -485,6 +508,11 @@ static void on_touch_down(struct wl_listener *listener, void *data)
 	}
 
 	/* Single-finger touch down */
+	if (trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
+		input->touch_mode = IL_TOUCH_IDLE;
+		input->tap_candidate = false;
+		return;
+	}
 	double jump_wx, jump_wy;
 	if (il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
 		input->touch_mode = IL_TOUCH_MINIMAP;
