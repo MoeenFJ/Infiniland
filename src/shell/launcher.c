@@ -3,8 +3,11 @@
 #include "infiniland/output.h"
 #include "infiniland/server.h"
 
+#include <cairo/cairo.h>
 #include <ctype.h>
 #include <dirent.h>
+#include <drm_fourcc.h>
+#include <librsvg/rsvg.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,9 +15,12 @@
 #include <strings.h>
 #include <unistd.h>
 #include <wlr/render/pass.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/box.h>
 #include <wlr/util/transform.h>
+
+#define LAUNCHER_ICON_PX 64
 
 static struct wlr_box launcher_to_buf(struct wlr_output *output,
 		double lx, double ly, double lw, double lh)
@@ -93,6 +99,53 @@ static void color_from_name(const char *name, float *r, float *g, float *b)
 	*b = palette[idx][2];
 }
 
+static bool semicolon_list_contains(const char *list, const char *token)
+{
+	size_t tlen = strlen(token);
+	const char *p = list;
+	while (*p) {
+		const char *semi = strchr(p, ';');
+		size_t len = semi ? (size_t)(semi - p) : strlen(p);
+		if (len == tlen && strncmp(p, token, len) == 0) {
+			return true;
+		}
+		if (!semi) break;
+		p = semi + 1;
+	}
+	return false;
+}
+
+static bool try_exec_exists(const char *exe)
+{
+	if (!exe || exe[0] == '\0') {
+		return true;
+	}
+	if (strchr(exe, '/')) {
+		return access(exe, X_OK) == 0;
+	}
+	const char *path_env = getenv("PATH");
+	if (!path_env) {
+		return true;
+	}
+	char buf[512];
+	const char *p = path_env;
+	while (*p) {
+		const char *colon = strchr(p, ':');
+		size_t dlen = colon ? (size_t)(colon - p) : strlen(p);
+		if (dlen > 0 && dlen + strlen(exe) + 2 < sizeof(buf)) {
+			memcpy(buf, p, dlen);
+			buf[dlen] = '/';
+			snprintf(buf + dlen + 1, sizeof(buf) - dlen - 1, "%s", exe);
+			if (access(buf, X_OK) == 0) {
+				return true;
+			}
+		}
+		if (!colon) break;
+		p = colon + 1;
+	}
+	return false;
+}
+
 static void parse_desktop_file(struct il_launcher *launcher, const char *path)
 {
 	if (launcher->count >= IL_LAUNCHER_MAX_APPS) {
@@ -109,6 +162,10 @@ static void parse_desktop_file(struct il_launcher *launcher, const char *path)
 	bool terminal = false;
 	char name[64] = {0};
 	char raw_exec[256] = {0};
+	char icon[128] = {0};
+	char only_show_in[128] = {0};
+	char not_show_in[128] = {0};
+	char try_exec[128] = {0};
 
 	char line[512];
 	while (fgets(line, sizeof(line), fp)) {
@@ -139,11 +196,29 @@ static void parse_desktop_file(struct il_launcher *launcher, const char *path)
 			snprintf(name, sizeof(name), "%.63s", line + 5);
 		} else if (strncmp(line, "Exec=", 5) == 0 && raw_exec[0] == '\0') {
 			snprintf(raw_exec, sizeof(raw_exec), "%.255s", line + 5);
+		} else if (strncmp(line, "Icon=", 5) == 0 && icon[0] == '\0') {
+			snprintf(icon, sizeof(icon), "%.127s", line + 5);
+		} else if (strncmp(line, "OnlyShowIn=", 11) == 0) {
+			snprintf(only_show_in, sizeof(only_show_in), "%.127s", line + 11);
+		} else if (strncmp(line, "NotShowIn=", 10) == 0) {
+			snprintf(not_show_in, sizeof(not_show_in), "%.127s", line + 10);
+		} else if (strncmp(line, "TryExec=", 8) == 0) {
+			snprintf(try_exec, sizeof(try_exec), "%.127s", line + 8);
 		}
 	}
 	fclose(fp);
 
 	if (!is_app || hidden || name[0] == '\0' || raw_exec[0] == '\0') {
+		return;
+	}
+	/* Match GNOME Shell app grid visibility rules */
+	if (only_show_in[0] != '\0' && !semicolon_list_contains(only_show_in, "GNOME")) {
+		return;
+	}
+	if (not_show_in[0] != '\0' && semicolon_list_contains(not_show_in, "GNOME")) {
+		return;
+	}
+	if (!try_exec_exists(try_exec)) {
 		return;
 	}
 
@@ -154,8 +229,10 @@ static void parse_desktop_file(struct il_launcher *launcher, const char *path)
 	}
 
 	struct il_app_entry *e = &launcher->entries[launcher->count++];
+	memset(e, 0, sizeof(*e));
 	snprintf(e->name, sizeof(e->name), "%s", name);
 	strip_exec_placeholders(raw_exec, e->exec_cmd, sizeof(e->exec_cmd));
+	snprintf(e->icon_name, sizeof(e->icon_name), "%s", icon);
 	e->terminal = terminal;
 	color_from_name(e->name, &e->r, &e->g, &e->b);
 }
@@ -186,8 +263,141 @@ static int cmp_app_entry(const void *a, const void *b)
 	return strcasecmp(ea->name, eb->name);
 }
 
+static bool find_icon_file(const char *icon_name, char *out_path, size_t sz)
+{
+	if (!icon_name || icon_name[0] == '\0') {
+		return false;
+	}
+	if (icon_name[0] == '/') {
+		if (access(icon_name, R_OK) == 0) {
+			snprintf(out_path, sz, "%s", icon_name);
+			return true;
+		}
+		return false;
+	}
+
+	static const char *sizes[] = {
+		"128x128", "192x192", "96x96", "64x64", "48x48", "scalable", "256x256", "32x32"
+	};
+	static const char *cats[] = {
+		"apps", "places", "mimetypes", "devices", "categories", "actions"
+	};
+	static const char *exts[] = { "png", "svg" };
+
+	const char *home = getenv("HOME");
+	char base_dirs[4][256];
+	int nbases = 0;
+	if (home) {
+		snprintf(base_dirs[nbases++], 256, "%s/.local/share/icons/hicolor", home);
+	}
+	snprintf(base_dirs[nbases++], 256, "/usr/share/icons/hicolor");
+	snprintf(base_dirs[nbases++], 256, "/usr/share/icons/Adwaita");
+
+	for (int b = 0; b < nbases; b++) {
+		for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+			for (size_t c = 0; c < sizeof(cats) / sizeof(cats[0]); c++) {
+				for (size_t e = 0; e < sizeof(exts) / sizeof(exts[0]); e++) {
+					snprintf(out_path, sz, "%.255s/%.31s/%.31s/%.127s.%.7s",
+							base_dirs[b], sizes[s], cats[c], icon_name, exts[e]);
+					if (access(out_path, R_OK) == 0) {
+						return true;
+					}
+				}
+			}
+		}
+	}
+
+	for (size_t e = 0; e < sizeof(exts) / sizeof(exts[0]); e++) {
+		snprintf(out_path, sz, "/usr/share/pixmaps/%s.%s", icon_name, exts[e]);
+		if (access(out_path, R_OK) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool has_suffix_ci(const char *s, const char *suf)
+{
+	size_t sl = strlen(s), ul = strlen(suf);
+	if (sl < ul) return false;
+	return strcasecmp(s + sl - ul, suf) == 0;
+}
+
+static struct wlr_texture *load_icon_texture(struct il_server *server, const char *icon_name)
+{
+	char path[1024];
+	if (!find_icon_file(icon_name, path, sizeof(path))) {
+		return NULL;
+	}
+
+	cairo_surface_t *dst = cairo_image_surface_create(
+			CAIRO_FORMAT_ARGB32, LAUNCHER_ICON_PX, LAUNCHER_ICON_PX);
+	if (cairo_surface_status(dst) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(dst);
+		return NULL;
+	}
+	cairo_t *cr = cairo_create(dst);
+	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+	bool rendered = false;
+	if (has_suffix_ci(path, ".svg") || has_suffix_ci(path, ".svgz")) {
+		GError *err = NULL;
+		RsvgHandle *handle = rsvg_handle_new_from_file(path, &err);
+		if (handle) {
+			RsvgRectangle vp = {0, 0, LAUNCHER_ICON_PX, LAUNCHER_ICON_PX};
+			rendered = rsvg_handle_render_document(handle, cr, &vp, &err);
+			g_object_unref(handle);
+		}
+		if (err) g_error_free(err);
+	} else {
+		cairo_surface_t *png = cairo_image_surface_create_from_png(path);
+		if (cairo_surface_status(png) == CAIRO_STATUS_SUCCESS) {
+			int pw = cairo_image_surface_get_width(png);
+			int ph = cairo_image_surface_get_height(png);
+			if (pw > 0 && ph > 0) {
+				cairo_scale(cr, (double)LAUNCHER_ICON_PX / pw,
+						(double)LAUNCHER_ICON_PX / ph);
+				cairo_set_source_surface(cr, png, 0, 0);
+				cairo_paint(cr);
+				rendered = true;
+			}
+		}
+		cairo_surface_destroy(png);
+	}
+
+	cairo_destroy(cr);
+	if (!rendered) {
+		cairo_surface_destroy(dst);
+		return NULL;
+	}
+
+	cairo_surface_flush(dst);
+	unsigned char *pixels = cairo_image_surface_get_data(dst);
+	int stride = cairo_image_surface_get_stride(dst);
+
+	struct wlr_texture *tex = wlr_texture_from_pixels(server->renderer,
+			DRM_FORMAT_ARGB8888, (uint32_t)stride,
+			LAUNCHER_ICON_PX, LAUNCHER_ICON_PX, pixels);
+	cairo_surface_destroy(dst);
+	return tex;
+}
+
+static void clear_textures(struct il_launcher *launcher)
+{
+	for (size_t i = 0; i < launcher->count; i++) {
+		if (launcher->entries[i].icon_tex) {
+			wlr_texture_destroy(launcher->entries[i].icon_tex);
+			launcher->entries[i].icon_tex = NULL;
+		}
+		launcher->entries[i].icon_loaded = false;
+	}
+}
+
 static void refresh_apps(struct il_launcher *launcher)
 {
+	clear_textures(launcher);
 	launcher->count = 0;
 	const char *home = getenv("HOME");
 	if (home) {
@@ -205,27 +415,32 @@ static void refresh_apps(struct il_launcher *launcher)
 static void panel_geometry(int vp_w, int vp_h, struct wlr_box *panel,
 		int *cols, int *tile_w, int *tile_h)
 {
-	int pw = (vp_w > 760) ? 700 : (vp_w - 48);
-	int ph = (vp_h > 620) ? 480 : (vp_h - 110);
-	if (pw < 280) pw = vp_w - 16;
-	if (ph < 220) ph = vp_h - 40;
+	int pw = (vp_w > 860) ? 760 : (vp_w - 48);
+	int ph = (vp_h > 640) ? 520 : (vp_h - 104);
+	if (pw < 300) pw = vp_w - 16;
+	if (ph < 240) ph = vp_h - 40;
 
 	panel->x = (vp_w - pw) / 2;
-	panel->y = (vp_h - ph) / 2 - 12;
+	panel->y = (vp_h - ph) / 2 - 10;
 	if (panel->y < 16) panel->y = 16;
 	panel->width = pw;
 	panel->height = ph;
 
-	*cols = (pw >= 560) ? 3 : 2;
+	*cols = (pw >= 620) ? 5 : ((pw >= 440) ? 4 : 3);
 	int gap = 12;
-	int inner_w = pw - 32;
+	int inner_w = pw - 36;
 	*tile_w = (inner_w - gap * (*cols - 1)) / *cols;
-	*tile_h = 54;
+	*tile_h = 104;
 }
 
 void il_launcher_init(struct il_launcher *launcher)
 {
 	memset(launcher, 0, sizeof(*launcher));
+}
+
+void il_launcher_fini(struct il_launcher *launcher)
+{
+	clear_textures(launcher);
 }
 
 void il_launcher_toggle(struct il_server *server)
@@ -286,14 +501,13 @@ bool il_launcher_handle_tap(struct il_server *server, int vp_w, int vp_h,
 	int cols, tile_w, tile_h;
 	panel_geometry(vp_w, vp_h, &panel, &cols, &tile_w, &tile_h);
 
-	/* Tap outside panel closes launcher */
 	if (sx < panel.x || sx > panel.x + panel.width ||
 	    sy < panel.y || sy > panel.y + panel.height) {
 		il_launcher_close(server);
 		return true;
 	}
 
-	double list_top = (double)(panel.y + 48);
+	double list_top = (double)(panel.y + 52);
 	double list_bot = (double)(panel.y + panel.height - 16);
 	if (sy < list_top || sy > list_bot) {
 		return true;
@@ -303,7 +517,7 @@ bool il_launcher_handle_tap(struct il_server *server, int vp_w, int vp_h,
 	for (size_t i = 0; i < l->count; i++) {
 		int row = (int)(i / (size_t)cols);
 		int col = (int)(i % (size_t)cols);
-		double tx = (double)(panel.x + 16 + col * (tile_w + gap));
+		double tx = (double)(panel.x + 18 + col * (tile_w + gap));
 		double ty = list_top + (double)(row * (tile_h + gap)) - l->scroll_y;
 		if (sx >= tx && sx <= tx + tile_w && sy >= ty && sy <= ty + tile_h) {
 			launch_app_entry(&l->entries[i]);
@@ -318,14 +532,14 @@ bool il_launcher_handle_tap(struct il_server *server, int vp_w, int vp_h,
 void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		int vp_w, int vp_h)
 {
-	struct il_launcher *l = &output->server->launcher;
+	struct il_server *server = output->server;
+	struct il_launcher *l = &server->launcher;
 	if (!l->open) {
 		return;
 	}
 
-	/* Dim backdrop */
 	add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.55f});
+			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.60f});
 
 	struct wlr_box panel;
 	int cols, tile_w, tile_h;
@@ -334,13 +548,12 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	int gap = 12;
 	int rows = (int)((l->count + (size_t)cols - 1) / (size_t)cols);
 	double content_h = (double)(rows * (tile_h + gap));
-	double view_h = (double)(panel.height - 64);
+	double view_h = (double)(panel.height - 68);
 	l->max_scroll_y = fmax(0.0, content_h - view_h);
 	if (l->scroll_y > l->max_scroll_y) {
 		l->scroll_y = l->max_scroll_y;
 	}
 
-	/* Modal panel */
 	add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
 			(struct wlr_render_color){0.08f, 0.10f, 0.14f, 0.96f});
 	struct wlr_render_color pborder = {0.28f, 0.35f, 0.48f, 0.95f};
@@ -350,32 +563,59 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	add_rect(pass, output->wlr_output, panel.x + panel.width - 1.5, panel.y, 1.5, panel.height, pborder);
 
 	il_font_draw(pass, output->wlr_output, "APPLICATIONS",
-			panel.x + 18, panel.y + 16, 2.2, panel.width - 36,
-			(struct wlr_render_color){0.78f, 0.85f, 0.96f, 1.0f});
+			panel.x + 18, panel.y + 18, 2.2, panel.width - 36,
+			(struct wlr_render_color){0.82f, 0.88f, 0.98f, 1.0f});
 
-	double list_top = (double)(panel.y + 48);
+	double list_top = (double)(panel.y + 52);
 	double list_bot = (double)(panel.y + panel.height - 16);
 
 	for (size_t i = 0; i < l->count; i++) {
 		int row = (int)(i / (size_t)cols);
 		int col = (int)(i % (size_t)cols);
-		double tx = (double)(panel.x + 16 + col * (tile_w + gap));
+		double tx = (double)(panel.x + 18 + col * (tile_w + gap));
 		double ty = list_top + (double)(row * (tile_h + gap)) - l->scroll_y;
 
-		if (ty + tile_h < list_top || ty > list_bot) {
+		if (ty < list_top - 4.0 || ty + tile_h > list_bot + 4.0) {
 			continue;
 		}
-		if (ty < list_top) continue;
-		if (ty + tile_h > list_bot + 4.0) continue;
 
-		const struct il_app_entry *e = &l->entries[i];
+		struct il_app_entry *e = &l->entries[i];
+		if (!e->icon_loaded) {
+			e->icon_loaded = true;
+			e->icon_tex = load_icon_texture(server, e->icon_name);
+		}
+
+		/* Subtle GNOME-like tile card */
 		add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h,
-				(struct wlr_render_color){0.13f, 0.16f, 0.22f, 0.95f});
-		add_rect(pass, output->wlr_output, tx, ty, 5.0, tile_h,
-				(struct wlr_render_color){e->r, e->g, e->b, 0.95f});
+				(struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.82f});
 
-		il_font_draw(pass, output->wlr_output, e->name,
-				tx + 14.0, ty + 20.0, 2.0, (double)tile_w - 22.0,
+		const double icon_draw = 52.0;
+		double ix = tx + ((double)tile_w - icon_draw) * 0.5;
+		double iy = ty + 10.0;
+		if (e->icon_tex) {
+			wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+				.texture = e->icon_tex,
+				.dst_box = launcher_to_buf(output->wlr_output, ix, iy, icon_draw, icon_draw),
+				.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+			});
+		} else {
+			/* Fallback colored icon badge with initial */
+			add_rect(pass, output->wlr_output, ix, iy, icon_draw, icon_draw,
+					(struct wlr_render_color){e->r * 0.85f, e->g * 0.85f, e->b * 0.85f, 0.95f});
+			char initial[2] = { e->name[0], '\0' };
+			il_font_draw(pass, output->wlr_output, initial,
+					ix + 19.0, iy + 14.0, 3.2, 24.0,
+					(struct wlr_render_color){1.0f, 1.0f, 1.0f, 1.0f});
+		}
+
+		/* Truncated centered label under icon */
+		char lbl[16];
+		snprintf(lbl, sizeof(lbl), "%.14s", e->name);
+		double fpx = 1.5;
+		double tw = il_font_measure_width(lbl, fpx);
+		double lx = tx + fmax(6.0, ((double)tile_w - tw) * 0.5);
+		il_font_draw(pass, output->wlr_output, lbl,
+				lx, ty + 74.0, fpx, (double)tile_w - 12.0,
 				(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
 	}
 }

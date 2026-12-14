@@ -13,6 +13,8 @@ PKGS=(
     glibc
     linux-api-headers
     gcc-libs
+    libstdc++
+    libgcc
     wlroots0.20
     wayland
     wayland-protocols
@@ -48,6 +50,32 @@ PKGS=(
     zstd
     xz
     lua
+    cairo
+    librsvg
+    gdk-pixbuf2
+    libpng
+    pango
+    harfbuzz
+    freetype2
+    fontconfig
+    fribidi
+    graphite
+    brotli
+    bzip2
+    dav1d
+    glycin
+    icu
+    libdatrie
+    libseccomp
+    libsysprof-capture
+    libthai
+    libx11
+    libxext
+    libxft
+    libxml2
+    libxrender
+    util-linux-libs
+    shared-mime-info
 )
 
 echo "[infiniland] Preparing aarch64 sysroot at: $SYSROOT"

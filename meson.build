@@ -27,6 +27,10 @@ wayland_protos_dep = dependency('wayland-protocols')
 xkbcommon_dep = dependency('xkbcommon')
 pixman_dep = dependency('pixman-1')
 libinput_dep = dependency('libinput')
+libdrm_dep = dependency('libdrm')
+systemd_dep = dependency('libsystemd')
+cairo_dep = dependency('cairo')
+rsvg_dep = dependency('librsvg-2.0')
 math_dep = cc.find_library('m', required: false)
 
 wayland_scanner = find_program('wayland-scanner')
@@ -53,6 +57,7 @@ inc = include_directories('include')
 sources = files(
   'src/main.c',
   'src/core/server.c',
+  'src/core/system.c',
   'src/canvas/canvas.c',
   'src/shell/view.c',
   'src/shell/layer.c',
@@ -62,6 +67,7 @@ sources = files(
   'src/render/font.c',
   'src/render/render.c',
   'src/input/input.c',
+  'src/input/osk.c',
   'src/input/text_input.c',
 )
 
@@ -75,6 +81,10 @@ executable(
     xkbcommon_dep,
     pixman_dep,
     libinput_dep,
+    libdrm_dep,
+    systemd_dep,
+    cairo_dep,
+    rsvg_dep,
     math_dep,
   ],
   install: true,

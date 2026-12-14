@@ -2,10 +2,12 @@
 #include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/system.h"
 #include "infiniland/text_input.h"
 #include "infiniland/view.h"
 
@@ -14,6 +16,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <wlr/backend.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
@@ -253,11 +256,19 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 	bool handled = false;
 	uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		if (server->launcher.open || server->power_panel.open) {
+		for (int i = 0; i < nsyms; i++) {
+			if (syms[i] == XKB_KEY_XF86PowerOff) {
+				il_system_suspend(server);
+				handled = true;
+				break;
+			}
+		}
+		if (!handled && (server->launcher.open || server->power_panel.open || server->osk.open)) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
 					il_launcher_close(server);
 					il_power_panel_close(server);
+					il_osk_builtin_close(server);
 					handled = true;
 					break;
 				}
@@ -343,6 +354,73 @@ static struct wlr_surface *hit_test_screen_surface(struct il_server *server,
 	return surface;
 }
 
+static bool is_resize_hit(enum il_chrome_hit hit)
+{
+	return hit == IL_CHROME_RESIZE_TL || hit == IL_CHROME_RESIZE_TR ||
+	       hit == IL_CHROME_RESIZE_BL || hit == IL_CHROME_RESIZE_BR;
+}
+
+static void begin_view_resize(struct il_input *input, struct il_view *view,
+		enum il_chrome_hit corner, double wx, double wy)
+{
+	double vx, vy, vw, vh;
+	il_view_get_world_box(view, &vx, &vy, &vw, &vh);
+
+	input->resize_corner = corner;
+	input->grab_wx = wx;
+	input->grab_wy = wy;
+	input->grab_geobox.x = (int)llround(view->wx);
+	input->grab_geobox.y = (int)llround(view->wy);
+	input->grab_geobox.width = (int)llround(vw);
+	input->grab_geobox.height = (int)llround(vh);
+
+	view->pin_right = (corner == IL_CHROME_RESIZE_TL || corner == IL_CHROME_RESIZE_BL);
+	view->pin_bottom = (corner == IL_CHROME_RESIZE_TL || corner == IL_CHROME_RESIZE_TR);
+	view->pinned_right_wx = vx + vw;
+	view->pinned_bottom_wy = vy + vh;
+}
+
+static void apply_view_resize(struct il_input *input, struct il_view *view,
+		double cur_wx, double cur_wy)
+{
+	double dx = cur_wx - input->grab_wx;
+	double dy = cur_wy - input->grab_wy;
+	int new_w = input->grab_geobox.width;
+	int new_h = input->grab_geobox.height;
+
+	if (input->resize_corner == IL_CHROME_RESIZE_TL ||
+	    input->resize_corner == IL_CHROME_RESIZE_BL) {
+		new_w -= (int)llround(dx);
+	} else {
+		new_w += (int)llround(dx);
+	}
+
+	if (input->resize_corner == IL_CHROME_RESIZE_TL ||
+	    input->resize_corner == IL_CHROME_RESIZE_TR) {
+		new_h -= (int)llround(dy);
+	} else {
+		new_h += (int)llround(dy);
+	}
+
+	if (new_w < 180) new_w = 180;
+	if (new_h < 120) new_h = 120;
+	wlr_xdg_toplevel_set_size(view->xdg_toplevel, new_w, new_h);
+}
+
+static void end_view_resize(struct il_view *view)
+{
+	if (view) {
+		view->pin_right = false;
+		view->pin_bottom = false;
+	}
+}
+
+static bool hud_controls_visible(const struct il_server *server)
+{
+	return (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
+	       server->launcher.open || server->power_panel.open;
+}
+
 static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 {
 	struct il_input *input = &server->input;
@@ -373,18 +451,12 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 	il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
 
 	if (input->cursor_mode == IL_CURSOR_MOVE_VIEW && input->grabbed_view) {
-		il_view_move_world(input->grabbed_view, wx - input->grab_wx, wy - input->grab_wy);
+		il_view_move_snapped(input->grabbed_view, wx - input->grab_wx, wy - input->grab_wy);
 		return;
 	}
 
 	if (input->cursor_mode == IL_CURSOR_RESIZE_VIEW && input->grabbed_view) {
-		double dx = wx - input->grab_wx;
-		double dy = wy - input->grab_wy;
-		int new_w = input->grab_geobox.width + (int)llround(dx);
-		int new_h = input->grab_geobox.height + (int)llround(dy);
-		if (new_w < 160) new_w = 160;
-		if (new_h < 120) new_h = 120;
-		wlr_xdg_toplevel_set_size(input->grabbed_view->xdg_toplevel, new_w, new_h);
+		apply_view_resize(input, input->grabbed_view, wx, wy);
 		return;
 	}
 
@@ -430,8 +502,16 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (input->cursor_mode != IL_CURSOR_PASSTHROUGH) {
 			bool was_pan = (input->cursor_mode == IL_CURSOR_PAN_CANVAS);
+			bool was_move = (input->cursor_mode == IL_CURSOR_MOVE_VIEW);
+			bool was_resize = (input->cursor_mode == IL_CURSOR_RESIZE_VIEW);
+			if (was_resize) {
+				end_view_resize(input->grabbed_view);
+			}
 			input->cursor_mode = IL_CURSOR_PASSTHROUGH;
 			input->grabbed_view = NULL;
+			if (was_move) {
+				il_view_clear_snap_guides(server);
+			}
 			if (was_pan) {
 				il_view_snap_magnetic(server);
 			}
@@ -448,8 +528,12 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	if (ev->button == BTN_LEFT && server->osk.open &&
+	    il_osk_handle_click(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
+		return;
+	}
 	double jump_wx, jump_wy;
-	if (ev->button == BTN_LEFT &&
+	if (ev->button == BTN_LEFT && hud_controls_visible(server) &&
 	    trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
 		return;
 	}
@@ -461,7 +545,7 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	    il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
-	if (ev->button == BTN_LEFT &&
+	if (ev->button == BTN_LEFT && hud_controls_visible(server) &&
 	    il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
 		il_canvas_fly_to(&server->canvas, jump_wx, jump_wy, server->canvas.zoom);
 		il_outputs_damage_all(server);
@@ -501,15 +585,10 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 			input->grab_wy = wy - view->wy;
 			return;
 		}
-		if (ev->button == BTN_LEFT && hit == IL_CHROME_RESIZE_BR) {
+		if (ev->button == BTN_LEFT && is_resize_hit(hit)) {
 			input->grabbed_view = view;
 			input->cursor_mode = IL_CURSOR_RESIZE_VIEW;
-			input->grab_wx = wx;
-			input->grab_wy = wy;
-			input->grab_geobox.x = (int)llround(view->wx);
-			input->grab_geobox.y = (int)llround(view->wy);
-			input->grab_geobox.width = view->width;
-			input->grab_geobox.height = view->height;
+			begin_view_resize(input, view, hit, wx, wy);
 			return;
 		}
 		if (surface) {
@@ -622,7 +701,14 @@ static void on_touch_down(struct wl_listener *listener, void *data)
 	}
 
 	/* Single-finger touch down */
-	if (trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
+	if (server->osk.open &&
+	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
+		input->touch_mode = IL_TOUCH_OSK;
+		input->tap_candidate = false;
+		return;
+	}
+	if (hud_controls_visible(server) &&
+	    trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
 		input->touch_mode = IL_TOUCH_IDLE;
 		input->tap_candidate = false;
 		return;
@@ -638,7 +724,8 @@ static void on_touch_down(struct wl_listener *listener, void *data)
 		return;
 	}
 	double jump_wx, jump_wy;
-	if (il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
+	if (hud_controls_visible(server) &&
+	    il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
 		input->touch_mode = IL_TOUCH_MINIMAP;
 		il_canvas_fly_to(&server->canvas, jump_wx, jump_wy, server->canvas.zoom);
 		il_outputs_damage_all(server);
@@ -687,15 +774,13 @@ static void on_touch_down(struct wl_listener *listener, void *data)
 			input->touch_grabbed_view = view;
 			input->touch_view_offset_wx = view->wx - wx;
 			input->touch_view_offset_wy = view->wy - wy;
+			input->tap_candidate = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN);
 			return;
 		}
-		if (hit == IL_CHROME_RESIZE_BR) {
+		if (is_resize_hit(hit)) {
 			input->touch_mode = IL_TOUCH_VIEW_RESIZE;
 			input->touch_grabbed_view = view;
-			input->grab_wx = wx;
-			input->grab_wy = wy;
-			input->grab_geobox.width = view->width;
-			input->grab_geobox.height = view->height;
+			begin_view_resize(input, view, hit, wx, wy);
 			return;
 		}
 		if (surface) {
@@ -884,7 +969,14 @@ static void on_touch_motion(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	if (input->touch_mode == IL_TOUCH_OSK) {
+		return;
+	}
+
 	if (input->touch_mode == IL_TOUCH_VIEW_MOVE && input->touch_grabbed_view) {
+		if (hypot(slot->cur_sx - slot->start_sx, slot->cur_sy - slot->start_sy) > 12.0) {
+			input->tap_candidate = false;
+		}
 		struct il_touch_slot *slots[IL_MAX_TOUCH_POINTS];
 		int n = collect_active_slots(input, slots);
 		double cx = 0.0, cy = 0.0;
@@ -897,7 +989,7 @@ static void on_touch_motion(struct wl_listener *listener, void *data)
 
 		double wx, wy;
 		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, cx, cy, &wx, &wy);
-		il_view_move_world(input->touch_grabbed_view,
+		il_view_move_snapped(input->touch_grabbed_view,
 				wx + input->touch_view_offset_wx,
 				wy + input->touch_view_offset_wy);
 		return;
@@ -906,11 +998,7 @@ static void on_touch_motion(struct wl_listener *listener, void *data)
 	if (input->touch_mode == IL_TOUCH_VIEW_RESIZE && input->touch_grabbed_view) {
 		double wx, wy;
 		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
-		int new_w = input->grab_geobox.width + (int)llround(wx - input->grab_wx);
-		int new_h = input->grab_geobox.height + (int)llround(wy - input->grab_wy);
-		if (new_w < 180) new_w = 180;
-		if (new_h < 120) new_h = 120;
-		wlr_xdg_toplevel_set_size(input->touch_grabbed_view->xdg_toplevel, new_w, new_h);
+		apply_view_resize(input, input->touch_grabbed_view, wx, wy);
 	}
 }
 
@@ -931,7 +1019,28 @@ static void on_touch_up(struct wl_listener *listener, void *data)
 	free_touch_slot(input, ev->touch_id);
 
 	if (input->touch_count == 0) {
-		if (input->touch_mode == IL_TOUCH_LAUNCHER && input->tap_candidate) {
+		if (input->touch_mode == IL_TOUCH_OSK) {
+			il_osk_handle_touch_up(server, ev->time_msec);
+		} else if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
+			il_view_clear_snap_guides(server);
+			if (input->tap_candidate && input->touch_grabbed_view) {
+				uint32_t gap = ev->time_msec - input->last_view_tap_msec;
+				if (gap < 350 && input->last_view_tap_ptr == input->touch_grabbed_view) {
+					double vx, vy, vw, vh;
+					il_view_get_world_box(input->touch_grabbed_view, &vx, &vy, &vw, &vh);
+					il_canvas_fly_to(&server->canvas,
+							vx + vw * 0.5, vy + vh * 0.5, 1.0);
+					il_outputs_damage_all(server);
+					input->last_view_tap_msec = 0;
+					input->last_view_tap_ptr = NULL;
+				} else {
+					input->last_view_tap_msec = ev->time_msec;
+					input->last_view_tap_ptr = input->touch_grabbed_view;
+				}
+			}
+		} else if (input->touch_mode == IL_TOUCH_VIEW_RESIZE) {
+			end_view_resize(input->touch_grabbed_view);
+		} else if (input->touch_mode == IL_TOUCH_LAUNCHER && input->tap_candidate) {
 			int vp_w = 1280, vp_h = 800;
 			primary_viewport(server, &vp_w, &vp_h);
 			il_launcher_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
@@ -1280,11 +1389,29 @@ void il_input_init(struct il_server *server)
 
 	input->start_drag.notify = on_start_drag;
 	wl_signal_add(&server->seat->events.start_drag, &input->start_drag);
+
+	/* Initialize fallback virtual keyboard so built-in OSK works without physical keyboard */
+	static const struct wlr_keyboard_impl fallback_kb_impl = {0};
+	wlr_keyboard_init(&input->fallback_kb, &fallback_kb_impl, "infiniland-osk");
+	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, NULL,
+			XKB_KEYMAP_COMPILE_NO_FLAGS);
+	wlr_keyboard_set_keymap(&input->fallback_kb, keymap);
+	xkb_keymap_unref(keymap);
+	xkb_context_unref(ctx);
+	wlr_seat_set_keyboard(server->seat, &input->fallback_kb);
+	wlr_seat_set_capabilities(server->seat,
+			WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_TOUCH | WL_SEAT_CAPABILITY_KEYBOARD);
+	input->fallback_kb_ready = true;
 }
 
 void il_input_fini(struct il_server *server)
 {
 	struct il_input *input = &server->input;
+	if (input->fallback_kb_ready) {
+		wlr_keyboard_finish(&input->fallback_kb);
+		input->fallback_kb_ready = false;
+	}
 	if (input->scroll_snap_timer) {
 		wl_event_source_remove(input->scroll_snap_timer);
 		input->scroll_snap_timer = NULL;

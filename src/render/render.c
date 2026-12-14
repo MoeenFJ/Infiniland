@@ -3,13 +3,16 @@
 #include "infiniland/font.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/server.h"
+#include "infiniland/system.h"
 #include "infiniland/text_input.h"
 #include "infiniland/view.h"
 
 #include <math.h>
+#include <pixman.h>
 #include <stdio.h>
 #include <time.h>
 #include <wlr/render/pass.h>
@@ -228,6 +231,7 @@ struct surface_render_ctx {
 	int vp_w, vp_h;
 	double base_x, base_y;
 	bool is_world_space;
+	const pixman_region32_t *clip;
 	const struct timespec *now;
 };
 
@@ -257,6 +261,9 @@ static void render_surface_cb(struct wlr_surface *surface, int sx, int sy, void 
 		return;
 	}
 
+	struct wlr_fbox src_box = {0};
+	wlr_surface_get_buffer_source_box(surface, &src_box);
+
 	enum wl_output_transform transform = wlr_output_transform_compose(
 			wlr_output_transform_invert(surface->current.transform),
 			ctx->output->transform);
@@ -268,7 +275,9 @@ static void render_surface_cb(struct wlr_surface *surface, int sx, int sy, void 
 
 	wlr_render_pass_add_texture(ctx->pass, &(struct wlr_render_texture_options){
 		.texture = tex,
+		.src_box = src_box,
 		.dst_box = to_buffer_box(ctx->output, lx, ly, lw, lh),
+		.clip = ctx->clip,
 		.transform = transform,
 		.filter_mode = filter,
 	});
@@ -309,8 +318,13 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			: (struct wlr_render_color){0.18f, 0.22f, 0.29f, 0.75f};
 		double bw = is_active ? 2.0 : 1.0;
 
-		double tb_h = IL_VIEW_TITLEBAR_H * canvas->zoom;
-		double btn_w = IL_VIEW_BTN_W * canvas->zoom;
+		bool zoomed_out = (canvas->zoom < IL_ZOOM_INTERACT_MIN);
+		double tb_h = zoomed_out
+			? fmax(IL_VIEW_TITLEBAR_H * canvas->zoom, 28.0)
+			: (IL_VIEW_TITLEBAR_H * canvas->zoom);
+		double btn_w = zoomed_out
+			? fmax(IL_VIEW_BTN_W * canvas->zoom, 28.0)
+			: (IL_VIEW_BTN_W * canvas->zoom);
 
 		/* Touch-friendly titlebar above window */
 		struct wlr_render_color tb_bg = is_active
@@ -371,6 +385,12 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 		add_logical_rect(pass, output->wlr_output, sx - bw, sy - tb_h, bw, sh + tb_h, border_col);
 		add_logical_rect(pass, output->wlr_output, sx + sw, sy - tb_h, bw, sh + tb_h, border_col);
 
+		/* Clip client surface + subsurfaces to window geometry so CSD shadows don't bleed */
+		struct wlr_box clip_buf = to_buffer_box(output->wlr_output, sx, sy, sw, sh);
+		pixman_region32_t clip_reg;
+		pixman_region32_init_rect(&clip_reg,
+				clip_buf.x, clip_buf.y, clip_buf.width, clip_buf.height);
+
 		struct surface_render_ctx ctx = {
 			.pass = pass,
 			.output = output->wlr_output,
@@ -380,20 +400,50 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			.base_x = view->wx,
 			.base_y = view->wy,
 			.is_world_space = true,
+			.clip = &clip_reg,
 			.now = now,
 		};
-		wlr_xdg_surface_for_each_surface(view->xdg_toplevel->base,
+		wlr_surface_for_each_surface(view->xdg_toplevel->base->surface,
 				render_surface_cb, &ctx);
 
-		/* Bottom-right corner resize grip indicator */
-		double grip = fmax(6.0, 14.0 * canvas->zoom);
-		struct wlr_render_color gcol = is_active
-			? (struct wlr_render_color){0.42f, 0.72f, 1.0f, 0.95f}
-			: (struct wlr_render_color){0.42f, 0.48f, 0.60f, 0.70f};
-		add_logical_rect(pass, output->wlr_output,
-				sx + sw - grip, sy + sh - 1.0, grip + 2.0, 3.0, gcol);
-		add_logical_rect(pass, output->wlr_output,
-				sx + sw - 1.0, sy + sh - grip, 3.0, grip + 2.0, gcol);
+		/* Popups (menus/tooltips) render unclipped above the window */
+		ctx.clip = NULL;
+		wlr_xdg_surface_for_each_popup_surface(view->xdg_toplevel->base,
+				render_surface_cb, &ctx);
+		pixman_region32_fini(&clip_reg);
+
+		if (zoomed_out) {
+			/* Large square resize handles on all 4 corners when zoomed out */
+			double cs = 18.0;
+			struct wlr_render_color sq_fill = is_active
+				? (struct wlr_render_color){0.24f, 0.56f, 0.98f, 0.92f}
+				: (struct wlr_render_color){0.34f, 0.42f, 0.56f, 0.88f};
+			struct wlr_render_color sq_edge = {0.92f, 0.96f, 1.0f, 0.95f};
+			double corners[4][2] = {
+				{ sx - 2.0,          sy - 2.0 },
+				{ sx + sw - cs + 2.0, sy - 2.0 },
+				{ sx - 2.0,          sy + sh - cs + 2.0 },
+				{ sx + sw - cs + 2.0, sy + sh - cs + 2.0 },
+			};
+			for (int k = 0; k < 4; k++) {
+				double cx = corners[k][0], cy = corners[k][1];
+				add_logical_rect(pass, output->wlr_output, cx, cy, cs, cs, sq_fill);
+				add_logical_rect(pass, output->wlr_output, cx, cy, cs, 1.5, sq_edge);
+				add_logical_rect(pass, output->wlr_output, cx, cy + cs - 1.5, cs, 1.5, sq_edge);
+				add_logical_rect(pass, output->wlr_output, cx, cy, 1.5, cs, sq_edge);
+				add_logical_rect(pass, output->wlr_output, cx + cs - 1.5, cy, 1.5, cs, sq_edge);
+			}
+		} else {
+			/* Subtle bottom-right corner resize grip indicator */
+			double grip = fmax(6.0, 14.0 * canvas->zoom);
+			struct wlr_render_color gcol = is_active
+				? (struct wlr_render_color){0.42f, 0.72f, 1.0f, 0.95f}
+				: (struct wlr_render_color){0.42f, 0.48f, 0.60f, 0.70f};
+			add_logical_rect(pass, output->wlr_output,
+					sx + sw - grip, sy + sh - 1.0, grip + 2.0, 3.0, gcol);
+			add_logical_rect(pass, output->wlr_output,
+					sx + sw - 1.0, sy + sh - grip, 3.0, grip + 2.0, gcol);
+		}
 	}
 }
 
@@ -606,8 +656,75 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 	}
 }
 
+static void render_snap_guides(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	const struct il_snap_guide *g = &output->server->snap_guide;
+	const struct il_canvas *c = &output->server->canvas;
+	const struct wlr_render_color col = {0.35f, 0.88f, 0.86f, 0.80f};
+	if (g->has_x) {
+		double sx, sy;
+		il_canvas_world_to_screen(c, vp_w, vp_h, g->x_world, 0.0, &sx, &sy);
+		add_logical_rect(pass, output->wlr_output, sx - 0.75, 0.0, 1.5, (double)vp_h, col);
+	}
+	if (g->has_y) {
+		double sx, sy;
+		il_canvas_world_to_screen(c, vp_w, vp_h, 0.0, g->y_world, &sx, &sy);
+		add_logical_rect(pass, output->wlr_output, 0.0, sy - 0.75, (double)vp_w, 1.5, col);
+	}
+}
+
+static void render_battery_hud(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w)
+{
+	const struct il_battery_state *bat = &output->server->system.battery;
+	if (!bat->available || vp_w < 240) {
+		return;
+	}
+	double pw = 86.0, ph = 26.0;
+	double px = (double)vp_w - pw - 14.0;
+	double py = 12.0;
+
+	add_logical_rect(pass, output->wlr_output, px, py, pw, ph,
+			(struct wlr_render_color){0.06f, 0.08f, 0.12f, 0.82f});
+	add_logical_rect(pass, output->wlr_output, px, py, pw, 1.0,
+			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
+	add_logical_rect(pass, output->wlr_output, px, py + ph - 1.0, pw, 1.0,
+			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
+
+	/* Battery icon */
+	double bx = px + 8.0, by = py + 7.0, bw = 20.0, bh = 12.0;
+	struct wlr_render_color bcol = {0.82f, 0.88f, 0.96f, 0.95f};
+	add_logical_rect(pass, output->wlr_output, bx, by, bw, 1.5, bcol);
+	add_logical_rect(pass, output->wlr_output, bx, by + bh - 1.5, bw, 1.5, bcol);
+	add_logical_rect(pass, output->wlr_output, bx, by, 1.5, bh, bcol);
+	add_logical_rect(pass, output->wlr_output, bx + bw - 1.5, by, 1.5, bh, bcol);
+	add_logical_rect(pass, output->wlr_output, bx + bw, by + 3.0, 2.5, 6.0, bcol);
+
+	struct wlr_render_color fill_col;
+	if (bat->charging) {
+		fill_col = (struct wlr_render_color){0.30f, 0.86f, 0.56f, 0.95f};
+	} else if (bat->capacity <= 15) {
+		fill_col = (struct wlr_render_color){0.94f, 0.34f, 0.38f, 0.95f};
+	} else if (bat->capacity <= 30) {
+		fill_col = (struct wlr_render_color){0.95f, 0.68f, 0.24f, 0.95f};
+	} else {
+		fill_col = (struct wlr_render_color){0.35f, 0.82f, 0.88f, 0.95f};
+	}
+	double fw = ((bw - 5.0) * (double)bat->capacity) / 100.0;
+	if (fw > 0.5) {
+		add_logical_rect(pass, output->wlr_output, bx + 2.5, by + 2.5, fw, bh - 5.0, fill_col);
+	}
+
+	char txt[16];
+	snprintf(txt, sizeof(txt), bat->charging ? "%d%%+" : "%d%%", bat->capacity);
+	il_font_draw(pass, output->wlr_output, txt, px + 34.0, py + 8.0, 1.6, 48.0,
+			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+}
+
 void il_render_output(struct il_output *output)
 {
+	struct il_server *server = output->server;
 	struct wlr_output *wlr_output = output->wlr_output;
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
@@ -628,13 +745,23 @@ void il_render_output(struct il_output *output)
 	add_logical_rect(pass, wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
 			(struct wlr_render_color){0.085f, 0.098f, 0.125f, 1.0f});
 
-	render_infinite_grid(pass, output, &output->server->canvas, vp_w, vp_h);
+	render_infinite_grid(pass, output, &server->canvas, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 0, 1, &now);
 	render_views(pass, output, vp_w, vp_h, &now);
-	render_minimap_hud(pass, output, vp_w, vp_h);
-	render_hud_buttons(pass, output, vp_w, vp_h);
+	render_snap_guides(pass, output, vp_w, vp_h);
+
+	/* Only show controls and minimap when zoomed out (or when a panel is open) */
+	bool show_controls = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
+	                     server->launcher.open || server->power_panel.open;
+	if (show_controls) {
+		render_minimap_hud(pass, output, vp_w, vp_h);
+		render_hud_buttons(pass, output, vp_w, vp_h);
+	}
+
+	render_battery_hud(pass, output, vp_w);
 	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
+	il_osk_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 
 	/* Render Wayland Drag-and-Drop icon on top at active finger/cursor position */

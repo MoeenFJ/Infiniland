@@ -42,6 +42,92 @@ void il_view_move_world(struct il_view *view, double wx, double wy)
 	il_outputs_damage_all(view->server);
 }
 
+void il_view_clear_snap_guides(struct il_server *server)
+{
+	if (server->snap_guide.has_x || server->snap_guide.has_y) {
+		server->snap_guide.has_x = false;
+		server->snap_guide.has_y = false;
+		il_outputs_damage_all(server);
+	}
+}
+
+void il_view_move_snapped(struct il_view *view, double cand_wx, double cand_wy)
+{
+	struct il_server *server = view->server;
+	struct wlr_box geo = view->xdg_toplevel->base->geometry;
+	double vw = (double)(geo.width > 0 ? geo.width : view->width);
+	double vh = (double)(geo.height > 0 ? geo.height : view->height);
+	double vx = cand_wx + (double)geo.x;
+	double vy = cand_wy + (double)geo.y;
+
+	double thresh = 16.0 / server->canvas.zoom;
+	double best_dx = thresh + 1.0;
+	double best_dy = thresh + 1.0;
+	double snap_dx = 0.0, snap_dy = 0.0;
+	double guide_x = 0.0, guide_y = 0.0;
+	bool has_x = false, has_y = false;
+
+	const double gap_x = 6.0;
+	const double gap_y_stack = IL_VIEW_TITLEBAR_H + 6.0;
+
+	struct il_view *other;
+	wl_list_for_each(other, &server->views, link) {
+		if (other == view || !other->mapped) {
+			continue;
+		}
+		double ox, oy, ow, oh;
+		il_view_get_world_box(other, &ox, &oy, &ow, &oh);
+
+		/* Vertical overlap check for horizontal side-by-side snapping */
+		bool y_overlap = (vy + vh > oy - thresh) && (vy < oy + oh + thresh);
+		/* Horizontal overlap check for vertical stacking snapping */
+		bool x_overlap = (vx + vw > ox - thresh) && (vx < ox + ow + thresh);
+
+		struct { double diff; double guide; bool ok; } x_cands[4] = {
+			{ (ox + ow + gap_x) - vx,        ox + ow + gap_x * 0.5, y_overlap }, /* left -> other right */
+			{ (ox - gap_x) - (vx + vw),      ox - gap_x * 0.5,      y_overlap }, /* right -> other left */
+			{ ox - vx,                       ox,                    true },      /* align lefts */
+			{ (ox + ow) - (vx + vw),         ox + ow,               true },      /* align rights */
+		};
+		for (int i = 0; i < 4; i++) {
+			if (!x_cands[i].ok) continue;
+			double ad = fabs(x_cands[i].diff);
+			if (ad < thresh && ad < best_dx) {
+				best_dx = ad;
+				snap_dx = x_cands[i].diff;
+				guide_x = x_cands[i].guide;
+				has_x = true;
+			}
+		}
+
+		struct { double diff; double guide; bool ok; } y_cands[4] = {
+			{ (oy + oh + gap_y_stack) - vy,        oy + oh + 3.0, x_overlap }, /* top -> below other */
+			{ (oy - gap_y_stack) - (vy + vh),      oy - 3.0,      x_overlap }, /* bottom -> above other */
+			{ oy - vy,                             oy,            true },      /* align tops */
+			{ (oy + oh) - (vy + vh),               oy + oh,       true },      /* align bottoms */
+		};
+		for (int i = 0; i < 4; i++) {
+			if (!y_cands[i].ok) continue;
+			double ad = fabs(y_cands[i].diff);
+			if (ad < thresh && ad < best_dy) {
+				best_dy = ad;
+				snap_dy = y_cands[i].diff;
+				guide_y = y_cands[i].guide;
+				has_y = true;
+			}
+		}
+	}
+
+	server->snap_guide.has_x = has_x;
+	server->snap_guide.x_world = guide_x;
+	server->snap_guide.has_y = has_y;
+	server->snap_guide.y_world = guide_y;
+
+	il_view_move_world(view,
+			cand_wx + (has_x ? snap_dx : 0.0),
+			cand_wy + (has_y ? snap_dy : 0.0));
+}
+
 void il_view_focus(struct il_view *view)
 {
 	if (!view || !view->mapped) {
@@ -231,21 +317,48 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 	}
 	double vx, vy, vw, vh;
 	il_view_get_world_box(view, &vx, &vy, &vw, &vh);
+	double zoom = view->server->canvas.zoom;
+	bool zoomed_out = (zoom < IL_ZOOM_INTERACT_MIN);
 
-	/* Corner resize grip (bottom-right) */
-	if (wx >= vx + vw - IL_VIEW_RESIZE_GRIP && wx <= vx + vw + 10.0 &&
-	    wy >= vy + vh - IL_VIEW_RESIZE_GRIP && wy <= vy + vh + 10.0) {
-		return IL_CHROME_RESIZE_BR;
+	if (zoomed_out) {
+		/* Large square grips at all 4 corners (constant screen size) */
+		double cs = IL_VIEW_CORNER_PX / zoom;
+		double pad = 8.0 / zoom;
+		if (wx >= vx - pad && wx <= vx + cs &&
+		    wy >= vy - pad && wy <= vy + cs) {
+			return IL_CHROME_RESIZE_TL;
+		}
+		if (wx >= vx + vw - cs && wx <= vx + vw + pad &&
+		    wy >= vy - pad && wy <= vy + cs) {
+			return IL_CHROME_RESIZE_TR;
+		}
+		if (wx >= vx - pad && wx <= vx + cs &&
+		    wy >= vy + vh - cs && wy <= vy + vh + pad) {
+			return IL_CHROME_RESIZE_BL;
+		}
+		if (wx >= vx + vw - cs && wx <= vx + vw + pad &&
+		    wy >= vy + vh - cs && wy <= vy + vh + pad) {
+			return IL_CHROME_RESIZE_BR;
+		}
+	} else {
+		/* Corner resize grip (bottom-right) */
+		if (wx >= vx + vw - IL_VIEW_RESIZE_GRIP && wx <= vx + vw + 10.0 &&
+		    wy >= vy + vh - IL_VIEW_RESIZE_GRIP && wy <= vy + vh + 10.0) {
+			return IL_CHROME_RESIZE_BR;
+		}
 	}
+
+	double tb_h = zoomed_out ? fmax(IL_VIEW_TITLEBAR_H, 28.0 / zoom) : IL_VIEW_TITLEBAR_H;
+	double btn_w = zoomed_out ? fmax(IL_VIEW_BTN_W, 28.0 / zoom) : IL_VIEW_BTN_W;
 
 	/* Titlebar above the window */
 	if (wx >= vx && wx <= vx + vw &&
-	    wy >= vy - IL_VIEW_TITLEBAR_H && wy <= vy) {
-		if (wx >= vx + vw - IL_VIEW_BTN_W) {
+	    wy >= vy - tb_h && wy <= vy) {
+		if (wx >= vx + vw - btn_w) {
 			return IL_CHROME_CLOSE;
 		}
-		if (vw >= IL_VIEW_BTN_W * 2.5 &&
-		    wx >= vx + vw - IL_VIEW_BTN_W * 2.0) {
+		if (vw >= btn_w * 2.5 &&
+		    wx >= vx + vw - btn_w * 2.0) {
 			return IL_CHROME_MAXIMIZE;
 		}
 		return IL_CHROME_DRAG;
@@ -258,6 +371,7 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 		enum il_chrome_hit *out_hit, struct wlr_surface **out_surface,
 		double *sx, double *sy)
 {
+	bool zoomed_out = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN);
 	struct il_view *view;
 	wl_list_for_each(view, &server->views, link) {
 		if (!view->mapped) {
@@ -268,6 +382,16 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 			if (out_hit) *out_hit = chrome;
 			if (out_surface) *out_surface = NULL;
 			return view;
+		}
+
+		if (zoomed_out) {
+			double vx, vy, vw, vh;
+			il_view_get_world_box(view, &vx, &vy, &vw, &vh);
+			if (wx >= vx && wx <= vx + vw && wy >= vy && wy <= vy + vh) {
+				if (out_hit) *out_hit = IL_CHROME_DRAG;
+				if (out_surface) *out_surface = NULL;
+				return view;
+			}
 		}
 
 		double lx = wx - view->wx;
@@ -328,6 +452,18 @@ static void on_xdg_toplevel_map(struct wl_listener *listener, void *data)
 	struct il_output *primary = il_output_primary(view->server);
 	if (primary) {
 		wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
+
+		int vp_w, vp_h;
+		il_output_logical_size(primary, &vp_w, &vp_h);
+		int max_w = (vp_w > 120) ? (vp_w - 48) : vp_w;
+		int max_h = (vp_h > 140) ? (vp_h - 96) : vp_h;
+		if (view->width > max_w || view->height > max_h) {
+			int cw = (view->width > max_w) ? max_w : view->width;
+			int ch = (view->height > max_h) ? max_h : view->height;
+			view->width = cw;
+			view->height = ch;
+			wlr_xdg_toplevel_set_size(view->xdg_toplevel, cw, ch);
+		}
 	}
 
 	place_new_view(view);
@@ -374,8 +510,17 @@ static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 	}
 
 	struct wlr_box geo = xdg_surface->geometry;
-	view->width = geo.width > 0 ? geo.width : surface->current.width;
-	view->height = geo.height > 0 ? geo.height : surface->current.height;
+	int new_w = geo.width > 0 ? geo.width : surface->current.width;
+	int new_h = geo.height > 0 ? geo.height : surface->current.height;
+	view->width = new_w;
+	view->height = new_h;
+
+	if (view->pin_right) {
+		view->wx = view->pinned_right_wx - (double)new_w - (double)geo.x;
+	}
+	if (view->pin_bottom) {
+		view->wy = view->pinned_bottom_wy - (double)new_h - (double)geo.y;
+	}
 
 	if (view->mapped) {
 		il_outputs_damage_all(view->server);

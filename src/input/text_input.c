@@ -1,5 +1,6 @@
 #include "infiniland/text_input.h"
 #include "infiniland/canvas.h"
+#include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
 #include "infiniland/view.h"
@@ -174,22 +175,8 @@ void il_osk_notify_visibility(struct il_server *server, bool visible, int height
 
 void il_osk_toggle(struct il_server *server)
 {
-	struct il_text_input_relay *relay = &server->text_input_relay;
-	if (relay->osk_visible) {
-		/* Stop running OSK cleanly so any bottom-anchored keyboard hides. */
-		if (system("pkill -x wvkbd-mobintl >/dev/null 2>&1 || pkill -x squeekboard >/dev/null 2>&1") == 0) {
-			return;
-		}
-	}
-
-	pid_t pid = fork();
-	if (pid == 0) {
-		execl("/bin/sh", "/bin/sh", "-c",
-				"if command -v wvkbd-mobintl >/dev/null 2>&1; then exec wvkbd-mobintl; "
-				"elif command -v squeekboard >/dev/null 2>&1; then exec squeekboard; fi",
-				(void *)NULL);
-		_exit(127);
-	}
+	/* Toggle built-in Infiniland touch keyboard (works universally with zero external deps). */
+	il_osk_builtin_toggle(server);
 }
 
 void il_text_input_focus_surface(struct il_server *server, struct wlr_surface *surface)

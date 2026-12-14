@@ -15,6 +15,12 @@
 - [x] Magnetic fullscreen window snap when panning/zooming a window to nearly fill the screen
 - [x] 3-finger canvas zoom & pan with 2-finger multi-touch reserved for apps
 - [x] Wayland touch/pointer Drag and Drop with drag icon rendering and edge auto-pan
+- [x] Top-right battery indicator + hardware power-key suspend inhibit (`sd-bus` / `XF86PowerOff`)
+- [x] Zoomed-out window management mode (4 large corner resize squares, body drag, double-tap to focus, auto-hidden HUD/minimap when zoomed in)
+- [x] Magnetic window-to-window edge snapping with alignment guides
+- [x] Firefox/CSD geometry clipping & `src_box` fix
+- [x] Built-in touch On-Screen Keyboard (zero external deps, terminal nav bar + symbols + auto-pan)
+- [x] GNOME-filtered App Launcher with SVG/PNG icons in a 5-column icon grid
 
 ## Upcoming Features
 - [ ] **Spatial Islands & Bookmarks UI**

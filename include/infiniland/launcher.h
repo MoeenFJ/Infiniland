@@ -4,17 +4,21 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define IL_LAUNCHER_MAX_APPS 128
+#define IL_LAUNCHER_MAX_APPS 160
 
 struct il_output;
 struct il_server;
 struct wlr_render_pass;
+struct wlr_texture;
 
 struct il_app_entry {
 	char name[64];
 	char exec_cmd[256];
+	char icon_name[128];
 	bool terminal;
 	float r, g, b;
+	struct wlr_texture *icon_tex;
+	bool icon_loaded;
 };
 
 struct il_launcher {
@@ -26,6 +30,7 @@ struct il_launcher {
 };
 
 void il_launcher_init(struct il_launcher *launcher);
+void il_launcher_fini(struct il_launcher *launcher);
 void il_launcher_toggle(struct il_server *server);
 void il_launcher_close(struct il_server *server);
 void il_launcher_scroll(struct il_server *server, double dy);

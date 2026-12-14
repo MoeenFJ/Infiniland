@@ -4,7 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_keyboard.h>
 #include <wlr/util/box.h>
+
+#include "infiniland/view.h"
 
 #define IL_MAX_TOUCH_POINTS 16
 
@@ -33,6 +36,7 @@ enum il_touch_mode {
 	IL_TOUCH_MINIMAP,         /* Dragging inside the minimap HUD */
 	IL_TOUCH_LAUNCHER,        /* Tapping or scrolling inside app launcher */
 	IL_TOUCH_POWER_PANEL,     /* Tapping inside session/power control panel */
+	IL_TOUCH_OSK,             /* Tapping built-in on-screen keyboard */
 	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */
 };
 
@@ -63,6 +67,7 @@ struct il_input {
 
 	enum il_cursor_mode cursor_mode;
 	struct il_view *grabbed_view;
+	enum il_chrome_hit resize_corner;
 	double grab_wx, grab_wy;
 	struct wlr_box grab_geobox;
 	uint32_t resize_edges;
@@ -79,8 +84,12 @@ struct il_input {
 	uint32_t last_motion_msec;
 	uint32_t last_canvas_tap_msec;
 	double last_canvas_tap_sx, last_canvas_tap_sy;
+	uint32_t last_view_tap_msec;
+	struct il_view *last_view_tap_ptr;
 	bool tap_candidate;
 
+	struct wlr_keyboard fallback_kb;
+	bool fallback_kb_ready;
 	struct wl_list keyboards;
 	struct wl_event_source *scroll_snap_timer;
 

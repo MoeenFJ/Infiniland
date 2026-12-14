@@ -7,7 +7,9 @@
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
+#include "infiniland/osk.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/system.h"
 #include "infiniland/text_input.h"
 
 struct wlr_allocator;
@@ -24,6 +26,13 @@ struct wlr_text_input_manager_v3;
 struct wlr_virtual_keyboard_manager_v1;
 struct wlr_xdg_activation_v1;
 struct wlr_xdg_shell;
+
+struct il_snap_guide {
+	bool has_x;
+	double x_world;
+	bool has_y;
+	double y_world;
+};
 
 struct il_server {
 	struct wl_display *wl_display;
@@ -67,6 +76,9 @@ struct il_server {
 	struct il_text_input_relay text_input_relay;
 	struct il_launcher launcher;
 	struct il_power_panel power_panel;
+	struct il_osk osk;
+	struct il_system system;
+	struct il_snap_guide snap_guide;
 
 	/* Future extension hooks:
 	 * - struct wlr_tablet_manager_v2 *tablet_mgr;
