@@ -1,6 +1,7 @@
 #include "infiniland/launcher.h"
 #include "infiniland/font.h"
 #include "infiniland/output.h"
+#include "infiniland/render.h"
 #include "infiniland/server.h"
 
 #include <cairo/cairo.h>
@@ -14,50 +15,11 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
-#include <wlr/render/pass.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/box.h>
-#include <wlr/util/transform.h>
 
 #define LAUNCHER_ICON_PX 64
-
-static struct wlr_box launcher_to_buf(struct wlr_output *output,
-		double lx, double ly, double lw, double lh)
-{
-	float scale = output->scale;
-	int x1 = (int)floor(lx * scale);
-	int y1 = (int)floor(ly * scale);
-	int x2 = (int)ceil((lx + lw) * scale);
-	int y2 = (int)ceil((ly + lh) * scale);
-
-	struct wlr_box box = {
-		.x = x1,
-		.y = y1,
-		.width = (x2 > x1) ? (x2 - x1) : 1,
-		.height = (y2 > y1) ? (y2 - y1) : 1,
-	};
-
-	int trans_w, trans_h;
-	wlr_output_transformed_resolution(output, &trans_w, &trans_h);
-	enum wl_output_transform inv = wlr_output_transform_invert(output->transform);
-
-	struct wlr_box out_box;
-	wlr_box_transform(&out_box, &box, inv, trans_w, trans_h);
-	return out_box;
-}
-
-static void add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
-		double lx, double ly, double lw, double lh, struct wlr_render_color col)
-{
-	if (lw <= 0.0 || lh <= 0.0) {
-		return;
-	}
-	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
-		.box = launcher_to_buf(output, lx, ly, lw, lh),
-		.color = col,
-	});
-}
 
 static void strip_exec_placeholders(const char *src, char *dst, size_t dst_sz)
 {
@@ -538,7 +500,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		return;
 	}
 
-	add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
+	il_render_add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
 			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.60f});
 
 	struct wlr_box panel;
@@ -554,13 +516,11 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		l->scroll_y = l->max_scroll_y;
 	}
 
-	add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
+	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
 			(struct wlr_render_color){0.08f, 0.10f, 0.14f, 0.96f});
-	struct wlr_render_color pborder = {0.28f, 0.35f, 0.48f, 0.95f};
-	add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, 1.5, pborder);
-	add_rect(pass, output->wlr_output, panel.x, panel.y + panel.height - 1.5, panel.width, 1.5, pborder);
-	add_rect(pass, output->wlr_output, panel.x, panel.y, 1.5, panel.height, pborder);
-	add_rect(pass, output->wlr_output, panel.x + panel.width - 1.5, panel.y, 1.5, panel.height, pborder);
+	il_render_add_outline(pass, output->wlr_output,
+			panel.x, panel.y, panel.width, panel.height, 1.5,
+			(struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
 
 	il_font_draw(pass, output->wlr_output, "APPLICATIONS",
 			panel.x + 18, panel.y + 18, 2.2, panel.width - 36,
@@ -586,7 +546,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		}
 
 		/* Subtle GNOME-like tile card */
-		add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h,
+		il_render_add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h,
 				(struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.82f});
 
 		const double icon_draw = 52.0;
@@ -595,13 +555,13 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		if (e->icon_tex) {
 			wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
 				.texture = e->icon_tex,
-				.dst_box = launcher_to_buf(output->wlr_output, ix, iy, icon_draw, icon_draw),
+				.dst_box = il_render_to_buffer_box(output->wlr_output, ix, iy, icon_draw, icon_draw),
 				.transform = output->wlr_output->transform,
 				.filter_mode = WLR_SCALE_FILTER_BILINEAR,
 			});
 		} else {
 			/* Fallback colored icon badge with initial */
-			add_rect(pass, output->wlr_output, ix, iy, icon_draw, icon_draw,
+			il_render_add_rect(pass, output->wlr_output, ix, iy, icon_draw, icon_draw,
 					(struct wlr_render_color){e->r * 0.85f, e->g * 0.85f, e->b * 0.85f, 0.95f});
 			char initial[2] = { e->name[0], '\0' };
 			il_font_draw(pass, output->wlr_output, initial,

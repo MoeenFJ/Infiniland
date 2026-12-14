@@ -191,9 +191,7 @@ static int on_battery_timer(void *data)
 	}
 
 	struct il_server *server = sys->server;
-	bool hud_visible = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
-	                   server->launcher.open || server->power_panel.open;
-	if (changed && hud_visible) {
+	if (changed && il_server_hud_visible(server)) {
 		il_outputs_damage_all(server);
 	}
 	wl_event_source_timer_update(sys->battery_timer, SYSTEM_POLL_MS);

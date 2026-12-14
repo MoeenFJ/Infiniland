@@ -1,11 +1,9 @@
 #include "infiniland/font.h"
+#include "infiniland/render.h"
 
-#include <math.h>
-#include <stdint.h>
 #include <string.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/box.h>
-#include <wlr/util/transform.h>
 
 /* 5x7 bitmap font (5 columns per glyph, 7 rows from bit 0=top to bit 6=bottom). */
 static const uint8_t FONT_5X7[96][5] = {
@@ -107,31 +105,6 @@ static const uint8_t FONT_5X7[96][5] = {
 	{0x00, 0x00, 0x00, 0x00, 0x00},
 };
 
-static struct wlr_box font_to_buffer_box(struct wlr_output *output,
-		double lx, double ly, double lw, double lh)
-{
-	float scale = output->scale;
-	int x1 = (int)floor(lx * scale);
-	int y1 = (int)floor(ly * scale);
-	int x2 = (int)ceil((lx + lw) * scale);
-	int y2 = (int)ceil((ly + lh) * scale);
-
-	struct wlr_box box = {
-		.x = x1,
-		.y = y1,
-		.width = (x2 > x1) ? (x2 - x1) : 1,
-		.height = (y2 > y1) ? (y2 - y1) : 1,
-	};
-
-	int trans_w, trans_h;
-	wlr_output_transformed_resolution(output, &trans_w, &trans_h);
-	enum wl_output_transform inv = wlr_output_transform_invert(output->transform);
-
-	struct wlr_box out_box;
-	wlr_box_transform(&out_box, &box, inv, trans_w, trans_h);
-	return out_box;
-}
-
 double il_font_measure_width(const char *text, double px_size)
 {
 	if (!text || text[0] == '\0') {
@@ -175,7 +148,7 @@ void il_font_draw(struct wlr_render_pass *pass, struct wlr_output *output,
 					end++;
 				}
 				wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
-					.box = font_to_buffer_box(output,
+					.box = il_render_to_buffer_box(output,
 							cursor_x + (double)col * px_size,
 							ly + (double)row * px_size,
 							(double)(end - col) * px_size,

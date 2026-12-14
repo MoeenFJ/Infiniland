@@ -1,6 +1,7 @@
 #include "infiniland/power_panel.h"
 #include "infiniland/font.h"
 #include "infiniland/output.h"
+#include "infiniland/render.h"
 #include "infiniland/server.h"
 
 #include <math.h>
@@ -9,50 +10,11 @@
 #include <string.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
-#include <wlr/render/pass.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/box.h>
-#include <wlr/util/transform.h>
 
 #define POWER_ARM_TIMEOUT_MS 3500
 #define POWER_TICK_MS 50
-
-static struct wlr_box panel_to_buf(struct wlr_output *output,
-		double lx, double ly, double lw, double lh)
-{
-	float scale = output->scale;
-	int x1 = (int)floor(lx * scale);
-	int y1 = (int)floor(ly * scale);
-	int x2 = (int)ceil((lx + lw) * scale);
-	int y2 = (int)ceil((ly + lh) * scale);
-
-	struct wlr_box box = {
-		.x = x1,
-		.y = y1,
-		.width = (x2 > x1) ? (x2 - x1) : 1,
-		.height = (y2 > y1) ? (y2 - y1) : 1,
-	};
-
-	int trans_w, trans_h;
-	wlr_output_transformed_resolution(output, &trans_w, &trans_h);
-	enum wl_output_transform inv = wlr_output_transform_invert(output->transform);
-
-	struct wlr_box out_box;
-	wlr_box_transform(&out_box, &box, inv, trans_w, trans_h);
-	return out_box;
-}
-
-static void add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
-		double lx, double ly, double lw, double lh, struct wlr_render_color col)
-{
-	if (lw <= 0.0 || lh <= 0.0) {
-		return;
-	}
-	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
-		.box = panel_to_buf(output, lx, ly, lw, lh),
-		.color = col,
-	});
-}
 
 static void panel_geometry(int vp_w, int vp_h, struct wlr_box *panel,
 		int *btn_w, int *btn_h)
@@ -251,13 +213,11 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 	panel_geometry(vp_w, vp_h, &panel, &btn_w, &btn_h);
 
 	/* Backdrop panel */
-	add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
+	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
 			(struct wlr_render_color){0.06f, 0.08f, 0.12f, 0.96f});
-	struct wlr_render_color pborder = {0.30f, 0.36f, 0.48f, 0.95f};
-	add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, 1.5, pborder);
-	add_rect(pass, output->wlr_output, panel.x, panel.y + panel.height - 1.5, panel.width, 1.5, pborder);
-	add_rect(pass, output->wlr_output, panel.x, panel.y, 1.5, panel.height, pborder);
-	add_rect(pass, output->wlr_output, panel.x + panel.width - 1.5, panel.y, 1.5, panel.height, pborder);
+	il_render_add_outline(pass, output->wlr_output,
+			panel.x, panel.y, panel.width, panel.height, 1.5,
+			(struct wlr_render_color){0.30f, 0.36f, 0.48f, 0.95f});
 
 	const char *header = (p->armed == IL_POWER_NONE)
 		? "SESSION & POWER  (TAP TO ARM)"
@@ -292,14 +252,12 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 			? (struct wlr_render_color){items[i].r, items[i].g, items[i].b, 1.0f}
 			: (struct wlr_render_color){0.24f, 0.29f, 0.38f, 0.90f};
 
-		add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, fill);
-		add_rect(pass, output->wlr_output, b.x, b.y, b.width, armed ? 2.5 : 1.5, bc);
-		add_rect(pass, output->wlr_output, b.x, b.y + b.height - (armed ? 2.5 : 1.5), b.width, armed ? 2.5 : 1.5, bc);
-		add_rect(pass, output->wlr_output, b.x, b.y, armed ? 2.5 : 1.5, b.height, bc);
-		add_rect(pass, output->wlr_output, b.x + b.width - (armed ? 2.5 : 1.5), b.y, armed ? 2.5 : 1.5, b.height, bc);
+		il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, fill);
+		il_render_add_outline(pass, output->wlr_output,
+				b.x, b.y, b.width, b.height, armed ? 2.5 : 1.5, bc);
 
 		/* Top accent stripe */
-		add_rect(pass, output->wlr_output, b.x, b.y, b.width, 4.0,
+		il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, 4.0,
 				(struct wlr_render_color){items[i].r, items[i].g, items[i].b, 0.95f});
 
 		const char *text = armed ? "CONFIRM?" : items[i].label;
@@ -313,7 +271,7 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 
 		if (armed) {
 			/* Shrinking countdown bar at bottom of armed button */
-			add_rect(pass, output->wlr_output,
+			il_render_add_rect(pass, output->wlr_output,
 					b.x + 4, b.y + b.height - 8,
 					((double)b.width - 8.0) * rem, 4.0,
 					(struct wlr_render_color){items[i].r, items[i].g, items[i].b, 1.0f});

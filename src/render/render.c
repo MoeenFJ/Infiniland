@@ -33,7 +33,7 @@
 #define HUD_BTN_GAP 10
 #define HUD_MARGIN 16
 
-static struct wlr_box to_buffer_box(struct wlr_output *output,
+struct wlr_box il_render_to_buffer_box(struct wlr_output *output,
 		double lx, double ly, double lw, double lh)
 {
 	float scale = output->scale;
@@ -58,18 +58,34 @@ static struct wlr_box to_buffer_box(struct wlr_output *output,
 	return out_box;
 }
 
-static void add_logical_rect(struct wlr_render_pass *pass,
-		struct wlr_output *output, double lx, double ly, double lw, double lh,
+void il_render_add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh,
 		struct wlr_render_color color)
 {
 	if (lw <= 0.0 || lh <= 0.0) {
 		return;
 	}
 	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
-		.box = to_buffer_box(output, lx, ly, lw, lh),
+		.box = il_render_to_buffer_box(output, lx, ly, lw, lh),
 		.color = color,
 	});
 }
+
+void il_render_add_outline(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double t,
+		struct wlr_render_color color)
+{
+	if (lw <= 0.0 || lh <= 0.0 || t <= 0.0) {
+		return;
+	}
+	il_render_add_rect(pass, output, lx, ly, lw, t, color);
+	il_render_add_rect(pass, output, lx, ly + lh - t, lw, t, color);
+	il_render_add_rect(pass, output, lx, ly, t, lh, color);
+	il_render_add_rect(pass, output, lx + lw - t, ly, t, lh, color);
+}
+
+#define to_buffer_box il_render_to_buffer_box
+#define add_logical_rect il_render_add_rect
 
 struct wlr_box il_render_minimap_box(int vp_w, int vp_h)
 {
@@ -361,10 +377,8 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			struct wlr_render_color mcol = view->maximized
 				? (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f}
 				: (struct wlr_render_color){0.74f, 0.80f, 0.90f, 0.90f};
-			add_logical_rect(pass, output->wlr_output, mx - r, my - r, r * 2.0, 1.5, mcol);
-			add_logical_rect(pass, output->wlr_output, mx - r, my + r - 1.5, r * 2.0, 1.5, mcol);
-			add_logical_rect(pass, output->wlr_output, mx - r, my - r, 1.5, r * 2.0, mcol);
-			add_logical_rect(pass, output->wlr_output, mx + r - 1.5, my - r, 1.5, r * 2.0, mcol);
+			il_render_add_outline(pass, output->wlr_output,
+					mx - r, my - r, r * 2.0, r * 2.0, 1.5, mcol);
 		}
 
 		/* Close button [x] */
@@ -430,10 +444,7 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			for (int k = 0; k < 4; k++) {
 				double cx = corners[k][0], cy = corners[k][1];
 				add_logical_rect(pass, output->wlr_output, cx, cy, cs, cs, sq_fill);
-				add_logical_rect(pass, output->wlr_output, cx, cy, cs, 1.5, sq_edge);
-				add_logical_rect(pass, output->wlr_output, cx, cy + cs - 1.5, cs, 1.5, sq_edge);
-				add_logical_rect(pass, output->wlr_output, cx, cy, 1.5, cs, sq_edge);
-				add_logical_rect(pass, output->wlr_output, cx + cs - 1.5, cy, 1.5, cs, sq_edge);
+				il_render_add_outline(pass, output->wlr_output, cx, cy, cs, cs, 1.5, sq_edge);
 			}
 		} else {
 			/* Subtle bottom-right corner resize grip indicator */
@@ -493,10 +504,7 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	struct wlr_render_color frame_col = c->locked
 		? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.85f}
 		: (struct wlr_render_color){0.26f, 0.31f, 0.42f, 0.80f};
-	add_logical_rect(pass, output->wlr_output, mm.x, mm.y, mm.width, 1.0, frame_col);
-	add_logical_rect(pass, output->wlr_output, mm.x, mm.y + mm.height - 1.0, mm.width, 1.0, frame_col);
-	add_logical_rect(pass, output->wlr_output, mm.x, mm.y, 1.0, mm.height, frame_col);
-	add_logical_rect(pass, output->wlr_output, mm.x + mm.width - 1.0, mm.y, 1.0, mm.height, frame_col);
+	il_render_add_outline(pass, output->wlr_output, mm.x, mm.y, mm.width, mm.height, 1.0, frame_col);
 
 	double min_x, min_y, scale;
 	compute_minimap_bounds(server, vp_w, vp_h, &min_x, &min_y, &scale);
@@ -537,10 +545,7 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	double vpw = fmax(6.0, vx_w * scale);
 	double vph = fmax(4.0, vy_h * scale);
 	struct wlr_render_color cam_col = {0.35f, 0.88f, 0.86f, 0.90f};
-	add_logical_rect(pass, output->wlr_output, vpx, vpy, vpw, 1.5, cam_col);
-	add_logical_rect(pass, output->wlr_output, vpx, vpy + vph - 1.5, vpw, 1.5, cam_col);
-	add_logical_rect(pass, output->wlr_output, vpx, vpy, 1.5, vph, cam_col);
-	add_logical_rect(pass, output->wlr_output, vpx + vpw - 1.5, vpy, 1.5, vph, cam_col);
+	il_render_add_outline(pass, output->wlr_output, vpx, vpy, vpw, vph, 1.5, cam_col);
 
 	/* Bottom zoom meter bar + percentage inside minimap */
 	double z_norm = (log2(c->zoom) - log2(IL_CANVAS_MIN_ZOOM)) /
@@ -589,10 +594,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 		}
 
 		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, bg);
-		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, 1.5, bc);
-		add_logical_rect(pass, output->wlr_output, b.x, b.y + b.height - 1.5, b.width, 1.5, bc);
-		add_logical_rect(pass, output->wlr_output, b.x, b.y, 1.5, b.height, bc);
-		add_logical_rect(pass, output->wlr_output, b.x + b.width - 1.5, b.y, 1.5, b.height, bc);
+		il_render_add_outline(pass, output->wlr_output, b.x, b.y, b.width, b.height, 1.5, bc);
 
 		double cx = b.x + b.width * 0.5;
 		double cy = b.y + b.height * 0.5;
@@ -853,9 +855,7 @@ void il_render_output(struct il_output *output)
 	render_snap_guides(pass, output, vp_w, vp_h);
 
 	/* Only show HUD controls, minimap, and top status pills when zoomed out (or panel open) */
-	bool show_controls = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
-	                     server->launcher.open || server->power_panel.open;
-	if (show_controls) {
+	if (il_server_hud_visible(server)) {
 		render_minimap_hud(pass, output, vp_w, vp_h);
 		render_hud_buttons(pass, output, vp_w, vp_h);
 		double clock_x = render_clock_hud(pass, output, vp_w);

@@ -1,18 +1,17 @@
 #include "infiniland/osk.h"
 #include "infiniland/font.h"
 #include "infiniland/output.h"
+#include "infiniland/render.h"
 #include "infiniland/server.h"
 #include "infiniland/text_input.h"
 
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <string.h>
-#include <wlr/render/pass.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/util/box.h>
-#include <wlr/util/transform.h>
 
 enum osk_key_kind {
 	OSK_KEY_CHAR = 0,
@@ -38,80 +37,6 @@ struct osk_key {
 #define OSK_MAX_COLS 11
 
 static const struct osk_key OSK_ALPHA[OSK_ROWS][OSK_MAX_COLS] = {
-	/* Row 0: terminal / navigation bar */
-	{
-		{"ESC",  "ESC",  KEY_ESC,       false, 0, false, 1.0f, OSK_KEY_CHAR},
-		{"TAB",  "TAB",  KEY_TAB,       false, 0, false, 1.0f, OSK_KEY_CHAR},
-		{"CTRL", "CTRL", KEY_LEFTCTRL,  false, 0, false, 1.1f, OSK_KEY_CTRL},
-		{"ALT",  "ALT",  KEY_LEFTALT,   false, 0, false, 1.0f, OSK_KEY_ALT},
-		{"<",    "<",    KEY_LEFT,      false, 0, false, 0.9f, OSK_KEY_CHAR},
-		{"v",    "v",    KEY_DOWN,      false, 0, false, 0.9f, OSK_KEY_CHAR},
-		{"^",    "^",    KEY_UP,        false, 0, false, 0.9f, OSK_KEY_CHAR},
-		{">",    ">",    KEY_RIGHT,     false, 0, false, 0.9f, OSK_KEY_CHAR},
-		{"/",    "?",    KEY_SLASH,     false, KEY_SLASH, true, 0.9f, OSK_KEY_CHAR},
-		{"HIDE", "HIDE", 0,             false, 0, false, 1.2f, OSK_KEY_HIDE},
-		{NULL, NULL, 0, false, 0, false, 0, 0},
-	},
-	/* Row 1: numbers / shifted symbols */
-	{
-		{"1", "!", KEY_1, false, KEY_1, true, 1.0f, OSK_KEY_CHAR},
-		{"2", "@", KEY_2, false, KEY_2, true, 1.0f, OSK_KEY_CHAR},
-		{"3", "#", KEY_3, false, KEY_3, true, 1.0f, OSK_KEY_CHAR},
-		{"4", "$", KEY_4, false, KEY_4, true, 1.0f, OSK_KEY_CHAR},
-		{"5", "%", KEY_5, false, KEY_5, true, 1.0f, OSK_KEY_CHAR},
-		{"6", "^", KEY_6, false, KEY_6, true, 1.0f, OSK_KEY_CHAR},
-		{"7", "&", KEY_7, false, KEY_7, true, 1.0f, OSK_KEY_CHAR},
-		{"8", "*", KEY_8, false, KEY_8, true, 1.0f, OSK_KEY_CHAR},
-		{"9", "(", KEY_9, false, KEY_9, true, 1.0f, OSK_KEY_CHAR},
-		{"0", ")", KEY_0, false, KEY_0, true, 1.0f, OSK_KEY_CHAR},
-		{"-", "_", KEY_MINUS, false, KEY_MINUS, true, 1.0f, OSK_KEY_CHAR},
-	},
-	/* Row 2: QWERTY */
-	{
-		{"q", "Q", KEY_Q, false, KEY_Q, true, 1.0f, OSK_KEY_CHAR},
-		{"w", "W", KEY_W, false, KEY_W, true, 1.0f, OSK_KEY_CHAR},
-		{"e", "E", KEY_E, false, KEY_E, true, 1.0f, OSK_KEY_CHAR},
-		{"r", "R", KEY_R, false, KEY_R, true, 1.0f, OSK_KEY_CHAR},
-		{"t", "T", KEY_T, false, KEY_T, true, 1.0f, OSK_KEY_CHAR},
-		{"y", "Y", KEY_Y, false, KEY_Y, true, 1.0f, OSK_KEY_CHAR},
-		{"u", "U", KEY_U, false, KEY_U, true, 1.0f, OSK_KEY_CHAR},
-		{"i", "I", KEY_I, false, KEY_I, true, 1.0f, OSK_KEY_CHAR},
-		{"o", "O", KEY_O, false, KEY_O, true, 1.0f, OSK_KEY_CHAR},
-		{"p", "P", KEY_P, false, KEY_P, true, 1.0f, OSK_KEY_CHAR},
-		{"=", "+", KEY_EQUAL, false, KEY_EQUAL, true, 1.0f, OSK_KEY_CHAR},
-	},
-	/* Row 3: ASDF */
-	{
-		{"a", "A", KEY_A, false, KEY_A, true, 1.0f, OSK_KEY_CHAR},
-		{"s", "S", KEY_S, false, KEY_S, true, 1.0f, OSK_KEY_CHAR},
-		{"d", "D", KEY_D, false, KEY_D, true, 1.0f, OSK_KEY_CHAR},
-		{"f", "F", KEY_F, false, KEY_F, true, 1.0f, OSK_KEY_CHAR},
-		{"g", "G", KEY_G, false, KEY_G, true, 1.0f, OSK_KEY_CHAR},
-		{"h", "H", KEY_H, false, KEY_H, true, 1.0f, OSK_KEY_CHAR},
-		{"j", "J", KEY_J, false, KEY_J, true, 1.0f, OSK_KEY_CHAR},
-		{"k", "K", KEY_K, false, KEY_K, true, 1.0f, OSK_KEY_CHAR},
-		{"l", "L", KEY_L, false, KEY_L, true, 1.0f, OSK_KEY_CHAR},
-		{";", ":", KEY_SEMICOLON, false, KEY_SEMICOLON, true, 1.0f, OSK_KEY_CHAR},
-		{"'", "\"", KEY_APOSTROPHE, false, KEY_APOSTROPHE, true, 1.0f, OSK_KEY_CHAR},
-	},
-	/* Row 4: SHF + ZXCV + Space + Enter + Backspace */
-	{
-		{"SHF",   "SHF",   0,             false, 0, false, 1.3f, OSK_KEY_SHIFT},
-		{"z",     "Z",     KEY_Z,         false, KEY_Z, true, 1.0f, OSK_KEY_CHAR},
-		{"x",     "X",     KEY_X,         false, KEY_X, true, 1.0f, OSK_KEY_CHAR},
-		{"c",     "C",     KEY_C,         false, KEY_C, true, 1.0f, OSK_KEY_CHAR},
-		{"v",     "V",     KEY_V,         false, KEY_V, true, 1.0f, OSK_KEY_CHAR},
-		{"b",     "B",     KEY_B,         false, KEY_B, true, 1.0f, OSK_KEY_CHAR},
-		{"n",     "N",     KEY_N,         false, KEY_N, true, 1.0f, OSK_KEY_CHAR},
-		{"m",     "M",     KEY_M,         false, KEY_M, true, 1.0f, OSK_KEY_CHAR},
-		{".",     ">",     KEY_DOT,       false, KEY_DOT, true, 0.9f, OSK_KEY_CHAR},
-		{"SPACE", "SPACE", KEY_SPACE,     false, KEY_SPACE, false, 2.2f, OSK_KEY_CHAR},
-		{"BKSP",  "BKSP",  KEY_BACKSPACE, false, KEY_BACKSPACE, false, 1.3f, OSK_KEY_CHAR},
-	},
-};
-
-/* Keep Enter easily reachable on row 3 or 4? Let's put ENTER right on row 2/3 or replace '=' with ENTER + add SYM! */
-static const struct osk_key OSK_ALPHA_WITH_ENTER[OSK_ROWS][OSK_MAX_COLS] = {
 	/* Row 0 */
 	{
 		{"ESC",  "ESC",  KEY_ESC,      false, 0, false, 1.0f, OSK_KEY_CHAR},
@@ -253,43 +178,6 @@ static const struct osk_key OSK_SYMS[OSK_ROWS][OSK_MAX_COLS] = {
 	},
 };
 
-static struct wlr_box osk_to_buf(struct wlr_output *output,
-		double lx, double ly, double lw, double lh)
-{
-	float scale = output->scale;
-	int x1 = (int)floor(lx * scale);
-	int y1 = (int)floor(ly * scale);
-	int x2 = (int)ceil((lx + lw) * scale);
-	int y2 = (int)ceil((ly + lh) * scale);
-
-	struct wlr_box box = {
-		.x = x1,
-		.y = y1,
-		.width = (x2 > x1) ? (x2 - x1) : 1,
-		.height = (y2 > y1) ? (y2 - y1) : 1,
-	};
-
-	int trans_w, trans_h;
-	wlr_output_transformed_resolution(output, &trans_w, &trans_h);
-	enum wl_output_transform inv = wlr_output_transform_invert(output->transform);
-
-	struct wlr_box out_box;
-	wlr_box_transform(&out_box, &box, inv, trans_w, trans_h);
-	return out_box;
-}
-
-static void add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
-		double lx, double ly, double lw, double lh, struct wlr_render_color col)
-{
-	if (lw <= 0.0 || lh <= 0.0) {
-		return;
-	}
-	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
-		.box = osk_to_buf(output, lx, ly, lw, lh),
-		.color = col,
-	});
-}
-
 void il_osk_init(struct il_osk *osk)
 {
 	memset(osk, 0, sizeof(*osk));
@@ -307,7 +195,7 @@ int il_osk_height(int vp_w, int vp_h)
 
 static const struct osk_key *get_row(const struct il_osk *osk, int r, int *out_cols)
 {
-	const struct osk_key *row = osk->symbols ? OSK_SYMS[r] : OSK_ALPHA_WITH_ENTER[r];
+	const struct osk_key *row = osk->symbols ? OSK_SYMS[r] : OSK_ALPHA[r];
 	int n = 0;
 	while (n < OSK_MAX_COLS && row[n].label != NULL) {
 		n++;
@@ -541,12 +429,11 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 	int kb_h = il_osk_height(vp_w, vp_h);
 	int top_y = vp_h - kb_h;
 
-	add_rect(pass, output->wlr_output, 0.0, top_y, (double)vp_w, (double)kb_h,
+	il_render_add_rect(pass, output->wlr_output, 0.0, top_y, (double)vp_w, (double)kb_h,
 			(struct wlr_render_color){0.055f, 0.068f, 0.095f, 0.96f});
-	add_rect(pass, output->wlr_output, 0.0, top_y, (double)vp_w, 1.5,
+	il_render_add_rect(pass, output->wlr_output, 0.0, top_y, (double)vp_w, 1.5,
 			(struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
 
-	(void)OSK_ALPHA;
 	for (int r = 0; r < OSK_ROWS; r++) {
 		int ncols = 0;
 		const struct osk_key *row = get_row(osk, r, &ncols);
@@ -569,8 +456,8 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 						? (struct wlr_render_color){0.11f, 0.14f, 0.20f, 0.95f}
 						: (struct wlr_render_color){0.15f, 0.19f, 0.27f, 0.95f}));
 
-			add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, kbg);
-			add_rect(pass, output->wlr_output, b.x, b.y + b.height - 1.5, b.width, 1.5,
+			il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, kbg);
+			il_render_add_rect(pass, output->wlr_output, b.x, b.y + b.height - 1.5, b.width, 1.5,
 					(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.85f});
 
 			const char *lbl = osk->shift ? k->shift_label : k->label;

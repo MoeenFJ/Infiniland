@@ -2,10 +2,12 @@
 #define INFINILAND_RENDER_H
 
 #include <stdbool.h>
+#include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
 struct il_output;
 struct il_server;
+struct wlr_output;
 
 enum il_hud_action {
 	IL_HUD_NONE = 0,
@@ -16,6 +18,20 @@ enum il_hud_action {
 	IL_HUD_OSK,
 	IL_HUD_POWER,
 };
+
+/* Transform a logical-pixel rectangle into rotated/scaled output buffer pixels. */
+struct wlr_box il_render_to_buffer_box(struct wlr_output *output,
+		double lx, double ly, double lw, double lh);
+
+/* Append a solid logical-coordinate rectangle to the render pass. */
+void il_render_add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh,
+		struct wlr_render_color color);
+
+/* Append a 4-sided rectangular border of given logical thickness. */
+void il_render_add_outline(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double thickness,
+		struct wlr_render_color color);
 
 /* Compute screen-space bounding box of the corner minimap HUD. */
 struct wlr_box il_render_minimap_box(int vp_w, int vp_h);

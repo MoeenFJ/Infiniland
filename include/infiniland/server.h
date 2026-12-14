@@ -93,4 +93,10 @@ bool il_server_init(struct il_server *server);
 void il_server_run(struct il_server *server, const char *startup_cmd);
 void il_server_fini(struct il_server *server);
 
+static inline bool il_server_hud_visible(const struct il_server *server)
+{
+	return (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
+	       server->launcher.open || server->power_panel.open;
+}
+
 #endif

@@ -67,6 +67,7 @@ sources = files(
   'src/render/font.c',
   'src/render/render.c',
   'src/input/input.c',
+  'src/input/touch.c',
   'src/input/osk.c',
   'src/input/text_input.c',
 )
