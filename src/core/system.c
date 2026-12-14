@@ -18,7 +18,7 @@
 #include <wlr/util/log.h>
 
 #define SYSTEM_POLL_MS 1000
-#define BATTERY_POLL_DIV 15
+#define BATTERY_POLL_DIV 3
 
 static bool read_sysfs_str(const char *dir, const char *file, char *buf, size_t sz)
 {
@@ -76,6 +76,8 @@ static bool poll_battery(struct il_system *sys)
 	char buf[64];
 	int prev_cap = bat->capacity;
 	bool prev_chg = bat->charging;
+	bool prev_pwr_avail = bat->power_available;
+	double prev_watts = bat->power_watts;
 
 	if (read_sysfs_str(bat->sysfs_dir, "capacity", buf, sizeof(buf))) {
 		int cap = atoi(buf);
@@ -83,11 +85,44 @@ static bool poll_battery(struct il_system *sys)
 		if (cap > 100) cap = 100;
 		bat->capacity = cap;
 	}
+	bool status_discharging = false;
+	bool status_charging = false;
 	if (read_sysfs_str(bat->sysfs_dir, "status", buf, sizeof(buf))) {
-		bat->charging = (strcmp(buf, "Charging") == 0 || strcmp(buf, "Full") == 0);
+		status_charging = (strcmp(buf, "Charging") == 0);
+		status_discharging = (strcmp(buf, "Discharging") == 0);
+		bat->charging = (status_charging || strcmp(buf, "Full") == 0);
 	}
 
-	return (bat->capacity != prev_cap || bat->charging != prev_chg);
+	double abs_w = 0.0;
+	bool got_pwr = false;
+	if (read_sysfs_str(bat->sysfs_dir, "power_now", buf, sizeof(buf))) {
+		long long uw = atoll(buf);
+		abs_w = fabs((double)uw) * 1e-6;
+		got_pwr = true;
+	} else {
+		char cbuf[64], vbuf[64];
+		if (read_sysfs_str(bat->sysfs_dir, "current_now", cbuf, sizeof(cbuf)) &&
+		    read_sysfs_str(bat->sysfs_dir, "voltage_now", vbuf, sizeof(vbuf))) {
+			long long ua = atoll(cbuf);
+			long long uv = atoll(vbuf);
+			abs_w = fabs((double)ua * 1e-6) * fabs((double)uv * 1e-6);
+			got_pwr = (uv > 0);
+		}
+	}
+	if (got_pwr) {
+		bat->power_available = true;
+		if (status_discharging) {
+			bat->power_watts = -abs_w;
+		} else if (status_charging) {
+			bat->power_watts = abs_w;
+		} else {
+			bat->power_watts = 0.0;
+		}
+	}
+
+	return (bat->capacity != prev_cap || bat->charging != prev_chg ||
+	        bat->power_available != prev_pwr_avail ||
+	        fabs(bat->power_watts - prev_watts) >= 0.05);
 }
 
 static bool poll_cpu_ram(struct il_system *sys)

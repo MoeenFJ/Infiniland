@@ -4,6 +4,7 @@
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/network_panel.h"
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
@@ -172,6 +173,7 @@ static bool controls_visible(const struct il_server *server, int vp_w)
 	       !server->whiteboard.ink_mode &&
 	       !server->launcher.open &&
 	       !server->power_panel.open &&
+	       !server->network_panel.open &&
 	       vp_w >= 460;
 }
 
@@ -1097,7 +1099,19 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 	if (!bat->available || vp_w < 240) {
 		return;
 	}
-	double pw = 86.0, ph = 26.0;
+	char ptxt[16] = {0};
+	if (bat->power_available) {
+		double aw = fabs(bat->power_watts);
+		if (aw < 0.05) {
+			snprintf(ptxt, sizeof(ptxt), "0.0W");
+		} else {
+			snprintf(ptxt, sizeof(ptxt), "%s%.1fW",
+					(bat->power_watts >= 0.0) ? "+" : "-", aw);
+		}
+	}
+
+	double pw = bat->power_available ? 152.0 : 86.0;
+	double ph = 26.0;
 	double px = (double)vp_w - pw - 14.0;
 	double py = 12.0;
 
@@ -1129,8 +1143,17 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 
 	char txt[16];
 	snprintf(txt, sizeof(txt), bat->charging ? "%d%%+" : "%d%%", bat->capacity);
-	il_font_draw(pass, output->wlr_output, txt, px + 34.0, py + 8.0, 1.6, 48.0,
+	il_font_draw(pass, output->wlr_output, txt, px + 34.0, py + 8.0, 1.6, 52.0,
 			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+
+	if (bat->power_available) {
+		add_logical_rect(pass, output->wlr_output, px + 84.0, py + 5.0, 1.0, ph - 10.0,
+				(struct wlr_render_color){0.32f, 0.38f, 0.50f, 0.70f});
+		struct wlr_render_color wcol = (bat->power_watts > 0.05)
+			? (struct wlr_render_color){0.35f, 0.90f, 0.58f, 0.96f}
+			: (struct wlr_render_color){0.76f, 0.84f, 0.96f, 0.92f};
+		il_font_draw(pass, output->wlr_output, ptxt, px + 91.0, py + 8.0, 1.55, 56.0, wcol);
+	}
 }
 
 static void render_whiteboard_ink(struct wlr_render_pass *pass,
@@ -1222,7 +1245,8 @@ static double island_chip_width(const char *name)
 bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx, double sy)
 {
 	if (!il_server_hud_visible(server) || server->whiteboard.ink_mode ||
-	    server->launcher.open || server->power_panel.open || vp_w < 320) {
+	    server->launcher.open || server->power_panel.open ||
+	    server->network_panel.open || vp_w < 320) {
 		return false;
 	}
 	const double py = 44.0, ph = 24.0;
@@ -1276,7 +1300,7 @@ static void render_islands_bar(struct wlr_render_pass *pass,
 {
 	struct il_server *server = output->server;
 	if (server->whiteboard.ink_mode || server->launcher.open ||
-	    server->power_panel.open || vp_w < 320) {
+	    server->power_panel.open || server->network_panel.open || vp_w < 320) {
 		return;
 	}
 	const double py = 44.0, ph = 24.0;
@@ -1502,12 +1526,14 @@ void il_render_output(struct il_output *output)
 		render_perf_hud(pass, output, clock_x);
 		render_battery_hud(pass, output, vp_w);
 		render_controls_hud(pass, output, vp_w, vp_h);
+		il_network_panel_render_hud_button(pass, output, vp_w);
 		render_islands_bar(pass, output, vp_w);
 		render_ink_toolbar(pass, output, vp_w);
 	}
 
 	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
+	il_network_panel_render(pass, output, vp_w, vp_h);
 	il_osk_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 	render_osd_hud(pass, output, vp_w);

@@ -3,6 +3,7 @@
 #include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/network_panel.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/power_panel.h"
@@ -49,6 +50,7 @@ bool il_input_trigger_hud_action(struct il_server *server, enum il_hud_action ac
 	switch (action) {
 	case IL_HUD_LAUNCHER:
 		il_power_panel_close(server);
+		il_network_panel_close(server);
 		il_launcher_toggle(server);
 		return true;
 	case IL_HUD_HOME:
@@ -68,11 +70,13 @@ bool il_input_trigger_hud_action(struct il_server *server, enum il_hud_action ac
 	case IL_HUD_INK:
 		il_launcher_close(server);
 		il_power_panel_close(server);
+		il_network_panel_close(server);
 		server->whiteboard.ink_mode = !server->whiteboard.ink_mode;
 		il_outputs_damage_all(server);
 		return true;
 	case IL_HUD_POWER:
 		il_launcher_close(server);
+		il_network_panel_close(server);
 		il_power_panel_toggle(server);
 		return true;
 	default:
@@ -304,11 +308,20 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 	bool handled = false;
 	uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		if (server->launcher.open || server->power_panel.open || server->osk.open) {
+		if (server->network_panel.open && server->network_panel.prompt_active) {
+			char utf8[16] = {0};
+			xkb_state_key_get_utf8(kb->wlr_keyboard->xkb_state, keycode, utf8, sizeof(utf8));
+			if (il_network_panel_handle_key(server, event->keycode, utf8)) {
+				handled = true;
+			}
+		}
+		if (!handled && (server->launcher.open || server->power_panel.open ||
+		    server->network_panel.open || server->osk.open)) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
 					il_launcher_close(server);
 					il_power_panel_close(server);
+					il_network_panel_close(server);
 					il_osk_builtin_close(server);
 					handled = true;
 					break;
@@ -638,6 +651,17 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	    il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
+	if (ev->button == BTN_LEFT &&
+	    il_network_panel_button_hit_test(server, vp_w, sx, sy)) {
+		il_launcher_close(server);
+		il_power_panel_close(server);
+		il_network_panel_toggle(server);
+		return;
+	}
+	if (ev->button == BTN_LEFT && server->network_panel.open &&
+	    il_network_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
 	if (ev->button == BTN_RIGHT && server->launcher.open &&
 	    il_launcher_toggle_pin_at(server, vp_w, vp_h, sx, sy)) {
 		return;
@@ -717,6 +741,10 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
+	if (server->network_panel.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		il_network_panel_scroll(server, vp_w, vp_h, input->cursor->x, -ev->delta * 2.5);
+		return;
+	}
 	if (server->launcher.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 		il_launcher_scroll(server, -ev->delta * 2.5);
 		return;

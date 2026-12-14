@@ -7,6 +7,7 @@
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
+#include "infiniland/network_panel.h"
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/persistence.h"
@@ -85,6 +86,7 @@ struct il_server {
 	struct il_input input;
 	struct il_text_input_relay text_input_relay;
 	struct il_launcher launcher;
+	struct il_network_panel network_panel;
 	struct il_power_panel power_panel;
 	struct il_osk osk;
 	struct il_system system;
@@ -105,7 +107,8 @@ static inline bool il_server_hud_visible(const struct il_server *server)
 {
 	return il_canvas_is_unfocused(&server->canvas) ||
 	       server->whiteboard.ink_mode ||
-	       server->launcher.open || server->power_panel.open;
+	       server->launcher.open || server->power_panel.open ||
+	       server->network_panel.open;
 }
 
 #endif

@@ -37,6 +37,7 @@ enum il_touch_mode {
 	IL_TOUCH_MINIMAP,         /* Dragging inside the minimap HUD */
 	IL_TOUCH_HUD_SLIDER,      /* Scrubbing HUD volume or brightness slider */
 	IL_TOUCH_LAUNCHER,        /* Tapping or scrolling inside app launcher */
+	IL_TOUCH_NET_PANEL,       /* Tapping or scrolling inside Network & VPN panel */
 	IL_TOUCH_POWER_PANEL,     /* Tapping inside session/power control panel */
 	IL_TOUCH_OSK,             /* Tapping built-in on-screen keyboard */
 	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */

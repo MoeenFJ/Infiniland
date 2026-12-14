@@ -2,6 +2,7 @@
 #include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/network_panel.h"
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
@@ -200,6 +201,7 @@ bool il_server_init(struct il_server *server)
 	il_persistence_load(server);
 	il_launcher_init(&server->launcher);
 	il_osk_init(&server->osk);
+	il_network_panel_init(&server->network_panel, server);
 	il_power_panel_init(&server->power_panel, server);
 	il_system_init(server);
 
@@ -268,6 +270,7 @@ void il_server_fini(struct il_server *server)
 	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
 	il_system_fini(server);
+	il_network_panel_fini(&server->network_panel);
 	il_power_panel_fini(&server->power_panel);
 
 	if (server->wl_display) {

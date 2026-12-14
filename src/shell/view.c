@@ -265,7 +265,8 @@ bool il_view_focus_frame(struct il_view *view)
 bool il_view_snap_magnetic(struct il_server *server)
 {
 	if (!server || server->canvas.locked ||
-	    server->launcher.open || server->power_panel.open) {
+	    server->launcher.open || server->power_panel.open ||
+	    server->network_panel.open) {
 		return false;
 	}
 	struct il_output *output = il_output_primary(server);

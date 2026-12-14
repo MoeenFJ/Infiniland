@@ -13,6 +13,8 @@ struct il_battery_state {
 	bool available;
 	int capacity; /* 0..100 */
 	bool charging;
+	bool power_available;
+	double power_watts; /* positive charging, negative discharging */
 	char sysfs_dir[512];
 };
 

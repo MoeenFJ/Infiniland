@@ -1,5 +1,6 @@
 #include "infiniland/osk.h"
 #include "infiniland/font.h"
+#include "infiniland/network_panel.h"
 #include "infiniland/output.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
@@ -350,6 +351,13 @@ static void activate_key(struct il_server *server, int r, int c, uint32_t time_m
 	case OSK_KEY_CHAR: {
 		uint32_t code = osk->shift && k->shift_keycode ? k->shift_keycode : k->keycode;
 		bool need_sh = osk->shift ? k->shift_need_shift : k->need_shift;
+		const char *lbl = (osk->shift && k->shift_label) ? k->shift_label : k->label;
+		if (il_network_panel_handle_osk_key(server, lbl, code)) {
+			if (osk->shift) osk->shift = false;
+			if (osk->ctrl) osk->ctrl = false;
+			if (osk->alt) osk->alt = false;
+			return;
+		}
 		if (code != 0) {
 			send_key_press(server, code, need_sh, time_msec);
 		}
