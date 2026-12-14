@@ -68,6 +68,13 @@ void il_view_toggle_maximize(struct il_view *view);
 void il_view_get_world_box(const struct il_view *view,
 		double *wx, double *wy, double *ww, double *wh);
 
+/*
+ * Check if any mapped view nearly covers the primary viewport; if so,
+ * smoothly fly the camera to frame it edge-to-edge ("magnetic fullscreen").
+ * Returns true if a snap animation was started.
+ */
+bool il_view_snap_magnetic(struct il_server *server);
+
 enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 		double wx, double wy);
 

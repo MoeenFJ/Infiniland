@@ -3,6 +3,7 @@
 #include "infiniland/layer.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/view.h"
 
 #include <stdlib.h>
 #include <time.h>
@@ -102,7 +103,11 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 	double dt = timespec_diff_sec(&now, &output->last_frame);
 	output->last_frame = now;
 
+	bool was_inertia = server->canvas.inertia_active;
 	bool moved = il_canvas_tick(&server->canvas, dt);
+	if (was_inertia && !server->canvas.inertia_active) {
+		il_view_snap_magnetic(server);
+	}
 	if (output->needs_frame || moved) {
 		output->needs_frame = false;
 		il_render_output(output);

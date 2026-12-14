@@ -409,8 +409,12 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (input->cursor_mode != IL_CURSOR_PASSTHROUGH) {
+			bool was_pan = (input->cursor_mode == IL_CURSOR_PAN_CANVAS);
 			input->cursor_mode = IL_CURSOR_PASSTHROUGH;
 			input->grabbed_view = NULL;
+			if (was_pan) {
+				il_view_snap_magnetic(server);
+			}
 			return;
 		}
 		wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
@@ -525,6 +529,9 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 			il_canvas_zoom_at(&server->canvas, vp_w, vp_h,
 					input->cursor->x, input->cursor->y, factor);
 			il_canvas_apply_zoom_detent(&server->canvas);
+			if (input->scroll_snap_timer) {
+				wl_event_source_timer_update(input->scroll_snap_timer, 250);
+			}
 			il_outputs_damage_all(server);
 			return;
 		}
@@ -920,11 +927,17 @@ static void on_touch_up(struct wl_listener *listener, void *data)
 					input->last_canvas_tap_sy = up_sy;
 				}
 			} else {
-				il_canvas_start_inertia(&server->canvas, input->touch_vx, input->touch_vy);
+				if (hypot(input->touch_vx, input->touch_vy) < 220.0) {
+					il_view_snap_magnetic(server);
+				} else {
+					il_canvas_start_inertia(&server->canvas, input->touch_vx, input->touch_vy);
+				}
 			}
 			il_outputs_damage_all(server);
 		} else if (input->touch_mode == IL_TOUCH_CANVAS_PINCH) {
-			il_canvas_apply_zoom_detent(&server->canvas);
+			if (!il_view_snap_magnetic(server)) {
+				il_canvas_apply_zoom_detent(&server->canvas);
+			}
 			il_outputs_damage_all(server);
 		}
 
@@ -1051,11 +1064,20 @@ static void on_request_set_cursor_shape(struct wl_listener *listener, void *data
 	}
 }
 
+static int on_scroll_snap_timer(void *data)
+{
+	struct il_server *server = data;
+	il_view_snap_magnetic(server);
+	return 0;
+}
+
 void il_input_init(struct il_server *server)
 {
 	struct il_input *input = &server->input;
 	input->server = server;
 	wl_list_init(&input->keyboards);
+	input->scroll_snap_timer = wl_event_loop_add_timer(
+			server->wl_event_loop, on_scroll_snap_timer, server);
 
 	input->cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(input->cursor, server->output_layout);
@@ -1116,6 +1138,10 @@ void il_input_init(struct il_server *server)
 void il_input_fini(struct il_server *server)
 {
 	struct il_input *input = &server->input;
+	if (input->scroll_snap_timer) {
+		wl_event_source_remove(input->scroll_snap_timer);
+		input->scroll_snap_timer = NULL;
+	}
 	if (input->cursor_mgr) {
 		wlr_xcursor_manager_destroy(input->cursor_mgr);
 	}

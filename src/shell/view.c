@@ -130,6 +130,99 @@ void il_view_toggle_maximize(struct il_view *view)
 	il_outputs_damage_all(server);
 }
 
+bool il_view_snap_magnetic(struct il_server *server)
+{
+	if (!server || server->canvas.locked ||
+	    server->launcher.open || server->power_panel.open) {
+		return false;
+	}
+	struct il_output *output = il_output_primary(server);
+	if (!output) {
+		return false;
+	}
+
+	int vp_w = 0, vp_h = 0;
+	il_output_logical_size(output, &vp_w, &vp_h);
+	if (vp_w <= 0 || vp_h <= 0) {
+		return false;
+	}
+
+	const struct il_canvas *c = &server->canvas;
+	struct il_view *best_view = NULL;
+	double best_score = 1e9;
+	double best_cx = 0.0, best_cy = 0.0, best_zoom = 1.0;
+
+	struct il_view *view;
+	wl_list_for_each(view, &server->views, link) {
+		if (!view->mapped) {
+			continue;
+		}
+		double wx, wy, ww, wh;
+		il_view_get_world_box(view, &wx, &wy, &ww, &wh);
+		if (ww <= 16.0 || wh <= 16.0) {
+			continue;
+		}
+
+		double fit_zoom = fmin((double)vp_w / ww, (double)vp_h / wh);
+		if (fit_zoom < IL_CANVAS_MIN_ZOOM) fit_zoom = IL_CANVAS_MIN_ZOOM;
+		if (fit_zoom > IL_CANVAS_MAX_ZOOM) fit_zoom = IL_CANVAS_MAX_ZOOM;
+
+		double zoom_ratio = c->zoom / fit_zoom;
+		if (zoom_ratio < 0.72 || zoom_ratio > 1.22) {
+			continue;
+		}
+
+		double cx = wx + ww * 0.5;
+		double cy = wy + wh * 0.5;
+		double dx_px = fabs(cx - c->cam_x) * c->zoom;
+		double dy_px = fabs(cy - c->cam_y) * c->zoom;
+		if (dx_px > (double)vp_w * 0.22 || dy_px > (double)vp_h * 0.22) {
+			continue;
+		}
+
+		/* Ensure the window actually covers a substantial part of the viewport */
+		double sx, sy;
+		il_canvas_world_to_screen(c, vp_w, vp_h, wx, wy, &sx, &sy);
+		double sw = ww * c->zoom;
+		double sh = wh * c->zoom;
+		double ix1 = fmax(0.0, sx);
+		double iy1 = fmax(0.0, sy);
+		double ix2 = fmin((double)vp_w, sx + sw);
+		double iy2 = fmin((double)vp_h, sy + sh);
+		if (ix2 <= ix1 || iy2 <= iy1) {
+			continue;
+		}
+		double vis_cov_w = (ix2 - ix1) / (double)vp_w;
+		double vis_cov_h = (iy2 - iy1) / (double)vp_h;
+		if (fmax(vis_cov_w, vis_cov_h) < 0.68 || fmin(vis_cov_w, vis_cov_h) < 0.40) {
+			continue;
+		}
+
+		/* Already snapped cleanly; no redundant animation needed */
+		if (dx_px < 1.5 && dy_px < 1.5 && fabs(c->zoom - fit_zoom) < 0.004) {
+			return false;
+		}
+
+		double score = (dx_px / (double)vp_w) + (dy_px / (double)vp_h) +
+		               fabs(zoom_ratio - 1.0);
+		if (score < best_score) {
+			best_score = score;
+			best_view = view;
+			best_cx = cx;
+			best_cy = cy;
+			best_zoom = fit_zoom;
+		}
+	}
+
+	if (!best_view) {
+		return false;
+	}
+
+	il_canvas_fly_to(&server->canvas, best_cx, best_cy, best_zoom);
+	il_outputs_damage_all(server);
+	return true;
+}
+
 enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 		double wx, double wy)
 {

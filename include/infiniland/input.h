@@ -81,6 +81,7 @@ struct il_input {
 	bool tap_candidate;
 
 	struct wl_list keyboards;
+	struct wl_event_source *scroll_snap_timer;
 
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
