@@ -17,23 +17,18 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_xdg_shell.h>
-#include <wlr/util/box.h>
 
-static void touch_norm_to_screen(struct il_input *input, struct wlr_touch *touch,
-		double nx, double ny, double *sx, double *sy)
+static bool stylus_palm_rejected(const struct il_input *input, uint32_t now_msec)
 {
-	struct il_output *output = il_output_primary(input->server);
-	double tx = nx, ty = ny;
-	if (output && output->wlr_output &&
-	    output->wlr_output->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
-		struct wlr_fbox pt = { .x = nx, .y = ny, .width = 0.0, .height = 0.0 };
-		struct wlr_fbox tpt;
-		wlr_fbox_transform(&tpt, &pt, output->wlr_output->transform, 1.0, 1.0);
-		tx = tpt.x;
-		ty = tpt.y;
+	if (input->stylus_in_proximity || input->stylus_tip_down) {
+		return true;
 	}
-	wlr_cursor_absolute_to_layout_coords(input->cursor,
-			touch ? &touch->base : NULL, tx, ty, sx, sy);
+	if (input->stylus_last_active_msec != 0 &&
+	    (int32_t)(now_msec - input->stylus_last_active_msec) >= 0 &&
+	    (now_msec - input->stylus_last_active_msec) < 300) {
+		return true;
+	}
+	return false;
 }
 
 struct il_touch_slot *il_touch_find_slot(struct il_input *input, int32_t id)
@@ -190,14 +185,44 @@ static void handle_client_touch_motion(struct il_input *input,
 	}
 }
 
+void il_touch_reject_palm(struct il_input *input, uint32_t now_msec)
+{
+	if (input->touch_count != 1 ||
+	    (input->touch_mode != IL_TOUCH_CLIENT &&
+	     input->touch_mode != IL_TOUCH_CANVAS_PAN)) {
+		return;
+	}
+	struct il_touch_slot *slots[IL_MAX_TOUCH_POINTS];
+	if (collect_active_slots(input, slots) != 1) {
+		return;
+	}
+	uint32_t age = now_msec - slots[0]->down_msec;
+	if ((int32_t)age < 0 || age > 300) {
+		return;
+	}
+	if (input->touch_mode == IL_TOUCH_CLIENT) {
+		cancel_all_client_touches(input);
+	}
+	slots[0]->active = false;
+	input->touch_count = 0;
+	input->touch_mode = IL_TOUCH_IDLE;
+	input->touch_grabbed_view = NULL;
+	input->tap_candidate = false;
+}
+
 void il_touch_on_down(struct wl_listener *listener, void *data)
 {
 	struct il_input *input = wl_container_of(listener, input, touch_down);
 	struct il_server *server = input->server;
 	struct wlr_touch_down_event *ev = data;
 
+	if (stylus_palm_rejected(input, ev->time_msec)) {
+		return;
+	}
+
 	double sx, sy;
-	touch_norm_to_screen(input, ev->touch, ev->x, ev->y, &sx, &sy);
+	il_input_norm_to_screen(input, ev->touch ? &ev->touch->base : NULL,
+			ev->x, ev->y, &sx, &sy);
 
 	struct il_touch_slot *slot = alloc_touch_slot(input, ev->touch_id);
 	if (!slot) {
@@ -351,7 +376,8 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 	}
 
 	double sx, sy;
-	touch_norm_to_screen(input, ev->touch, ev->x, ev->y, &sx, &sy);
+	il_input_norm_to_screen(input, ev->touch ? &ev->touch->base : NULL,
+			ev->x, ev->y, &sx, &sy);
 	slot->prev_sx = slot->cur_sx;
 	slot->prev_sy = slot->cur_sy;
 	slot->cur_sx = sx;

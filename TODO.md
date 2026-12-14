@@ -21,6 +21,9 @@
 - [x] Firefox/CSD geometry clipping & `src_box` fix
 - [x] Built-in touch On-Screen Keyboard (zero external deps, terminal nav bar + symbols + auto-pan)
 - [x] GNOME-filtered App Launcher with SVG/PNG icons in a 5-column icon grid
+- [x] **Stylus Support (`NVTCapacitivePen` via `wlr_tablet_v2`)**
+  - Forward pressure/tilt/proximity/buttons in world-to-surface coordinates + pointer fallback passthrough
+  - Automatic palm rejection for touch while stylus is in proximity + hover reticle
 
 ## Upcoming Features
 - [ ] **Spatial Islands & Bookmarks UI**
@@ -28,9 +31,6 @@
   - Overview zoom-out mode showing named islands
 - [ ] **Semantic Zoom (Level of Detail)**
   - Below ~35% zoom, render windows as crisp titled summary cards instead of unreadable miniature UI
-- [ ] **Stylus Support (`NVTCapacitivePen` via `wlr_tablet_v2`)**
-  - Forward pressure/tilt/proximity/buttons in world-to-surface coordinates
-  - Automatic palm rejection for touch while stylus is in proximity
 - [ ] **Infinite Whiteboard Annotations**
   - Lightweight vector ink strokes, arrows, and sticky notes directly on the infinite canvas
 - [ ] **Edge Swipes & Ergonomics**

@@ -26,6 +26,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_tablet_v2.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
@@ -170,6 +171,7 @@ bool il_server_init(struct il_server *server)
 	wl_signal_add(&server->xdg_activation->events.request_activate, &server->request_activate);
 
 	server->cursor_shape_mgr = wlr_cursor_shape_manager_v1_create(server->wl_display, 1);
+	server->tablet_mgr = wlr_tablet_v2_create(server->wl_display);
 
 	il_output_init(server);
 	il_xdg_shell_init(server);

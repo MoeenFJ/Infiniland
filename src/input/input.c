@@ -84,6 +84,22 @@ bool il_input_primary_viewport(struct il_server *server, int *vp_w, int *vp_h)
 	return true;
 }
 
+void il_input_norm_to_screen(struct il_input *input, struct wlr_input_device *device,
+		double nx, double ny, double *sx, double *sy)
+{
+	struct il_output *output = il_output_primary(input->server);
+	double tx = nx, ty = ny;
+	if (output && output->wlr_output &&
+	    output->wlr_output->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+		struct wlr_fbox pt = { .x = nx, .y = ny, .width = 0.0, .height = 0.0 };
+		struct wlr_fbox tpt;
+		wlr_fbox_transform(&tpt, &pt, output->wlr_output->transform, 1.0, 1.0);
+		tx = tpt.x;
+		ty = tpt.y;
+	}
+	wlr_cursor_absolute_to_layout_coords(input->cursor, device, tx, ty, sx, sy);
+}
+
 /* ---------------- Keyboard handling ---------------- */
 
 static bool handle_compositor_keybind(struct il_server *server, xkb_keysym_t sym)
@@ -586,9 +602,7 @@ static void on_new_input(struct wl_listener *listener, void *data)
 		wlr_log(WLR_INFO, "Attached touch device: %s", device->name);
 		break;
 	case WLR_INPUT_DEVICE_TABLET:
-		/* Stylus (wlr_tablet_v2) hook reserved for next milestone */
-		wlr_log(WLR_INFO, "Detected tablet/stylus device (pending Phase 2): %s",
-				device->name);
+		il_tablet_attach(server, device);
 		break;
 	default:
 		break;
@@ -756,6 +770,7 @@ void il_input_init(struct il_server *server)
 	struct il_input *input = &server->input;
 	input->server = server;
 	wl_list_init(&input->keyboards);
+	wl_list_init(&input->tablets);
 	input->scroll_snap_timer = wl_event_loop_add_timer(
 			server->wl_event_loop, on_scroll_snap_timer, server);
 

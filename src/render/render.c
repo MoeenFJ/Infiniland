@@ -885,6 +885,21 @@ void il_render_output(struct il_output *output)
 		wlr_surface_for_each_surface(drag->icon->surface, render_surface_cb, &dctx);
 	}
 
+	/* Stylus hover / contact reticle */
+	if (server->input.stylus_in_proximity) {
+		double sx = server->input.stylus_sx;
+		double sy = server->input.stylus_sy;
+		if (server->input.stylus_tip_down) {
+			add_logical_rect(pass, wlr_output, sx - 2.0, sy - 2.0, 4.0, 4.0,
+					(struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.90f});
+		} else {
+			il_render_add_outline(pass, wlr_output, sx - 5.0, sy - 5.0, 10.0, 10.0, 1.5,
+					(struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.90f});
+			add_logical_rect(pass, wlr_output, sx - 1.0, sy - 1.0, 2.0, 2.0,
+					(struct wlr_render_color){0.95f, 0.98f, 1.0f, 0.95f});
+		}
+	}
+
 	wlr_render_pass_submit(pass);
 	wlr_output_commit_state(wlr_output, &state);
 	wlr_output_state_finish(&state);

@@ -91,7 +91,14 @@ struct il_input {
 	struct wlr_keyboard fallback_kb;
 	bool fallback_kb_ready;
 	struct wl_list keyboards;
+	struct wl_list tablets; /* il_tablet.link */
 	struct wl_event_source *scroll_snap_timer;
+
+	/* Stylus / pen state (for hover reticle & touch palm rejection) */
+	bool stylus_in_proximity;
+	bool stylus_tip_down;
+	double stylus_sx, stylus_sy;
+	uint32_t stylus_last_active_msec;
 
 	/* Active Wayland Drag and Drop state */
 	struct wlr_drag *active_drag;

@@ -22,6 +22,7 @@ struct wlr_seat;
 struct wlr_cursor_shape_manager_v1;
 struct wlr_fractional_scale_manager_v1;
 struct wlr_input_method_manager_v2;
+struct wlr_tablet_manager_v2;
 struct wlr_text_input_manager_v3;
 struct wlr_virtual_keyboard_manager_v1;
 struct wlr_xdg_activation_v1;
@@ -68,6 +69,7 @@ struct il_server {
 	struct wl_listener request_set_cursor_shape;
 
 	struct wlr_fractional_scale_manager_v1 *fractional_scale_mgr;
+	struct wlr_tablet_manager_v2 *tablet_mgr;
 
 	struct wlr_seat *seat;
 	struct wl_list views; /* il_view.link, front = topmost */
@@ -82,7 +84,6 @@ struct il_server {
 	struct il_snap_guide snap_guide;
 
 	/* Future extension hooks:
-	 * - struct wlr_tablet_manager_v2 *tablet_mgr;
 	 * - struct wlr_xwayland *xwayland;
 	 */
 	bool running;
