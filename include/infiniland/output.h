@@ -29,5 +29,6 @@ void il_output_schedule_frame(struct il_output *output);
 void il_outputs_damage_all(struct il_server *server);
 struct il_output *il_output_primary(struct il_server *server);
 void il_output_logical_size(struct il_output *output, int *w, int *h);
+void il_output_rotate_cw(struct il_output *output);
 
 #endif

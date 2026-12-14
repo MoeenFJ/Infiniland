@@ -85,12 +85,13 @@ static struct wlr_box hud_button_box(int vp_h, int index)
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy)
 {
 	(void)vp_w;
-	const enum il_hud_action actions[3] = {
+	const enum il_hud_action actions[4] = {
 		IL_HUD_NEW_TERM,
 		IL_HUD_HOME,
 		IL_HUD_LOCK_TOGGLE,
+		IL_HUD_ROTATE,
 	};
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		if (sx >= b.x && sx <= b.x + b.width &&
 		    sy >= b.y && sy <= b.y + b.height) {
@@ -439,7 +440,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 	const struct wlr_render_color border = {0.28f, 0.34f, 0.45f, 0.85f};
 	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
 
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 4; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		struct wlr_render_color bc = (i == 2 && c->locked)
 			? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f}
@@ -465,7 +466,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			add_logical_rect(pass, output->wlr_output, cx + 6.0, cy - 8.0, 2.0, 16.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx - 2.0, cy - 2.0, 4.0, 4.0,
 					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
-		} else {
+		} else if (i == 2) {
 			/* Lock icon: toggle canvas pan/zoom lock */
 			struct wlr_render_color lc = c->locked
 				? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 1.0f}
@@ -476,6 +477,14 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 				add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 9.0, 2.0, 7.0, lc);
 			}
 			add_logical_rect(pass, output->wlr_output, cx - 7.0, cy - 2.0, 14.0, 10.0, lc);
+		} else {
+			/* Rotate icon: open loop with arrowhead */
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 8.0, 16.0, 2.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx + 6.0, cy - 8.0, 2.0, 14.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 12.0, 2.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 2.0, 2.0, 8.0, fg);
+			add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 11.0, 5.0, 3.0,
+					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
 		}
 	}
 }

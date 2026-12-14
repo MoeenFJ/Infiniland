@@ -21,6 +21,7 @@
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/box.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -47,6 +48,9 @@ static bool trigger_hud_action(struct il_server *server, enum il_hud_action acti
 		server->canvas.locked = !server->canvas.locked;
 		il_outputs_damage_all(server);
 		return true;
+	case IL_HUD_ROTATE:
+		il_output_rotate_cw(il_output_primary(server));
+		return true;
 	default:
 		return false;
 	}
@@ -65,8 +69,18 @@ static bool primary_viewport(struct il_server *server, int *vp_w, int *vp_h)
 static void touch_norm_to_screen(struct il_input *input, struct wlr_touch *touch,
 		double nx, double ny, double *sx, double *sy)
 {
+	struct il_output *output = il_output_primary(input->server);
+	double tx = nx, ty = ny;
+	if (output && output->wlr_output &&
+	    output->wlr_output->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+		struct wlr_fbox pt = { .x = nx, .y = ny, .width = 0.0, .height = 0.0 };
+		struct wlr_fbox tpt;
+		wlr_fbox_transform(&tpt, &pt, output->wlr_output->transform, 1.0, 1.0);
+		tx = tpt.x;
+		ty = tpt.y;
+	}
 	wlr_cursor_absolute_to_layout_coords(input->cursor,
-			touch ? &touch->base : NULL, nx, ny, sx, sy);
+			touch ? &touch->base : NULL, tx, ty, sx, sy);
 }
 
 static struct il_touch_slot *find_touch_slot(struct il_input *input, int32_t id)
@@ -163,6 +177,10 @@ static bool handle_compositor_keybind(struct il_server *server, xkb_keysym_t sym
 	case XKB_KEY_L:
 		server->canvas.locked = !server->canvas.locked;
 		il_outputs_damage_all(server);
+		return true;
+	case XKB_KEY_r:
+	case XKB_KEY_R:
+		il_output_rotate_cw(il_output_primary(server));
 		return true;
 	case XKB_KEY_equal:
 	case XKB_KEY_plus: {

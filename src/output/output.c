@@ -48,6 +48,38 @@ void il_output_logical_size(struct il_output *output, int *w, int *h)
 	wlr_output_effective_resolution(output->wlr_output, w, h);
 }
 
+void il_output_rotate_cw(struct il_output *output)
+{
+	if (!output || !output->wlr_output) {
+		return;
+	}
+	enum wl_output_transform next;
+	switch (output->wlr_output->transform) {
+	case WL_OUTPUT_TRANSFORM_NORMAL:
+		next = WL_OUTPUT_TRANSFORM_270;
+		break;
+	case WL_OUTPUT_TRANSFORM_270:
+		next = WL_OUTPUT_TRANSFORM_180;
+		break;
+	case WL_OUTPUT_TRANSFORM_180:
+		next = WL_OUTPUT_TRANSFORM_90;
+		break;
+	case WL_OUTPUT_TRANSFORM_90:
+	default:
+		next = WL_OUTPUT_TRANSFORM_NORMAL;
+		break;
+	}
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_transform(&state, next);
+	if (wlr_output_commit_state(output->wlr_output, &state)) {
+		il_layer_arrange_output(output);
+		il_output_schedule_frame(output);
+	}
+	wlr_output_state_finish(&state);
+}
+
 static void on_output_frame(struct wl_listener *listener, void *data)
 {
 	(void)data;
@@ -109,6 +141,7 @@ static void on_new_output(struct wl_listener *listener, void *data)
 	/* Auto-select HiDPI scale for high-density tablet panels (>220 DPI). */
 	int phys_w = wlr_output->phys_width;
 	int px_w = mode ? mode->width : wlr_output->width;
+	int px_h = mode ? mode->height : wlr_output->height;
 	if (phys_w > 0 && px_w > 0) {
 		double dpi = ((double)px_w * 25.4) / (double)phys_w;
 		if (dpi >= 220.0) {
@@ -116,6 +149,11 @@ static void on_new_output(struct wl_listener *listener, void *data)
 		} else if (dpi >= 150.0) {
 			wlr_output_state_set_scale(&state, 1.5f);
 		}
+	}
+
+	/* Default naturally portrait tablet panels to landscape orientation. */
+	if (px_w > 0 && px_h > px_w) {
+		wlr_output_state_set_transform(&state, WL_OUTPUT_TRANSFORM_270);
 	}
 
 	wlr_output_commit_state(wlr_output, &state);
