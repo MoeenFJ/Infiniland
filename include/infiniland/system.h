@@ -60,6 +60,9 @@ struct il_system {
 	char session_path[160];
 	int power_inhibit_fd;
 	bool suspended;
+
+	int osd_kind; /* 0=none, 1=volume, 2=brightness */
+	struct wl_event_source *osd_timer;
 };
 
 void il_system_init(struct il_server *server);
@@ -69,5 +72,8 @@ void il_system_wake(struct il_server *server);
 void il_system_set_brightness(struct il_server *server, int percent);
 void il_system_set_volume(struct il_server *server, int percent, bool immediate);
 void il_system_toggle_mute(struct il_server *server);
+void il_system_adjust_volume(struct il_server *server, int delta);
+void il_system_adjust_brightness(struct il_server *server, int delta);
+void il_system_show_osd(struct il_server *server, int kind);
 
 #endif

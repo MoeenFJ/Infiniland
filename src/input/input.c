@@ -185,27 +185,126 @@ static void on_keyboard_modifiers(struct wl_listener *listener, void *data)
 	wlr_seat_keyboard_notify_modifiers(kb->server->seat, &kb->wlr_keyboard->modifiers);
 }
 
+static uint32_t classify_hw_media_key(uint32_t ev_keycode, const xkb_keysym_t *syms, int nsyms)
+{
+	switch (ev_keycode) {
+	case KEY_POWER:
+		return KEY_POWER;
+	case KEY_VOLUMEUP:
+		return KEY_VOLUMEUP;
+	case KEY_VOLUMEDOWN:
+		return KEY_VOLUMEDOWN;
+	case KEY_MUTE:
+		return KEY_MUTE;
+	case KEY_BRIGHTNESSUP:
+		return KEY_BRIGHTNESSUP;
+	case KEY_BRIGHTNESSDOWN:
+		return KEY_BRIGHTNESSDOWN;
+	default:
+		break;
+	}
+	for (int i = 0; i < nsyms; i++) {
+		switch (syms[i]) {
+		case XKB_KEY_XF86PowerOff:
+			return KEY_POWER;
+		case XKB_KEY_XF86AudioRaiseVolume:
+			return KEY_VOLUMEUP;
+		case XKB_KEY_XF86AudioLowerVolume:
+			return KEY_VOLUMEDOWN;
+		case XKB_KEY_XF86AudioMute:
+			return KEY_MUTE;
+		case XKB_KEY_XF86MonBrightnessUp:
+			return KEY_BRIGHTNESSUP;
+		case XKB_KEY_XF86MonBrightnessDown:
+			return KEY_BRIGHTNESSDOWN;
+		default:
+			break;
+		}
+	}
+	return 0;
+}
+
+static void apply_hw_media_step(struct il_server *server, uint32_t hw_key)
+{
+	switch (hw_key) {
+	case KEY_VOLUMEUP:
+		il_system_adjust_volume(server, 5);
+		break;
+	case KEY_VOLUMEDOWN:
+		il_system_adjust_volume(server, -5);
+		break;
+	case KEY_MUTE:
+		il_system_toggle_mute(server);
+		il_system_show_osd(server, 1);
+		break;
+	case KEY_BRIGHTNESSUP:
+		il_system_adjust_brightness(server, 5);
+		break;
+	case KEY_BRIGHTNESSDOWN:
+		il_system_adjust_brightness(server, -5);
+		break;
+	case KEY_POWER:
+		il_system_suspend(server);
+		break;
+	default:
+		break;
+	}
+}
+
+static int on_hw_key_repeat_timer(void *data)
+{
+	struct il_server *server = data;
+	struct il_input *input = &server->input;
+	if (input->hw_repeat_keycode == 0) {
+		return 0;
+	}
+	apply_hw_media_step(server, input->hw_repeat_keycode);
+	wl_event_source_timer_update(input->hw_key_repeat_timer, 90);
+	return 0;
+}
+
+static void stop_hw_key_repeat(struct il_input *input, uint32_t hw_key)
+{
+	if (hw_key == 0 || input->hw_repeat_keycode == hw_key) {
+		input->hw_repeat_keycode = 0;
+		if (input->hw_key_repeat_timer) {
+			wl_event_source_timer_update(input->hw_key_repeat_timer, 0);
+		}
+	}
+}
+
 static void on_keyboard_key(struct wl_listener *listener, void *data)
 {
 	struct il_keyboard *kb = wl_container_of(listener, kb, key);
 	struct il_server *server = kb->server;
+	struct il_input *input = &server->input;
 	struct wlr_keyboard_key_event *event = data;
 
 	uint32_t keycode = event->keycode + 8;
 	const xkb_keysym_t *syms = NULL;
 	int nsyms = xkb_state_key_get_syms(kb->wlr_keyboard->xkb_state, keycode, &syms);
 
+	uint32_t hw_key = classify_hw_media_key(event->keycode, syms, nsyms);
+	if (hw_key != 0) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			apply_hw_media_step(server, hw_key);
+			if (hw_key == KEY_VOLUMEUP || hw_key == KEY_VOLUMEDOWN ||
+			    hw_key == KEY_BRIGHTNESSUP || hw_key == KEY_BRIGHTNESSDOWN) {
+				input->hw_repeat_keycode = hw_key;
+				if (input->hw_key_repeat_timer) {
+					wl_event_source_timer_update(input->hw_key_repeat_timer, 360);
+				}
+			}
+		} else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+			stop_hw_key_repeat(input, hw_key);
+		}
+		return;
+	}
+
 	bool handled = false;
 	uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		for (int i = 0; i < nsyms; i++) {
-			if (syms[i] == XKB_KEY_XF86PowerOff) {
-				il_system_suspend(server);
-				handled = true;
-				break;
-			}
-		}
-		if (!handled && (server->launcher.open || server->power_panel.open || server->osk.open)) {
+		if (server->launcher.open || server->power_panel.open || server->osk.open) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
 					il_launcher_close(server);
@@ -237,6 +336,7 @@ static void on_keyboard_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_keyboard *kb = wl_container_of(listener, kb, destroy);
+	stop_hw_key_repeat(&kb->server->input, 0);
 	wl_list_remove(&kb->modifiers.link);
 	wl_list_remove(&kb->key.link);
 	wl_list_remove(&kb->destroy.link);
@@ -956,6 +1056,8 @@ void il_input_init(struct il_server *server)
 	wl_list_init(&input->tablets);
 	input->scroll_snap_timer = wl_event_loop_add_timer(
 			server->wl_event_loop, on_scroll_snap_timer, server);
+	input->hw_key_repeat_timer = wl_event_loop_add_timer(
+			server->wl_event_loop, on_hw_key_repeat_timer, server);
 
 	input->cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(input->cursor, server->output_layout);
@@ -1048,6 +1150,10 @@ void il_input_fini(struct il_server *server)
 	if (input->scroll_snap_timer) {
 		wl_event_source_remove(input->scroll_snap_timer);
 		input->scroll_snap_timer = NULL;
+	}
+	if (input->hw_key_repeat_timer) {
+		wl_event_source_remove(input->hw_key_repeat_timer);
+		input->hw_key_repeat_timer = NULL;
 	}
 
 	safe_remove_listener(&input->cursor_motion);

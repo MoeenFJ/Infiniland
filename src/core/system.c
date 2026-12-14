@@ -418,6 +418,10 @@ void il_system_init(struct il_server *server)
 void il_system_fini(struct il_server *server)
 {
 	struct il_system *sys = &server->system;
+	if (sys->osd_timer) {
+		wl_event_source_remove(sys->osd_timer);
+		sys->osd_timer = NULL;
+	}
 	if (sys->battery_timer) {
 		wl_event_source_remove(sys->battery_timer);
 		sys->battery_timer = NULL;
@@ -583,4 +587,55 @@ void il_system_toggle_mute(struct il_server *server)
 	au->muted = !au->muted;
 	clock_gettime(CLOCK_MONOTONIC, &au->last_cmd_at);
 	spawn_audio_cmd("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle");
+}
+
+static int on_osd_timer(void *data)
+{
+	struct il_system *sys = data;
+	sys->osd_kind = 0;
+	il_outputs_damage_box(sys->server, 0.0, 0.0, 2200.0, 120.0);
+	return 0;
+}
+
+void il_system_show_osd(struct il_server *server, int kind)
+{
+	struct il_system *sys = &server->system;
+	sys->osd_kind = kind;
+	if (!sys->osd_timer) {
+		sys->osd_timer = wl_event_loop_add_timer(
+				server->wl_event_loop, on_osd_timer, sys);
+	}
+	if (sys->osd_timer) {
+		wl_event_source_timer_update(sys->osd_timer, 1800);
+	}
+	il_outputs_damage_all(server);
+}
+
+void il_system_adjust_volume(struct il_server *server, int delta)
+{
+	struct il_system *sys = &server->system;
+	if (!sys->audio.available) {
+		poll_audio(sys);
+	}
+	int pct = sys->audio.percent + delta;
+	if (pct < 0) pct = 0;
+	if (pct > 100) pct = 100;
+	il_system_set_volume(server, pct, true);
+	il_system_show_osd(server, 1);
+}
+
+void il_system_adjust_brightness(struct il_server *server, int delta)
+{
+	struct il_system *sys = &server->system;
+	if (!sys->backlight.available) {
+		poll_backlight(sys);
+	}
+	if (!sys->backlight.available) {
+		return;
+	}
+	int pct = sys->backlight.percent + delta;
+	if (pct < 2) pct = 2;
+	if (pct > 100) pct = 100;
+	il_system_set_brightness(server, pct);
+	il_system_show_osd(server, 2);
 }

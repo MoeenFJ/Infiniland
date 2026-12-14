@@ -103,6 +103,8 @@ struct il_input {
 	struct wl_list keyboards;
 	struct wl_list tablets; /* il_tablet.link */
 	struct wl_event_source *scroll_snap_timer;
+	struct wl_event_source *hw_key_repeat_timer;
+	uint32_t hw_repeat_keycode;
 
 	/* Stylus / pen state (for hover reticle & touch palm rejection) */
 	bool stylus_in_proximity;

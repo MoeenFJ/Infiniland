@@ -243,6 +243,32 @@ static void render_slider_row(struct wlr_render_pass *pass, struct wlr_output *w
 			(struct wlr_render_color){0.88f, 0.92f, 0.98f, 0.95f});
 }
 
+static void render_speaker_glyph(struct wlr_render_pass *pass, struct wlr_output *wlr_output,
+		double ix, double iy, bool muted, struct wlr_render_color vcol)
+{
+	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
+	add_logical_rect(pass, wlr_output, ix, iy + 3.0, 5.0, 6.0, fg);
+	add_logical_rect(pass, wlr_output, ix + 5.0, iy + 1.0, 4.0, 10.0, fg);
+	if (muted) {
+		add_logical_rect(pass, wlr_output, ix + 11.0, iy + 2.0, 6.0, 2.0, vcol);
+		add_logical_rect(pass, wlr_output, ix + 11.0, iy + 8.0, 6.0, 2.0, vcol);
+		add_logical_rect(pass, wlr_output, ix + 13.0, iy + 4.0, 2.0, 4.0, vcol);
+	} else {
+		add_logical_rect(pass, wlr_output, ix + 11.0, iy + 3.0, 2.0, 6.0, vcol);
+		add_logical_rect(pass, wlr_output, ix + 15.0, iy + 1.0, 2.0, 10.0, vcol);
+	}
+}
+
+static void render_sun_glyph(struct wlr_render_pass *pass, struct wlr_output *wlr_output,
+		double sx, double sy, struct wlr_render_color bcol)
+{
+	add_logical_rect(pass, wlr_output, sx - 3.0, sy - 3.0, 6.0, 6.0, bcol);
+	add_logical_rect(pass, wlr_output, sx - 6.0, sy - 1.0, 2.0, 2.0, bcol);
+	add_logical_rect(pass, wlr_output, sx + 4.0, sy - 1.0, 2.0, 2.0, bcol);
+	add_logical_rect(pass, wlr_output, sx - 1.0, sy - 6.0, 2.0, 2.0, bcol);
+	add_logical_rect(pass, wlr_output, sx - 1.0, sy + 4.0, 2.0, 2.0, bcol);
+}
+
 static void render_controls_hud(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
@@ -257,25 +283,14 @@ static void render_controls_hud(struct wlr_render_pass *pass,
 
 	const struct il_audio_state *au = &server->system.audio;
 	const struct il_backlight_state *bl = &server->system.backlight;
-	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
 
 	/* Row 1: Speaker icon + Volume slider */
 	double r1y = (double)card.y + 8.0;
 	double ix = (double)card.x + 12.0;
-	double iy = r1y + 5.0;
 	struct wlr_render_color vcol = au->muted
 		? (struct wlr_render_color){0.92f, 0.42f, 0.46f, 0.95f}
 		: (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
-	add_logical_rect(pass, output->wlr_output, ix, iy + 3.0, 5.0, 6.0, fg);
-	add_logical_rect(pass, output->wlr_output, ix + 5.0, iy + 1.0, 4.0, 10.0, fg);
-	if (au->muted) {
-		add_logical_rect(pass, output->wlr_output, ix + 11.0, iy + 2.0, 6.0, 2.0, vcol);
-		add_logical_rect(pass, output->wlr_output, ix + 11.0, iy + 8.0, 6.0, 2.0, vcol);
-		add_logical_rect(pass, output->wlr_output, ix + 13.0, iy + 4.0, 2.0, 4.0, vcol);
-	} else {
-		add_logical_rect(pass, output->wlr_output, ix + 11.0, iy + 3.0, 2.0, 6.0, vcol);
-		add_logical_rect(pass, output->wlr_output, ix + 15.0, iy + 1.0, 2.0, 10.0, vcol);
-	}
+	render_speaker_glyph(pass, output->wlr_output, ix, r1y + 5.0, au->muted, vcol);
 	char vtxt[12];
 	if (au->muted) {
 		snprintf(vtxt, sizeof(vtxt), "MUTE");
@@ -287,13 +302,8 @@ static void render_controls_hud(struct wlr_render_pass *pass,
 
 	/* Row 2: Sun icon + Brightness slider */
 	double r2y = (double)card.y + 36.0;
-	double sx = ix + 6.0, sy = r2y + 8.0;
 	struct wlr_render_color bcol = {0.96f, 0.76f, 0.26f, 0.95f};
-	add_logical_rect(pass, output->wlr_output, sx - 3.0, sy - 3.0, 6.0, 6.0, bcol);
-	add_logical_rect(pass, output->wlr_output, sx - 6.0, sy - 1.0, 2.0, 2.0, bcol);
-	add_logical_rect(pass, output->wlr_output, sx + 4.0, sy - 1.0, 2.0, 2.0, bcol);
-	add_logical_rect(pass, output->wlr_output, sx - 1.0, sy - 6.0, 2.0, 2.0, bcol);
-	add_logical_rect(pass, output->wlr_output, sx - 1.0, sy + 4.0, 2.0, 2.0, bcol);
+	render_sun_glyph(pass, output->wlr_output, ix + 6.0, r2y + 8.0, bcol);
 	char btxt[12];
 	if (bl->available) {
 		snprintf(btxt, sizeof(btxt), "%d%%", bl->percent);
@@ -302,6 +312,42 @@ static void render_controls_hud(struct wlr_render_pass *pass,
 	}
 	render_slider_row(pass, output->wlr_output, tx, r2y + 7.5, tw, r2y,
 			bl->available ? bl->percent : 0, bcol, btxt);
+}
+
+static void render_osd_hud(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w)
+{
+	const struct il_system *sys = &output->server->system;
+	if (sys->osd_kind == 0 || vp_w < 260) {
+		return;
+	}
+	double pw = 224.0, ph = 34.0;
+	double px = ((double)vp_w - pw) * 0.5;
+	double py = il_server_hud_visible(output->server) ? 46.0 : 14.0;
+	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
+
+	if (sys->osd_kind == 1) {
+		struct wlr_render_color vcol = sys->audio.muted
+			? (struct wlr_render_color){0.92f, 0.42f, 0.46f, 0.95f}
+			: (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
+		render_speaker_glyph(pass, output->wlr_output, px + 14.0, py + 11.0,
+				sys->audio.muted, vcol);
+		char vtxt[12];
+		if (sys->audio.muted) {
+			snprintf(vtxt, sizeof(vtxt), "MUTE");
+		} else {
+			snprintf(vtxt, sizeof(vtxt), "%d%%", sys->audio.percent);
+		}
+		render_slider_row(pass, output->wlr_output, px + 40.0, py + 13.5, 130.0,
+				py + 6.0, sys->audio.muted ? 0 : sys->audio.percent, vcol, vtxt);
+	} else if (sys->osd_kind == 2) {
+		struct wlr_render_color bcol = {0.96f, 0.76f, 0.26f, 0.95f};
+		render_sun_glyph(pass, output->wlr_output, px + 20.0, py + 17.0, bcol);
+		char btxt[12];
+		snprintf(btxt, sizeof(btxt), "%d%%", sys->backlight.percent);
+		render_slider_row(pass, output->wlr_output, px + 40.0, py + 13.5, 130.0,
+				py + 6.0, sys->backlight.percent, bcol, btxt);
+	}
 }
 
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy)
@@ -1464,6 +1510,7 @@ void il_render_output(struct il_output *output)
 	il_launcher_render(pass, output, vp_w, vp_h);
 	il_osk_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
+	render_osd_hud(pass, output, vp_w);
 	render_gesture_pill(pass, output, vp_w, vp_h);
 	render_edge_feedback(pass, output, vp_w, vp_h);
 
