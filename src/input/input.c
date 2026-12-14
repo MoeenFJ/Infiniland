@@ -1405,21 +1405,53 @@ void il_input_init(struct il_server *server)
 	input->fallback_kb_ready = true;
 }
 
+static void safe_remove_listener(struct wl_listener *l)
+{
+	if (l->link.prev && l->link.next) {
+		wl_list_remove(&l->link);
+		l->link.prev = NULL;
+		l->link.next = NULL;
+	}
+}
+
 void il_input_fini(struct il_server *server)
 {
 	struct il_input *input = &server->input;
-	if (input->fallback_kb_ready) {
-		wlr_keyboard_finish(&input->fallback_kb);
-		input->fallback_kb_ready = false;
-	}
 	if (input->scroll_snap_timer) {
 		wl_event_source_remove(input->scroll_snap_timer);
 		input->scroll_snap_timer = NULL;
 	}
+
+	safe_remove_listener(&input->cursor_motion);
+	safe_remove_listener(&input->cursor_motion_absolute);
+	safe_remove_listener(&input->cursor_button);
+	safe_remove_listener(&input->cursor_axis);
+	safe_remove_listener(&input->cursor_frame);
+	safe_remove_listener(&input->touch_down);
+	safe_remove_listener(&input->touch_up);
+	safe_remove_listener(&input->touch_motion);
+	safe_remove_listener(&input->touch_cancel);
+	safe_remove_listener(&input->touch_frame);
+
+	safe_remove_listener(&input->new_input);
+	safe_remove_listener(&server->new_virtual_keyboard);
+	safe_remove_listener(&input->request_cursor);
+	safe_remove_listener(&input->request_set_selection);
+	safe_remove_listener(&input->request_set_primary_selection);
+	safe_remove_listener(&server->request_set_cursor_shape);
+	safe_remove_listener(&input->request_start_drag);
+	safe_remove_listener(&input->start_drag);
+
 	if (input->cursor_mgr) {
 		wlr_xcursor_manager_destroy(input->cursor_mgr);
+		input->cursor_mgr = NULL;
 	}
 	if (input->cursor) {
 		wlr_cursor_destroy(input->cursor);
+		input->cursor = NULL;
+	}
+	if (input->fallback_kb_ready) {
+		wlr_keyboard_finish(&input->fallback_kb);
+		input->fallback_kb_ready = false;
 	}
 }

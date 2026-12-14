@@ -676,6 +676,111 @@ static void render_snap_guides(struct wlr_render_pass *pass,
 	}
 }
 
+static void draw_hud_pill(struct wlr_render_pass *pass,
+		struct wlr_output *wlr_output, double px, double py, double pw, double ph)
+{
+	add_logical_rect(pass, wlr_output, px, py, pw, ph,
+			(struct wlr_render_color){0.06f, 0.08f, 0.12f, 0.82f});
+	add_logical_rect(pass, wlr_output, px, py, pw, 1.0,
+			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
+	add_logical_rect(pass, wlr_output, px, py + ph - 1.0, pw, 1.0,
+			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
+}
+
+static struct wlr_render_color usage_meter_color(int pct)
+{
+	if (pct >= 85) {
+		return (struct wlr_render_color){0.94f, 0.34f, 0.38f, 0.95f};
+	}
+	if (pct >= 60) {
+		return (struct wlr_render_color){0.95f, 0.68f, 0.24f, 0.95f};
+	}
+	return (struct wlr_render_color){0.35f, 0.82f, 0.88f, 0.95f};
+}
+
+static double draw_usage_pill(struct wlr_render_pass *pass,
+		struct wlr_output *wlr_output, double px, double py,
+		const char *label, int pct)
+{
+	const double ph = 26.0;
+	const double bar_w = 22.0;
+	const double bar_h = 8.0;
+	const double font_px = 1.6;
+	double tw = il_font_measure_width(label, font_px);
+	double pw = 8.0 + bar_w + 7.0 + tw + 9.0;
+
+	draw_hud_pill(pass, wlr_output, px, py, pw, ph);
+
+	double bx = px + 8.0;
+	double by = py + (ph - bar_h) * 0.5;
+	add_logical_rect(pass, wlr_output, bx, by, bar_w, bar_h,
+			(struct wlr_render_color){0.14f, 0.17f, 0.24f, 0.95f});
+	double fw = (bar_w * (double)pct) / 100.0;
+	if (fw > 0.5) {
+		add_logical_rect(pass, wlr_output, bx, by, fw, bar_h, usage_meter_color(pct));
+	}
+
+	il_font_draw(pass, wlr_output, label, bx + bar_w + 7.0, py + 8.0, font_px,
+			tw + 2.0, (struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+	return pw;
+}
+
+static double render_clock_hud(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w)
+{
+	const struct il_system_stats *st = &output->server->system.stats;
+	if (st->clock_text[0] == '\0' || vp_w < 260) {
+		return (double)vp_w;
+	}
+	const double font_px = 1.6;
+	const double ph = 26.0;
+	const double py = 12.0;
+	double tw = il_font_measure_width(st->clock_text, font_px);
+	double pw = tw + 24.0;
+	if (pw > (double)vp_w - 28.0) {
+		return (double)vp_w;
+	}
+	double px = ((double)vp_w - pw) * 0.5;
+
+	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
+	il_font_draw(pass, output->wlr_output, st->clock_text, px + 12.0, py + 8.0,
+			font_px, tw + 2.0, (struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+	return px;
+}
+
+static void render_perf_hud(struct wlr_render_pass *pass,
+		struct il_output *output, double clock_left_x)
+{
+	const struct il_system_stats *st = &output->server->system.stats;
+	const double py = 12.0;
+	double x = 14.0;
+
+	char cpu_txt[20];
+	snprintf(cpu_txt, sizeof(cpu_txt), "CPU %d%%", st->cpu_percent);
+	double cpu_w_est = 8.0 + 22.0 + 7.0 + il_font_measure_width(cpu_txt, 1.6) + 9.0;
+	if (x + cpu_w_est > clock_left_x - 10.0) {
+		return;
+	}
+	double cw = draw_usage_pill(pass, output->wlr_output, x, py, cpu_txt, st->cpu_percent);
+	x += cw + 8.0;
+
+	if (!st->ram_available) {
+		return;
+	}
+	char ram_txt[32];
+	snprintf(ram_txt, sizeof(ram_txt), "RAM %.1f/%.1fG",
+			(double)st->ram_used_mb / 1024.0,
+			(double)st->ram_total_mb / 1024.0);
+	double ram_w_est = 8.0 + 22.0 + 7.0 + il_font_measure_width(ram_txt, 1.6) + 9.0;
+	if (x + ram_w_est > clock_left_x - 10.0) {
+		snprintf(ram_txt, sizeof(ram_txt), "RAM %d%%", st->ram_percent);
+		ram_w_est = 8.0 + 22.0 + 7.0 + il_font_measure_width(ram_txt, 1.6) + 9.0;
+	}
+	if (x + ram_w_est <= clock_left_x - 10.0) {
+		draw_usage_pill(pass, output->wlr_output, x, py, ram_txt, st->ram_percent);
+	}
+}
+
 static void render_battery_hud(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w)
 {
@@ -687,12 +792,7 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 	double px = (double)vp_w - pw - 14.0;
 	double py = 12.0;
 
-	add_logical_rect(pass, output->wlr_output, px, py, pw, ph,
-			(struct wlr_render_color){0.06f, 0.08f, 0.12f, 0.82f});
-	add_logical_rect(pass, output->wlr_output, px, py, pw, 1.0,
-			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
-	add_logical_rect(pass, output->wlr_output, px, py + ph - 1.0, pw, 1.0,
-			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
+	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
 
 	/* Battery icon */
 	double bx = px + 8.0, by = py + 7.0, bw = 20.0, bh = 12.0;
@@ -752,12 +852,14 @@ void il_render_output(struct il_output *output)
 	render_views(pass, output, vp_w, vp_h, &now);
 	render_snap_guides(pass, output, vp_w, vp_h);
 
-	/* Only show HUD controls, minimap, and battery when zoomed out (or panel open) */
+	/* Only show HUD controls, minimap, and top status pills when zoomed out (or panel open) */
 	bool show_controls = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
 	                     server->launcher.open || server->power_panel.open;
 	if (show_controls) {
 		render_minimap_hud(pass, output, vp_w, vp_h);
 		render_hud_buttons(pass, output, vp_w, vp_h);
+		double clock_x = render_clock_hud(pass, output, vp_w);
+		render_perf_hud(pass, output, clock_x);
 		render_battery_hud(pass, output, vp_w);
 	}
 

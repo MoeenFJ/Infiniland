@@ -34,6 +34,52 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 
+struct il_surface_tracker {
+	struct il_server *server;
+	struct wlr_surface *surface;
+	bool was_mapped;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+static void on_surface_commit(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_surface_tracker *tr = wl_container_of(listener, tr, commit);
+	if (tr->surface->mapped || tr->was_mapped) {
+		il_outputs_damage_all(tr->server);
+	}
+	tr->was_mapped = tr->surface->mapped;
+}
+
+static void on_surface_destroy(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_surface_tracker *tr = wl_container_of(listener, tr, destroy);
+	wl_list_remove(&tr->commit.link);
+	wl_list_remove(&tr->destroy.link);
+	free(tr);
+}
+
+static void on_new_surface(struct wl_listener *listener, void *data)
+{
+	struct il_server *server = wl_container_of(listener, server, new_surface);
+	struct wlr_surface *surface = data;
+	struct il_surface_tracker *tr = calloc(1, sizeof(*tr));
+	if (!tr) {
+		return;
+	}
+	tr->server = server;
+	tr->surface = surface;
+	tr->was_mapped = surface->mapped;
+
+	tr->commit.notify = on_surface_commit;
+	wl_signal_add(&surface->events.commit, &tr->commit);
+
+	tr->destroy.notify = on_surface_destroy;
+	wl_signal_add(&surface->events.destroy, &tr->destroy);
+}
+
 static void on_xdg_activation_request_activate(struct wl_listener *listener, void *data)
 {
 	struct il_server *server = wl_container_of(listener, server, request_activate);
@@ -83,6 +129,8 @@ bool il_server_init(struct il_server *server)
 	}
 
 	server->compositor = wlr_compositor_create(server->wl_display, 5, server->renderer);
+	server->new_surface.notify = on_new_surface;
+	wl_signal_add(&server->compositor->events.new_surface, &server->new_surface);
 	wlr_subcompositor_create(server->wl_display);
 	wlr_data_device_manager_create(server->wl_display);
 	wlr_primary_selection_v1_device_manager_create(server->wl_display);
@@ -165,9 +213,23 @@ void il_server_fini(struct il_server *server)
 	il_launcher_fini(&server->launcher);
 	il_system_fini(server);
 	il_power_panel_fini(&server->power_panel);
-	il_input_fini(server);
+
 	if (server->wl_display) {
 		wl_display_destroy_clients(server->wl_display);
+	}
+
+	il_input_fini(server);
+
+	if (server->wl_display) {
+		wl_list_remove(&server->new_output.link);
+		wl_list_remove(&server->new_xdg_toplevel.link);
+		wl_list_remove(&server->new_xdg_popup.link);
+		wl_list_remove(&server->new_layer_surface.link);
+		wl_list_remove(&server->request_activate.link);
+		wl_list_remove(&server->new_surface.link);
+		wl_list_remove(&server->text_input_relay.new_text_input.link);
+		wl_list_remove(&server->text_input_relay.new_input_method.link);
 		wl_display_destroy(server->wl_display);
+		server->wl_display = NULL;
 	}
 }

@@ -1,18 +1,22 @@
 #include "infiniland/system.h"
+#include "infiniland/canvas.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
 
 #include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <systemd/sd-bus.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/log.h>
 
-#define BATTERY_POLL_MS 15000
+#define SYSTEM_POLL_MS 1000
+#define BATTERY_POLL_DIV 15
 
 static bool read_sysfs_str(const char *dir, const char *file, char *buf, size_t sz)
 {
@@ -57,14 +61,14 @@ static void find_battery_dir(struct il_battery_state *bat)
 	closedir(dir);
 }
 
-static void poll_battery(struct il_system *sys)
+static bool poll_battery(struct il_system *sys)
 {
 	struct il_battery_state *bat = &sys->battery;
 	if (!bat->available) {
 		find_battery_dir(bat);
 	}
 	if (!bat->available) {
-		return;
+		return false;
 	}
 
 	char buf[64];
@@ -81,16 +85,118 @@ static void poll_battery(struct il_system *sys)
 		bat->charging = (strcmp(buf, "Charging") == 0 || strcmp(buf, "Full") == 0);
 	}
 
-	if (bat->capacity != prev_cap || bat->charging != prev_chg) {
-		il_outputs_damage_all(sys->server);
+	return (bat->capacity != prev_cap || bat->charging != prev_chg);
+}
+
+static bool poll_cpu_ram(struct il_system *sys)
+{
+	struct il_system_stats *st = &sys->stats;
+	int prev_cpu = st->cpu_percent;
+	int prev_ram = st->ram_percent;
+	unsigned int prev_used_mb = st->ram_used_mb;
+
+	FILE *fp = fopen("/proc/stat", "r");
+	if (fp) {
+		char line[256];
+		if (fgets(line, sizeof(line), fp)) {
+			unsigned long long v[8] = {0};
+			int n = sscanf(line, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+					&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+			if (n >= 4) {
+				uint64_t idle = v[3] + v[4];
+				uint64_t total = 0;
+				for (int i = 0; i < n; i++) {
+					total += v[i];
+				}
+				if (st->cpu_primed && total > st->prev_cpu_total) {
+					uint64_t dt = total - st->prev_cpu_total;
+					uint64_t di = (idle >= st->prev_cpu_idle) ? (idle - st->prev_cpu_idle) : 0;
+					uint64_t busy = (dt > di) ? (dt - di) : 0;
+					int pct = (int)llround(100.0 * (double)busy / (double)dt);
+					if (pct < 0) pct = 0;
+					if (pct > 100) pct = 100;
+					st->cpu_percent = pct;
+				}
+				st->prev_cpu_total = total;
+				st->prev_cpu_idle = idle;
+				st->cpu_primed = true;
+			}
+		}
+		fclose(fp);
 	}
+
+	fp = fopen("/proc/meminfo", "r");
+	if (fp) {
+		char line[256];
+		unsigned long long mem_total = 0;
+		unsigned long long mem_avail = 0;
+		bool got_total = false, got_avail = false;
+		while (fgets(line, sizeof(line), fp)) {
+			unsigned long long val = 0;
+			if (!got_total && sscanf(line, "MemTotal: %llu kB", &val) == 1) {
+				mem_total = val;
+				got_total = true;
+			} else if (!got_avail && sscanf(line, "MemAvailable: %llu kB", &val) == 1) {
+				mem_avail = val;
+				got_avail = true;
+			}
+			if (got_total && got_avail) {
+				break;
+			}
+		}
+		fclose(fp);
+		if (got_total && mem_total > 0) {
+			unsigned long long used = (mem_total > mem_avail) ? (mem_total - mem_avail) : 0;
+			int pct = (int)((used * 100ULL) / mem_total);
+			if (pct < 0) pct = 0;
+			if (pct > 100) pct = 100;
+			st->ram_available = true;
+			st->ram_percent = pct;
+			st->ram_used_mb = (unsigned int)(used / 1024ULL);
+			st->ram_total_mb = (unsigned int)(mem_total / 1024ULL);
+		}
+	}
+
+	return (st->cpu_percent != prev_cpu ||
+	        st->ram_percent != prev_ram ||
+	        st->ram_used_mb != prev_used_mb);
+}
+
+static bool poll_clock(struct il_system *sys)
+{
+	time_t now = time(NULL);
+	struct tm tm_now;
+	if (!localtime_r(&now, &tm_now)) {
+		return false;
+	}
+	char buf[48];
+	if (strftime(buf, sizeof(buf), "%a %b %d, %Y  %H:%M:%S", &tm_now) == 0) {
+		return false;
+	}
+	if (strcmp(sys->stats.clock_text, buf) != 0) {
+		snprintf(sys->stats.clock_text, sizeof(sys->stats.clock_text), "%s", buf);
+		return true;
+	}
+	return false;
 }
 
 static int on_battery_timer(void *data)
 {
 	struct il_system *sys = data;
-	poll_battery(sys);
-	wl_event_source_timer_update(sys->battery_timer, BATTERY_POLL_MS);
+	bool changed = poll_cpu_ram(sys);
+	changed = poll_clock(sys) || changed;
+	if (++sys->battery_tick_div >= BATTERY_POLL_DIV) {
+		sys->battery_tick_div = 0;
+		changed = poll_battery(sys) || changed;
+	}
+
+	struct il_server *server = sys->server;
+	bool hud_visible = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
+	                   server->launcher.open || server->power_panel.open;
+	if (changed && hud_visible) {
+		il_outputs_damage_all(server);
+	}
+	wl_event_source_timer_update(sys->battery_timer, SYSTEM_POLL_MS);
 	return 0;
 }
 
@@ -172,9 +278,11 @@ void il_system_init(struct il_server *server)
 	sys->power_inhibit_fd = -1;
 
 	poll_battery(sys);
+	poll_cpu_ram(sys);
+	poll_clock(sys);
 	sys->battery_timer = wl_event_loop_add_timer(
 			server->wl_event_loop, on_battery_timer, sys);
-	wl_event_source_timer_update(sys->battery_timer, BATTERY_POLL_MS);
+	wl_event_source_timer_update(sys->battery_timer, SYSTEM_POLL_MS);
 
 	if (sd_bus_open_system(&sys->bus) >= 0 && sys->bus) {
 		acquire_power_key_inhibit(sys);

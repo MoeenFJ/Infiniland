@@ -43,6 +43,7 @@ struct il_server {
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
 	struct wlr_compositor *compositor;
+	struct wl_listener new_surface;
 
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs; /* il_output.link */

@@ -2,6 +2,7 @@
 #define INFINILAND_SYSTEM_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 struct il_server;
 struct sd_bus;
@@ -14,10 +15,26 @@ struct il_battery_state {
 	char sysfs_dir[512];
 };
 
+struct il_system_stats {
+	int cpu_percent;
+	uint64_t prev_cpu_total;
+	uint64_t prev_cpu_idle;
+	bool cpu_primed;
+
+	bool ram_available;
+	int ram_percent;
+	unsigned int ram_used_mb;
+	unsigned int ram_total_mb;
+
+	char clock_text[48];
+};
+
 struct il_system {
 	struct il_server *server;
 	struct il_battery_state battery;
+	struct il_system_stats stats;
 	struct wl_event_source *battery_timer;
+	int battery_tick_div;
 
 	struct sd_bus *bus;
 	struct wl_event_source *bus_fd_source;
