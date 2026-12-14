@@ -13,6 +13,8 @@
 - [x] Built-in touch App Launcher overlay (`.desktop` scanner + touch grid)
 - [x] Bottom Session & Power control panel (`Logout`, `Restart`, `Reboot`, `Shutdown` with two-tap arming guard)
 - [x] Magnetic fullscreen window snap when panning/zooming a window to nearly fill the screen
+- [x] 3-finger canvas zoom & pan with 2-finger multi-touch reserved for apps
+- [x] Wayland touch/pointer Drag and Drop with drag icon rendering and edge auto-pan
 
 ## Upcoming Features
 - [ ] **Spatial Islands & Bookmarks UI**

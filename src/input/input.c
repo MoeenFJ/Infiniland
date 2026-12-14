@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <wlr/backend.h>
+#include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
@@ -319,6 +320,29 @@ static void register_keyboard(struct il_server *server, struct wlr_keyboard *wlr
 
 /* ---------------- Pointer handling (for desktop/mouse testing) ---------------- */
 
+static struct wlr_surface *hit_test_screen_surface(struct il_server *server,
+		double sx, double sy, double *sub_x, double *sub_y)
+{
+	int vp_w = 1280, vp_h = 800;
+	primary_viewport(server, &vp_w, &vp_h);
+
+	struct il_output *output = il_output_primary(server);
+	struct wlr_surface *surface = NULL;
+
+	if (output) {
+		surface = il_layer_surface_at(output, sx, sy, sub_x, sub_y, true);
+	}
+	if (!surface) {
+		double wx, wy;
+		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
+		il_view_at(server, wx, wy, &surface, sub_x, sub_y);
+	}
+	if (!surface && output) {
+		surface = il_layer_surface_at(output, sx, sy, sub_x, sub_y, false);
+	}
+	return surface;
+}
+
 static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 {
 	struct il_input *input = &server->input;
@@ -331,6 +355,13 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 	double dsy = sy - input->last_ptr_sy;
 	input->last_ptr_sx = sx;
 	input->last_ptr_sy = sy;
+
+	if (input->active_drag &&
+	    input->active_drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
+		input->drag_sx = sx;
+		input->drag_sy = sy;
+		il_outputs_damage_all(server);
+	}
 
 	if (input->cursor_mode == IL_CURSOR_PAN_CANVAS) {
 		il_canvas_pan_screen(&server->canvas, dsx, dsy);
@@ -357,19 +388,8 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 		return;
 	}
 
-	struct il_output *output = il_output_primary(server);
-	struct wlr_surface *surface = NULL;
 	double sub_x = 0.0, sub_y = 0.0;
-
-	if (output) {
-		surface = il_layer_surface_at(output, sx, sy, &sub_x, &sub_y, true);
-	}
-	if (!surface) {
-		il_view_at(server, wx, wy, &surface, &sub_x, &sub_y);
-	}
-	if (!surface && output) {
-		surface = il_layer_surface_at(output, sx, sy, &sub_x, &sub_y, false);
-	}
+	struct wlr_surface *surface = hit_test_screen_surface(server, sx, sy, &sub_x, &sub_y);
 
 	if (surface) {
 		wlr_seat_pointer_notify_enter(server->seat, surface, sub_x, sub_y);
@@ -571,43 +591,31 @@ static void on_touch_down(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	primary_viewport(server, &vp_w, &vp_h);
 
-	/* 2 fingers anywhere => upgrade to pinch-to-zoom + 2-finger pan */
+	/* 2 fingers: reserved for apps (native multi-touch scroll/pinch) */
 	if (input->touch_count == 2) {
-		if (input->touch_mode == IL_TOUCH_CLIENT) {
-			cancel_all_client_touches(input);
+		if (input->touch_mode == IL_TOUCH_CLIENT && !input->active_drag) {
+			double sub_x = 0.0, sub_y = 0.0;
+			struct wlr_surface *surface = hit_test_screen_surface(
+					server, sx, sy, &sub_x, &sub_y);
+			if (surface) {
+				wlr_seat_touch_notify_down(server->seat, surface,
+						ev->time_msec, ev->touch_id, sub_x, sub_y);
+			}
 		}
-		il_canvas_stop_motion(&server->canvas);
-		input->touch_mode = IL_TOUCH_CANVAS_PINCH;
 		input->tap_candidate = false;
-		input->touch_vx = 0.0;
-		input->touch_vy = 0.0;
 		return;
 	}
 
-	/* 3 fingers => grab & move window under centroid across infinite canvas */
+	/* 3+ fingers anywhere: universal canvas pan & pinch-to-zoom */
 	if (input->touch_count >= 3) {
-		if (input->touch_mode == IL_TOUCH_CLIENT) {
+		if (input->touch_mode == IL_TOUCH_CLIENT && !input->active_drag) {
 			cancel_all_client_touches(input);
 		}
-		struct il_touch_slot *slots[IL_MAX_TOUCH_POINTS];
-		int n = collect_active_slots(input, slots);
-		double cx = 0.0, cy = 0.0;
-		for (int i = 0; i < n; i++) {
-			cx += slots[i]->cur_sx;
-			cy += slots[i]->cur_sy;
-		}
-		cx /= (double)n;
-		cy /= (double)n;
-
-		double wx, wy;
-		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, cx, cy, &wx, &wy);
-		struct il_view *v = il_view_at(server, wx, wy, NULL, NULL, NULL);
-		if (v) {
-			il_view_focus(v);
-			input->touch_mode = IL_TOUCH_VIEW_MOVE;
-			input->touch_grabbed_view = v;
-			input->touch_view_offset_wx = v->wx - wx;
-			input->touch_view_offset_wy = v->wy - wy;
+		if (!input->active_drag) {
+			il_canvas_stop_motion(&server->canvas);
+			input->touch_mode = IL_TOUCH_CANVAS_PINCH;
+			input->touch_vx = 0.0;
+			input->touch_vy = 0.0;
 		}
 		input->tap_candidate = false;
 		return;
@@ -730,16 +738,30 @@ static void on_touch_motion(struct wl_listener *listener, void *data)
 	double dt = (double)(ev->time_msec - input->last_motion_msec) * 1e-3;
 	input->last_motion_msec = ev->time_msec;
 
+	if (input->active_drag &&
+	    input->active_drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH &&
+	    ev->touch_id == input->drag_touch_id) {
+		input->drag_sx = sx;
+		input->drag_sy = sy;
+		double sub_x = 0.0, sub_y = 0.0;
+		struct wlr_surface *hit = hit_test_screen_surface(server, sx, sy, &sub_x, &sub_y);
+		if (hit) {
+			wlr_seat_touch_point_focus(server->seat, hit, ev->time_msec,
+					ev->touch_id, sub_x, sub_y);
+			wlr_seat_touch_notify_motion(server->seat, ev->time_msec,
+					ev->touch_id, sub_x, sub_y);
+		} else {
+			wlr_seat_touch_notify_clear_focus(server->seat, ev->time_msec, ev->touch_id);
+		}
+		il_outputs_damage_all(server);
+		return;
+	}
+
 	if (input->touch_mode == IL_TOUCH_CLIENT) {
 		struct wlr_touch_point *pt = wlr_seat_touch_get_point(server->seat, ev->touch_id);
 		if (pt && pt->surface) {
-			struct il_output *output = il_output_primary(server);
-			struct wlr_surface *hit = NULL;
 			double sub_x = 0.0, sub_y = 0.0;
-
-			if (output) {
-				hit = il_layer_surface_at(output, sx, sy, &sub_x, &sub_y, true);
-			}
+			struct wlr_surface *hit = hit_test_screen_surface(server, sx, sy, &sub_x, &sub_y);
 			if (hit == pt->surface) {
 				wlr_seat_touch_notify_motion(server->seat, ev->time_msec,
 						ev->touch_id, sub_x, sub_y);
@@ -748,21 +770,15 @@ static void on_touch_motion(struct wl_listener *listener, void *data)
 
 			double wx, wy;
 			il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
-			struct il_view *v = il_view_at(server, wx, wy, &hit, &sub_x, &sub_y);
-			if (v && hit == pt->surface) {
-				wlr_seat_touch_notify_motion(server->seat, ev->time_msec,
-						ev->touch_id, sub_x, sub_y);
-			} else {
-				/* Fallback: approximate surface-local relative to view origin */
-				struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(pt->surface);
-				if (tl) {
-					struct il_view *owner;
-					wl_list_for_each(owner, &server->views, link) {
-						if (owner->xdg_toplevel == tl) {
-							wlr_seat_touch_notify_motion(server->seat, ev->time_msec,
-									ev->touch_id, wx - owner->wx, wy - owner->wy);
-							break;
-						}
+			struct wlr_surface *root = wlr_surface_get_root_surface(pt->surface);
+			struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(root);
+			if (tl) {
+				struct il_view *owner;
+				wl_list_for_each(owner, &server->views, link) {
+					if (owner->xdg_toplevel == tl) {
+						wlr_seat_touch_notify_motion(server->seat, ev->time_msec,
+								ev->touch_id, wx - owner->wx, wy - owner->wy);
+						break;
 					}
 				}
 			}
@@ -823,27 +839,46 @@ static void on_touch_motion(struct wl_listener *listener, void *data)
 		if (n < 2) {
 			return;
 		}
-		struct il_touch_slot *a = slots[0];
-		struct il_touch_slot *b = slots[1];
 
-		double prev_cx = (a->prev_sx + b->prev_sx) * 0.5;
-		double prev_cy = (a->prev_sy + b->prev_sy) * 0.5;
-		double cur_cx = (a->cur_sx + b->cur_sx) * 0.5;
-		double cur_cy = (a->cur_sy + b->cur_sy) * 0.5;
-
-		double prev_dist = hypot(b->prev_sx - a->prev_sx, b->prev_sy - a->prev_sy);
-		double cur_dist = hypot(b->cur_sx - a->cur_sx, b->cur_sy - a->cur_sy);
-
-		il_canvas_pan_screen(&server->canvas, cur_cx - prev_cx, cur_cy - prev_cy);
-		if (prev_dist > 16.0 && cur_dist > 16.0) {
-			il_canvas_zoom_at(&server->canvas, vp_w, vp_h,
-					cur_cx, cur_cy, cur_dist / prev_dist);
+		double prev_cx = 0.0, prev_cy = 0.0;
+		double cur_cx = 0.0, cur_cy = 0.0;
+		for (int i = 0; i < n; i++) {
+			prev_cx += slots[i]->prev_sx;
+			prev_cy += slots[i]->prev_sy;
+			cur_cx += slots[i]->cur_sx;
+			cur_cy += slots[i]->cur_sy;
 		}
-		/* Reset prev so the partner finger doesn't re-apply stale delta */
-		a->prev_sx = a->cur_sx;
-		a->prev_sy = a->cur_sy;
-		b->prev_sx = b->cur_sx;
-		b->prev_sy = b->cur_sy;
+		prev_cx /= (double)n;
+		prev_cy /= (double)n;
+		cur_cx /= (double)n;
+		cur_cy /= (double)n;
+
+		double prev_spread = 0.0, cur_spread = 0.0;
+		for (int i = 0; i < n; i++) {
+			prev_spread += hypot(slots[i]->prev_sx - prev_cx, slots[i]->prev_sy - prev_cy);
+			cur_spread += hypot(slots[i]->cur_sx - cur_cx, slots[i]->cur_sy - cur_cy);
+		}
+		prev_spread /= (double)n;
+		cur_spread /= (double)n;
+
+		double dsx = cur_cx - prev_cx;
+		double dsy = cur_cy - prev_cy;
+		il_canvas_pan_screen(&server->canvas, dsx, dsy);
+		if (prev_spread > 14.0 && cur_spread > 14.0) {
+			il_canvas_zoom_at(&server->canvas, vp_w, vp_h,
+					cur_cx, cur_cy, cur_spread / prev_spread);
+		}
+		if (dt > 0.001 && dt < 0.2) {
+			double inst_vx = dsx / dt;
+			double inst_vy = dsy / dt;
+			input->touch_vx = input->touch_vx * 0.65 + inst_vx * 0.35;
+			input->touch_vy = input->touch_vy * 0.65 + inst_vy * 0.35;
+		}
+
+		for (int i = 0; i < n; i++) {
+			slots[i]->prev_sx = slots[i]->cur_sx;
+			slots[i]->prev_sy = slots[i]->cur_sy;
+		}
 
 		il_outputs_damage_all(server);
 		return;
@@ -945,12 +980,19 @@ static void on_touch_up(struct wl_listener *listener, void *data)
 		input->touch_grabbed_view = NULL;
 		input->tap_candidate = false;
 	} else if (input->touch_count == 1 && input->touch_mode == IL_TOUCH_CANVAS_PINCH) {
-		/* Dropping from 2 fingers to 1 resumes smooth pan without jump */
+		/* Dropping from multi-finger canvas pinch to 1 finger continues pan without click */
 		il_canvas_apply_zoom_detent(&server->canvas);
 		input->touch_mode = IL_TOUCH_CANVAS_PAN;
 		input->tap_candidate = false;
 		input->touch_vx = 0.0;
 		input->touch_vy = 0.0;
+	} else if (input->touch_count >= 2 && input->touch_mode == IL_TOUCH_CANVAS_PINCH) {
+		struct il_touch_slot *slots[IL_MAX_TOUCH_POINTS];
+		int n = collect_active_slots(input, slots);
+		for (int i = 0; i < n; i++) {
+			slots[i]->prev_sx = slots[i]->cur_sx;
+			slots[i]->prev_sy = slots[i]->cur_sy;
+		}
 	}
 }
 
@@ -1064,6 +1106,105 @@ static void on_request_set_cursor_shape(struct wl_listener *listener, void *data
 	}
 }
 
+static void on_drag_icon_destroy(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_input *input = wl_container_of(listener, input, drag_icon_destroy);
+	wl_list_remove(&input->drag_icon_destroy.link);
+	wl_list_init(&input->drag_icon_destroy.link);
+	il_outputs_damage_all(input->server);
+}
+
+static void on_drag_destroy(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_input *input = wl_container_of(listener, input, drag_destroy);
+	wl_list_remove(&input->drag_destroy.link);
+	wl_list_remove(&input->drag_icon_destroy.link);
+	wl_list_init(&input->drag_icon_destroy.link);
+	input->active_drag = NULL;
+	il_outputs_damage_all(input->server);
+}
+
+static void on_request_start_drag(struct wl_listener *listener, void *data)
+{
+	struct il_input *input = wl_container_of(listener, input, request_start_drag);
+	struct il_server *server = input->server;
+	struct wlr_seat_request_start_drag_event *ev = data;
+
+	struct wlr_touch_point *point = NULL;
+	if (wlr_seat_validate_pointer_grab_serial(server->seat, ev->origin, ev->serial)) {
+		wlr_seat_start_pointer_drag(server->seat, ev->drag, ev->serial);
+	} else if (wlr_seat_validate_touch_grab_serial(server->seat, ev->origin,
+	                                               ev->serial, &point)) {
+		wlr_seat_start_touch_drag(server->seat, ev->drag, ev->serial, point);
+	} else {
+		wlr_log(WLR_DEBUG, "Ignoring start_drag request with invalid serial");
+		if (ev->drag->source) {
+			wlr_data_source_destroy(ev->drag->source);
+		}
+	}
+}
+
+static void on_start_drag(struct wl_listener *listener, void *data)
+{
+	struct il_input *input = wl_container_of(listener, input, start_drag);
+	struct wlr_drag *drag = data;
+	input->active_drag = drag;
+
+	if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH) {
+		input->drag_touch_id = drag->touch_id;
+		struct il_touch_slot *slot = find_touch_slot(input, drag->touch_id);
+		if (slot) {
+			input->drag_sx = slot->cur_sx;
+			input->drag_sy = slot->cur_sy;
+		}
+	} else {
+		input->drag_sx = input->cursor->x;
+		input->drag_sy = input->cursor->y;
+	}
+
+	input->drag_destroy.notify = on_drag_destroy;
+	wl_signal_add(&drag->events.destroy, &input->drag_destroy);
+
+	wl_list_init(&input->drag_icon_destroy.link);
+	if (drag->icon) {
+		input->drag_icon_destroy.notify = on_drag_icon_destroy;
+		wl_signal_add(&drag->icon->events.destroy, &input->drag_icon_destroy);
+	}
+	il_outputs_damage_all(input->server);
+}
+
+void il_input_refresh_drag_target(struct il_server *server, uint32_t time_msec)
+{
+	struct il_input *input = &server->input;
+	if (!input->active_drag) {
+		return;
+	}
+	double sub_x = 0.0, sub_y = 0.0;
+	struct wlr_surface *hit = hit_test_screen_surface(
+			server, input->drag_sx, input->drag_sy, &sub_x, &sub_y);
+
+	if (input->active_drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH) {
+		if (hit) {
+			wlr_seat_touch_point_focus(server->seat, hit, time_msec,
+					input->drag_touch_id, sub_x, sub_y);
+			wlr_seat_touch_notify_motion(server->seat, time_msec,
+					input->drag_touch_id, sub_x, sub_y);
+		} else {
+			wlr_seat_touch_notify_clear_focus(server->seat, time_msec,
+					input->drag_touch_id);
+		}
+	} else if (input->active_drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
+		if (hit) {
+			wlr_seat_pointer_notify_enter(server->seat, hit, sub_x, sub_y);
+			wlr_seat_pointer_notify_motion(server->seat, time_msec, sub_x, sub_y);
+		} else {
+			wlr_seat_pointer_clear_focus(server->seat);
+		}
+	}
+}
+
 static int on_scroll_snap_timer(void *data)
 {
 	struct il_server *server = data;
@@ -1133,6 +1274,12 @@ void il_input_init(struct il_server *server)
 	server->request_set_cursor_shape.notify = on_request_set_cursor_shape;
 	wl_signal_add(&server->cursor_shape_mgr->events.request_set_shape,
 			&server->request_set_cursor_shape);
+
+	input->request_start_drag.notify = on_request_start_drag;
+	wl_signal_add(&server->seat->events.request_start_drag, &input->request_start_drag);
+
+	input->start_drag.notify = on_start_drag;
+	wl_signal_add(&server->seat->events.start_drag, &input->start_drag);
 }
 
 void il_input_fini(struct il_server *server)

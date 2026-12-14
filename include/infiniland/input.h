@@ -10,6 +10,7 @@
 
 struct il_server;
 struct il_view;
+struct wlr_drag;
 struct wlr_input_device;
 struct wlr_pointer;
 struct wlr_touch;
@@ -24,10 +25,10 @@ enum il_cursor_mode {
 
 enum il_touch_mode {
 	IL_TOUCH_IDLE = 0,
-	IL_TOUCH_CLIENT,          /* 1 finger passed directly to focused Wayland surface */
+	IL_TOUCH_CLIENT,          /* 1-2 fingers passed directly to Wayland surface */
 	IL_TOUCH_CANVAS_PAN,      /* 1 finger dragging empty canvas */
-	IL_TOUCH_CANVAS_PINCH,    /* 2 fingers panning + pinching to zoom */
-	IL_TOUCH_VIEW_MOVE,       /* 1 finger titlebar drag or 3 fingers dragging a view */
+	IL_TOUCH_CANVAS_PINCH,    /* 3+ fingers panning + pinching to zoom anywhere */
+	IL_TOUCH_VIEW_MOVE,       /* 1 finger titlebar drag moving a view */
 	IL_TOUCH_VIEW_RESIZE,     /* 1 finger bottom-right corner resize grip */
 	IL_TOUCH_MINIMAP,         /* Dragging inside the minimap HUD */
 	IL_TOUCH_LAUNCHER,        /* Tapping or scrolling inside app launcher */
@@ -83,6 +84,15 @@ struct il_input {
 	struct wl_list keyboards;
 	struct wl_event_source *scroll_snap_timer;
 
+	/* Active Wayland Drag and Drop state */
+	struct wlr_drag *active_drag;
+	int32_t drag_touch_id;
+	double drag_sx, drag_sy;
+	struct wl_listener request_start_drag;
+	struct wl_listener start_drag;
+	struct wl_listener drag_destroy;
+	struct wl_listener drag_icon_destroy;
+
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
 	struct wl_listener request_set_selection;
@@ -103,5 +113,8 @@ struct il_input {
 
 void il_input_init(struct il_server *server);
 void il_input_fini(struct il_server *server);
+
+/* Re-evaluate drag target surface after edge auto-pan moves the canvas. */
+void il_input_refresh_drag_target(struct il_server *server, uint32_t time_msec);
 
 #endif

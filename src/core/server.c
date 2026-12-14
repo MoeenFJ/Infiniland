@@ -19,6 +19,7 @@
 #include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -106,6 +107,7 @@ bool il_server_init(struct il_server *server)
 	server->text_input_mgr = wlr_text_input_manager_v3_create(server->wl_display);
 	server->input_method_mgr = wlr_input_method_manager_v2_create(server->wl_display);
 	server->virtual_keyboard_mgr = wlr_virtual_keyboard_manager_v1_create(server->wl_display);
+	wlr_pointer_gestures_v1_create(server->wl_display);
 
 	server->xdg_activation = wlr_xdg_activation_v1_create(server->wl_display);
 	server->request_activate.notify = on_xdg_activation_request_activate;

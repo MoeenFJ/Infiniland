@@ -14,6 +14,7 @@
 #include <time.h>
 #include <wlr/render/pass.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_seat.h>
@@ -635,6 +636,23 @@ void il_render_output(struct il_output *output)
 	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
+
+	/* Render Wayland Drag-and-Drop icon on top at active finger/cursor position */
+	struct wlr_drag *drag = output->server->input.active_drag;
+	if (drag && drag->icon && drag->icon->surface && drag->icon->surface->mapped) {
+		struct surface_render_ctx dctx = {
+			.pass = pass,
+			.output = wlr_output,
+			.canvas = &output->server->canvas,
+			.vp_w = vp_w,
+			.vp_h = vp_h,
+			.base_x = output->server->input.drag_sx,
+			.base_y = output->server->input.drag_sy,
+			.is_world_space = false,
+			.now = &now,
+		};
+		wlr_surface_for_each_surface(drag->icon->surface, render_surface_cb, &dctx);
+	}
 
 	wlr_render_pass_submit(pass);
 	wlr_output_commit_state(wlr_output, &state);
