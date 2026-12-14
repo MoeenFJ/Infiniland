@@ -188,15 +188,13 @@ static void on_new_output(struct wl_listener *listener, void *data)
 		wlr_output_state_set_mode(&state, mode);
 	}
 
-	/* Auto-select HiDPI scale for high-density tablet panels (>220 DPI). */
+	/* Auto-select 1.5x GNOME-style HiDPI scale for high-density tablet panels (>=150 DPI). */
 	int phys_w = wlr_output->phys_width;
 	int px_w = mode ? mode->width : wlr_output->width;
 	int px_h = mode ? mode->height : wlr_output->height;
 	if (phys_w > 0 && px_w > 0) {
 		double dpi = ((double)px_w * 25.4) / (double)phys_w;
-		if (dpi >= 220.0) {
-			wlr_output_state_set_scale(&state, 2.0f);
-		} else if (dpi >= 150.0) {
+		if (dpi >= 150.0) {
 			wlr_output_state_set_scale(&state, 1.5f);
 		}
 	}

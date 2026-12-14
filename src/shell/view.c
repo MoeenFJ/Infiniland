@@ -610,6 +610,11 @@ static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 	struct wlr_surface *surface = xdg_surface->surface;
 
 	if (xdg_surface->initial_commit) {
+		struct il_output *primary = il_output_primary(view->server);
+		if (primary && primary->wlr_output) {
+			wlr_surface_send_enter(surface, primary->wlr_output);
+			wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
+		}
 		int init_w = 0, init_h = 0;
 		compute_initial_toplevel_size(view, &init_w, &init_h);
 		wlr_xdg_toplevel_set_size(view->xdg_toplevel, init_w, init_h);

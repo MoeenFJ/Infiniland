@@ -79,6 +79,11 @@ static void on_new_surface(struct wl_listener *listener, void *data)
 
 	tr->destroy.notify = on_surface_destroy;
 	wl_signal_add(&surface->events.destroy, &tr->destroy);
+
+	struct il_output *primary = il_output_primary(server);
+	if (primary && primary->wlr_output) {
+		wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
+	}
 }
 
 static void on_xdg_activation_request_activate(struct wl_listener *listener, void *data)

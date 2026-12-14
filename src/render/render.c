@@ -284,15 +284,18 @@ static void render_surface_cb(struct wlr_surface *surface, int sx, int sy, void 
 			wlr_output_transform_invert(surface->current.transform),
 			ctx->output->transform);
 
-	enum wlr_scale_filter_mode filter =
-		(ctx->is_world_space && fabs(ctx->canvas->zoom - 1.0) > 0.001)
+	struct wlr_box dst_box = to_buffer_box(ctx->output, lx, ly, lw, lh);
+	bool needs_bilinear = (ctx->is_world_space && fabs(ctx->canvas->zoom - 1.0) > 0.001) ||
+		fabs(src_box.width - lw * ctx->output->scale) > 0.5 ||
+		fabs(src_box.height - lh * ctx->output->scale) > 0.5;
+	enum wlr_scale_filter_mode filter = needs_bilinear
 		? WLR_SCALE_FILTER_BILINEAR
 		: WLR_SCALE_FILTER_NEAREST;
 
 	wlr_render_pass_add_texture(ctx->pass, &(struct wlr_render_texture_options){
 		.texture = tex,
 		.src_box = src_box,
-		.dst_box = to_buffer_box(ctx->output, lx, ly, lw, lh),
+		.dst_box = dst_box,
 		.clip = ctx->clip,
 		.transform = transform,
 		.filter_mode = filter,
