@@ -65,6 +65,7 @@ int main(int argc, char *argv[])
 		char **exec_argv = orig_argv ? orig_argv : argv;
 		wlr_log(WLR_INFO, "Restarting Infiniland...");
 		unsetenv("WAYLAND_DISPLAY");
+		unsetenv("DISPLAY");
 		execvp(exec_argv[0], exec_argv);
 		wlr_log(WLR_ERROR, "Failed to execvp %s on restart", exec_argv[0]);
 		free(orig_argv);

@@ -118,6 +118,14 @@ void il_view_set_activated(struct il_view *view, bool activated)
 	}
 	if (view->type == IL_VIEW_XWAYLAND) {
 		if (view->xwayland_surface) {
+			if (activated) {
+				enum wlr_xwayland_icccm_input_model im =
+					wlr_xwayland_surface_icccm_input_model(view->xwayland_surface);
+				if (im == WLR_ICCCM_INPUT_MODEL_LOCAL ||
+				    im == WLR_ICCCM_INPUT_MODEL_GLOBAL) {
+					wlr_xwayland_surface_offer_focus(view->xwayland_surface);
+				}
+			}
 			wlr_xwayland_surface_activate(view->xwayland_surface, activated);
 			if (activated) {
 				wlr_xwayland_surface_restack(view->xwayland_surface,

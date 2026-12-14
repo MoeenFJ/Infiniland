@@ -32,14 +32,6 @@ struct il_xwayland_or {
 	struct wl_listener destroy;
 };
 
-static int16_t clamp_x11_coord(double v)
-{
-	long long lv = llround(v);
-	if (lv < -28000) lv = -28000;
-	if (lv > 28000) lv = 28000;
-	return (int16_t)lv;
-}
-
 void il_xwayland_sync_geometry(struct il_view *view)
 {
 	if (!view || view->type != IL_VIEW_XWAYLAND || !view->xwayland_surface) {
@@ -47,9 +39,12 @@ void il_xwayland_sync_geometry(struct il_view *view)
 	}
 	int w = view->width > 0 ? view->width : 640;
 	int h = view->height > 0 ? view->height : 480;
+	/*
+	 * Keep X11 root coordinates at (0, 0) so all pixels stay inside XWayland's
+	 * root Screen bounds even when the canvas camera or view is at negative coords.
+	 */
 	wlr_xwayland_surface_configure(view->xwayland_surface,
-			clamp_x11_coord(view->wx), clamp_x11_coord(view->wy),
-			(uint16_t)w, (uint16_t)h);
+			0, 0, (uint16_t)w, (uint16_t)h);
 }
 
 /* ---------------- Override-redirect popups / menus / tooltips ---------------- */
@@ -132,6 +127,36 @@ static void on_or_destroy(struct wl_listener *listener, void *data)
 	free(orv);
 }
 
+static struct il_view *find_or_owner(struct il_server *server,
+		const struct wlr_xwayland_surface *or_xs)
+{
+	struct il_view *fallback = NULL;
+	struct il_view *v;
+	wl_list_for_each(v, &server->views, link) {
+		if (v->type != IL_VIEW_XWAYLAND || !v->mapped) {
+			continue;
+		}
+		if (!fallback) fallback = v;
+		if (or_xs && or_xs->parent && v->xwayland_surface == or_xs->parent) {
+			return v;
+		}
+	}
+	return fallback;
+}
+
+static void or_world_origin(struct il_server *server,
+		const struct il_xwayland_or *orv, double *out_wx, double *out_wy)
+{
+	struct il_view *owner = find_or_owner(server, orv->xs);
+	if (owner && owner->xwayland_surface) {
+		*out_wx = owner->wx + (double)(orv->xs->x - owner->xwayland_surface->x);
+		*out_wy = owner->wy + (double)(orv->xs->y - owner->xwayland_surface->y);
+	} else {
+		*out_wx = (double)orv->xs->x;
+		*out_wy = (double)orv->xs->y;
+	}
+}
+
 struct il_view *il_xwayland_or_at(struct il_server *server,
 		double wx, double wy, struct wlr_surface **out_surface,
 		double *out_sx, double *out_sy)
@@ -141,28 +166,16 @@ struct il_view *il_xwayland_or_at(struct il_server *server,
 		if (!orv->mapped || !orv->xs || !orv->xs->surface) {
 			continue;
 		}
+		double base_wx = 0.0, base_wy = 0.0;
+		or_world_origin(server, orv, &base_wx, &base_wy);
 		double sub_x = 0.0, sub_y = 0.0;
 		struct wlr_surface *found = wlr_surface_surface_at(orv->xs->surface,
-				wx - (double)orv->xs->x, wy - (double)orv->xs->y,
-				&sub_x, &sub_y);
+				wx - base_wx, wy - base_wy, &sub_x, &sub_y);
 		if (found) {
 			if (out_surface) *out_surface = found;
 			if (out_sx) *out_sx = sub_x;
 			if (out_sy) *out_sy = sub_y;
-
-			struct il_view *owner = NULL, *fallback = NULL;
-			struct il_view *v;
-			wl_list_for_each(v, &server->views, link) {
-				if (v->type != IL_VIEW_XWAYLAND || !v->mapped) {
-					continue;
-				}
-				if (!fallback) fallback = v;
-				if (orv->xs->parent && v->xwayland_surface == orv->xs->parent) {
-					owner = v;
-					break;
-				}
-			}
-			return owner ? owner : fallback;
+			return find_or_owner(server, orv->xs);
 		}
 	}
 	return NULL;
@@ -215,14 +228,16 @@ void il_xwayland_render_or(struct wlr_render_pass *pass, struct il_output *outpu
 		if (!orv->mapped || !orv->xs || !orv->xs->surface) {
 			continue;
 		}
+		double base_wx = 0.0, base_wy = 0.0;
+		or_world_origin(server, orv, &base_wx, &base_wy);
 		struct xw_or_render_ctx ctx = {
 			.pass = pass,
 			.output = output->wlr_output,
 			.canvas = &server->canvas,
 			.vp_w = vp_w,
 			.vp_h = vp_h,
-			.base_x = (double)orv->xs->x,
-			.base_y = (double)orv->xs->y,
+			.base_x = base_wx,
+			.base_y = base_wy,
 			.now = now,
 		};
 		wlr_surface_for_each_surface(orv->xs->surface, render_or_surface_cb, &ctx);
@@ -349,12 +364,7 @@ static void on_xs_request_configure(struct wl_listener *listener, void *data)
 	}
 	if (ev->width > 0) view->width = ev->width;
 	if (ev->height > 0) view->height = ev->height;
-	if (!view->mapped) {
-		wlr_xwayland_surface_configure(view->xwayland_surface,
-				ev->x, ev->y, ev->width, ev->height);
-	} else {
-		il_xwayland_sync_geometry(view);
-	}
+	il_xwayland_sync_geometry(view);
 }
 
 static void on_xs_request_move(struct wl_listener *listener, void *data)
@@ -546,6 +556,16 @@ static void on_xwayland_ready(struct wl_listener *listener, void *data)
 	(void)data;
 	struct il_server *server = wl_container_of(listener, server, xwayland_ready);
 	wlr_xwayland_set_seat(server->xwayland, server->seat);
+
+	struct il_output *primary = il_output_primary(server);
+	if (primary) {
+		int vp_w = 0, vp_h = 0;
+		il_output_logical_size(primary, &vp_w, &vp_h);
+		if (vp_w > 0 && vp_h > 0) {
+			struct wlr_box wa = { .x = 0, .y = 0, .width = vp_w, .height = vp_h };
+			wlr_xwayland_set_workareas(server->xwayland, &wa, 1);
+		}
+	}
 
 	if (server->input.cursor_mgr) {
 		struct wlr_xcursor *xc = wlr_xcursor_manager_get_xcursor(
