@@ -511,9 +511,7 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			if (input->tap_candidate && input->touch_grabbed_view) {
 				uint32_t gap = ev->time_msec - input->last_view_tap_msec;
 				if (gap < 350 && input->last_view_tap_ptr == input->touch_grabbed_view) {
-					il_view_focus(input->touch_grabbed_view);
-					server->canvas.snap_focused = true;
-					il_outputs_damage_all(server);
+					il_view_focus_frame(input->touch_grabbed_view);
 					input->last_view_tap_msec = 0;
 					input->last_view_tap_ptr = NULL;
 				} else {

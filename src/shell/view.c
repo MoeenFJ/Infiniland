@@ -216,6 +216,51 @@ void il_view_toggle_maximize(struct il_view *view)
 	il_outputs_damage_all(server);
 }
 
+static bool compute_view_fit(const struct il_view *view, int vp_w, int vp_h,
+		double *out_cx, double *out_cy, double *out_zoom)
+{
+	if (!view || !view->mapped || vp_w <= 0 || vp_h <= 0) {
+		return false;
+	}
+	double wx, wy, ww, wh;
+	il_view_get_world_box(view, &wx, &wy, &ww, &wh);
+	if (ww <= 16.0 || wh <= 16.0) {
+		return false;
+	}
+	double z = fmin((double)vp_w / ww, (double)vp_h / wh);
+	if (z < IL_CANVAS_MIN_ZOOM) z = IL_CANVAS_MIN_ZOOM;
+	if (z > IL_CANVAS_MAX_ZOOM) z = IL_CANVAS_MAX_ZOOM;
+	*out_cx = wx + ww * 0.5;
+	*out_cy = wy + wh * 0.5;
+	*out_zoom = z;
+	return true;
+}
+
+bool il_view_focus_frame(struct il_view *view)
+{
+	if (!view || !view->mapped) {
+		return false;
+	}
+	struct il_server *server = view->server;
+	struct il_output *output = il_output_primary(server);
+	if (!output) {
+		return false;
+	}
+	int vp_w = 0, vp_h = 0;
+	il_output_logical_size(output, &vp_w, &vp_h);
+
+	double cx = 0.0, cy = 0.0, fit_zoom = 1.0;
+	if (!compute_view_fit(view, vp_w, vp_h, &cx, &cy, &fit_zoom)) {
+		return false;
+	}
+
+	il_view_focus(view);
+	il_canvas_fly_to(&server->canvas, cx, cy, fit_zoom);
+	server->canvas.snap_focused = true;
+	il_outputs_damage_all(server);
+	return true;
+}
+
 bool il_view_snap_magnetic(struct il_server *server)
 {
 	if (!server || server->canvas.locked ||
@@ -240,26 +285,18 @@ bool il_view_snap_magnetic(struct il_server *server)
 
 	struct il_view *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (!view->mapped) {
+		double cx = 0.0, cy = 0.0, fit_zoom = 1.0;
+		if (!compute_view_fit(view, vp_w, vp_h, &cx, &cy, &fit_zoom)) {
 			continue;
 		}
 		double wx, wy, ww, wh;
 		il_view_get_world_box(view, &wx, &wy, &ww, &wh);
-		if (ww <= 16.0 || wh <= 16.0) {
-			continue;
-		}
-
-		double fit_zoom = fmin((double)vp_w / ww, (double)vp_h / wh);
-		if (fit_zoom < IL_CANVAS_MIN_ZOOM) fit_zoom = IL_CANVAS_MIN_ZOOM;
-		if (fit_zoom > IL_CANVAS_MAX_ZOOM) fit_zoom = IL_CANVAS_MAX_ZOOM;
 
 		double zoom_ratio = c->zoom / fit_zoom;
 		if (zoom_ratio < 0.72 || zoom_ratio > 1.22) {
 			continue;
 		}
 
-		double cx = wx + ww * 0.5;
-		double cy = wy + wh * 0.5;
 		double dx_px = fabs(cx - c->cam_x) * c->zoom;
 		double dy_px = fabs(cy - c->cam_y) * c->zoom;
 		if (dx_px > (double)vp_w * 0.22 || dy_px > (double)vp_h * 0.22) {
