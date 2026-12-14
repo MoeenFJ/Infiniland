@@ -318,13 +318,24 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
-	if (input->touch_count == 1) {
-		il_server_spawn_ripple(server, sx, sy, false);
-	}
-
-	/* 2 fingers: reserved for apps (native multi-touch scroll/pinch) */
+	/* 2 fingers: zoom/pan in Unfocused mode; reserved for apps in Focus mode */
 	if (input->touch_count == 2) {
-		if (input->touch_mode == IL_TOUCH_CLIENT && !input->active_drag) {
+		if (il_canvas_is_unfocused(&server->canvas) &&
+		    input->touch_mode != IL_TOUCH_OSK &&
+		    input->touch_mode != IL_TOUCH_LAUNCHER &&
+		    input->touch_mode != IL_TOUCH_POWER_PANEL &&
+		    !input->active_drag) {
+			if (input->touch_mode == IL_TOUCH_CLIENT) {
+				cancel_all_client_touches(input);
+			} else if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
+				il_view_clear_snap_guides(server);
+			}
+			il_canvas_stop_motion(&server->canvas);
+			input->touch_mode = IL_TOUCH_CANVAS_PINCH;
+			input->touch_grabbed_view = NULL;
+			input->touch_vx = 0.0;
+			input->touch_vy = 0.0;
+		} else if (input->touch_mode == IL_TOUCH_CLIENT && !input->active_drag) {
 			double sub_x = 0.0, sub_y = 0.0;
 			struct wlr_surface *surface = il_input_hit_test_screen_surface(
 					server, sx, sy, &sub_x, &sub_y);
@@ -373,7 +384,11 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		return;
 	}
 	if (server->launcher.open) {
+		server->launcher.inertia_active = false;
+		server->launcher.scroll_vel = 0.0;
 		input->touch_mode = IL_TOUCH_LAUNCHER;
+		input->touch_vx = 0.0;
+		input->touch_vy = 0.0;
 		input->tap_candidate = true;
 		return;
 	}
@@ -391,30 +406,17 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	/* Android-style bottom gesture pill: swipe left/right cycles apps, swipe up unfocuses */
-	struct wlr_box pill = il_render_gesture_pill_box(vp_w, vp_h);
-	if (sx >= pill.x && sx <= pill.x + pill.width &&
-	    sy >= pill.y && sy <= pill.y + pill.height) {
-		input->touch_mode = IL_TOUCH_GESTURE_PILL;
-		input->tap_candidate = false;
-		il_outputs_damage_box(server, pill.x - 4.0, pill.y - 4.0,
-				pill.width + 8.0, pill.height + 8.0);
-		return;
-	}
-
-	/* Whiteboard Ink drawing/erasing when ink mode is toggled on */
-	if (server->whiteboard.ink_mode) {
-		double wx, wy;
-		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
-		input->touch_mode = IL_TOUCH_INK;
-		if (server->whiteboard.eraser_mode) {
-			il_whiteboard_erase_at(&server->whiteboard, wx, wy,
-					18.0 / server->canvas.zoom);
-		} else {
-			il_whiteboard_begin_stroke(&server->whiteboard, wx, wy, 0.78f);
+	/* Android-style bottom gesture pill (Focus mode only): swipe L/R cycles apps, up unfocuses */
+	if (!server->osk.open && il_canvas_is_focused(&server->canvas)) {
+		struct wlr_box pill = il_render_gesture_pill_box(vp_w, vp_h);
+		if (sx >= pill.x && sx <= pill.x + pill.width &&
+		    sy >= pill.y && sy <= pill.y + pill.height) {
+			input->touch_mode = IL_TOUCH_GESTURE_PILL;
+			input->tap_candidate = false;
+			il_outputs_damage_box(server, pill.x - 4.0, pill.y - 4.0,
+					pill.width + 8.0, pill.height + 8.0);
+			return;
 		}
-		il_outputs_damage_all(server);
-		return;
 	}
 
 	struct il_output *output = il_output_primary(server);
@@ -505,10 +507,6 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
-	if (input->touch_count == 1) {
-		il_server_spawn_ripple(server, sx, sy, false);
-	}
-
 	double dt = (double)(ev->time_msec - input->last_motion_msec) * 1e-3;
 	input->last_motion_msec = ev->time_msec;
 
@@ -535,12 +533,15 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 	case IL_TOUCH_CLIENT:
 		handle_client_touch_motion(input, ev, vp_w, vp_h, sx, sy);
 		return;
-	case IL_TOUCH_LAUNCHER:
+	case IL_TOUCH_LAUNCHER: {
+		double dy = slot->cur_sy - slot->prev_sy;
 		if (hypot(slot->cur_sx - slot->start_sx, slot->cur_sy - slot->start_sy) > 12.0) {
 			input->tap_candidate = false;
 		}
-		il_launcher_scroll(server, slot->cur_sy - slot->prev_sy);
+		il_launcher_scroll(server, dy);
+		update_touch_velocity(input, 0.0, dy, dt);
 		return;
+	}
 	case IL_TOUCH_POWER_PANEL:
 		if (hypot(slot->cur_sx - slot->start_sx, slot->cur_sy - slot->start_sy) > 18.0) {
 			input->tap_candidate = false;
@@ -602,19 +603,6 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 			il_input_apply_view_resize(input, input->touch_grabbed_view, wx, wy);
 		}
 		return;
-	case IL_TOUCH_INK: {
-		double wx, wy;
-		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
-		if (server->whiteboard.eraser_mode) {
-			if (il_whiteboard_erase_at(&server->whiteboard, wx, wy,
-					18.0 / server->canvas.zoom)) {
-				il_outputs_damage_all(server);
-			}
-		} else if (il_whiteboard_extend_stroke(&server->whiteboard, wx, wy, 0.78f)) {
-			il_outputs_damage_all(server);
-		}
-		return;
-	}
 	case IL_TOUCH_GESTURE_PILL:
 	case IL_TOUCH_IDLE:
 	case IL_TOUCH_OSK:
@@ -660,9 +648,6 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 		} else if (input->touch_mode == IL_TOUCH_VIEW_RESIZE) {
 			il_input_end_view_resize(input->touch_grabbed_view);
 			il_persistence_mark_dirty(server);
-		} else if (input->touch_mode == IL_TOUCH_INK) {
-			il_whiteboard_end_stroke(&server->whiteboard);
-			il_persistence_mark_dirty(server);
 		} else if (input->touch_mode == IL_TOUCH_GESTURE_PILL && slot) {
 			double dx = up_sx - slot->start_sx;
 			double dy = up_sy - slot->start_sy;
@@ -676,10 +661,14 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 				cycle_spatial_app(server, (dx < 0.0) ? 1 : -1);
 			}
 			il_outputs_damage_all(server);
-		} else if (input->touch_mode == IL_TOUCH_LAUNCHER && input->tap_candidate) {
-			int vp_w = 1280, vp_h = 800;
-			il_input_primary_viewport(server, &vp_w, &vp_h);
-			il_launcher_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
+		} else if (input->touch_mode == IL_TOUCH_LAUNCHER) {
+			if (input->tap_candidate) {
+				int vp_w = 1280, vp_h = 800;
+				il_input_primary_viewport(server, &vp_w, &vp_h);
+				il_launcher_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
+			} else {
+				il_launcher_start_inertia(server, -input->touch_vy);
+			}
 		} else if (input->touch_mode == IL_TOUCH_POWER_PANEL && input->tap_candidate) {
 			int vp_w = 1280, vp_h = 800;
 			il_input_primary_viewport(server, &vp_w, &vp_h);

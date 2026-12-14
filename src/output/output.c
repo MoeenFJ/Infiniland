@@ -170,33 +170,20 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 		}
 	}
 
-	bool ripples_active = false;
-	double rdt = (dt > 0.0 && dt < 0.1) ? dt : 0.016;
-	for (int i = 0; i < IL_MAX_RIPPLES; i++) {
-		struct il_ripple *rp = &server->ripples[i];
-		if (!rp->active) {
-			continue;
-		}
-		il_output_damage_box(output, rp->sx - 34.0, rp->sy - 34.0, 68.0, 68.0);
-		rp->age += rdt;
-		if (rp->age >= 0.28) {
-			rp->active = false;
-		} else {
-			ripples_active = true;
-		}
-	}
+	double anim_dt = (dt > 0.0 && dt < 0.1) ? dt : 0.016;
+	bool launcher_active = il_launcher_tick(server, anim_dt);
 
-	if (moved || edge_panning) {
+	if (moved || edge_panning || launcher_active) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
-	if (output->needs_frame || moved || edge_panning) {
+	if (output->needs_frame || moved || edge_panning || launcher_active) {
 		output->needs_frame = false;
 		il_render_output(output);
 	}
 
 	if (server->canvas.animating || server->canvas.inertia_active ||
-	    edge_panning || ripples_active) {
+	    edge_panning || launcher_active) {
 		wlr_output_schedule_frame(output->wlr_output);
 	}
 }

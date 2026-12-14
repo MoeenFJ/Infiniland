@@ -522,7 +522,6 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	tool->start_sy = tool->prev_sy = sy;
 	input->stylus_tip_down = true;
 	il_touch_reject_palm(input, time_msec);
-	il_server_spawn_ripple(server, sx, sy, true);
 
 	if (server->osk.open &&
 	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, time_msec)) {

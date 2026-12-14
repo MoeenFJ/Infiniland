@@ -94,30 +94,6 @@ static void on_surface_commit(struct wl_listener *listener, void *data)
 	tr->was_mapped = tr->surface->mapped;
 }
 
-void il_server_spawn_ripple(struct il_server *server, double sx, double sy, bool is_stylus)
-{
-	int best = 0;
-	double max_age = -1.0;
-	for (int i = 0; i < IL_MAX_RIPPLES; i++) {
-		if (!server->ripples[i].active) {
-			best = i;
-			break;
-		}
-		if (server->ripples[i].age > max_age) {
-			max_age = server->ripples[i].age;
-			best = i;
-		}
-	}
-	server->ripples[best] = (struct il_ripple){
-		.active = true,
-		.sx = sx,
-		.sy = sy,
-		.age = 0.0,
-		.is_stylus = is_stylus,
-	};
-	il_outputs_damage_box(server, sx - 34.0, sy - 34.0, 68.0, 68.0);
-}
-
 static void on_surface_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;

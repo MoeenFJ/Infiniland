@@ -30,7 +30,7 @@ enum il_touch_mode {
 	IL_TOUCH_IDLE = 0,
 	IL_TOUCH_CLIENT,          /* 1-2 fingers passed directly to Wayland surface */
 	IL_TOUCH_CANVAS_PAN,      /* 1 finger dragging empty canvas */
-	IL_TOUCH_CANVAS_PINCH,    /* 3+ fingers panning + pinching to zoom anywhere */
+	IL_TOUCH_CANVAS_PINCH,    /* 2+ fingers in Unfocused or 3+ fingers anywhere */
 	IL_TOUCH_VIEW_MOVE,       /* 1 finger titlebar drag moving a view */
 	IL_TOUCH_VIEW_RESIZE,     /* 1 finger bottom-right corner resize grip */
 	IL_TOUCH_MINIMAP,         /* Dragging inside the minimap HUD */
@@ -39,7 +39,6 @@ enum il_touch_mode {
 	IL_TOUCH_OSK,             /* Tapping built-in on-screen keyboard */
 	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */
 	IL_TOUCH_GESTURE_PILL,    /* Android-style bottom pill (cycle apps / unfocus) */
-	IL_TOUCH_INK,             /* Drawing / erasing infinite whiteboard ink */
 };
 
 struct il_touch_slot {

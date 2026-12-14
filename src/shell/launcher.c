@@ -10,6 +10,7 @@
 #include <drm_fourcc.h>
 #include <librsvg/rsvg.h>
 #include <math.h>
+#include <pixman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -405,13 +406,35 @@ void il_launcher_fini(struct il_launcher *launcher)
 	clear_textures(launcher);
 }
 
+static void preload_icons_batch(struct il_server *server, size_t max_load)
+{
+	struct il_launcher *l = &server->launcher;
+	size_t loaded = 0;
+	while (l->preload_idx < l->count && loaded < max_load) {
+		struct il_app_entry *e = &l->entries[l->preload_idx++];
+		if (!e->icon_loaded) {
+			e->icon_loaded = true;
+			e->icon_tex = load_icon_texture(server, e->icon_name);
+			loaded++;
+		}
+	}
+}
+
 void il_launcher_toggle(struct il_server *server)
 {
 	struct il_launcher *l = &server->launcher;
 	l->open = !l->open;
+	l->inertia_active = false;
+	l->scroll_vel = 0.0;
 	if (l->open) {
 		l->scroll_y = 0.0;
-		refresh_apps(l);
+		l->anim_t = 0.0;
+		if (!l->populated) {
+			refresh_apps(l);
+			l->populated = true;
+			l->preload_idx = 0;
+			preload_icons_batch(server, 15);
+		}
 	}
 	il_outputs_damage_all(server);
 }
@@ -420,6 +443,8 @@ void il_launcher_close(struct il_server *server)
 {
 	if (server->launcher.open) {
 		server->launcher.open = false;
+		server->launcher.inertia_active = false;
+		server->launcher.scroll_vel = 0.0;
 		il_outputs_damage_all(server);
 	}
 }
@@ -430,10 +455,71 @@ void il_launcher_scroll(struct il_server *server, double dy)
 	if (!l->open) {
 		return;
 	}
+	l->inertia_active = false;
+	l->scroll_vel = 0.0;
 	l->scroll_y -= dy;
 	if (l->scroll_y < 0.0) l->scroll_y = 0.0;
 	if (l->scroll_y > l->max_scroll_y) l->scroll_y = l->max_scroll_y;
 	il_outputs_damage_all(server);
+}
+
+void il_launcher_start_inertia(struct il_server *server, double vy)
+{
+	struct il_launcher *l = &server->launcher;
+	if (!l->open || fabs(vy) < 90.0 || l->max_scroll_y <= 1.0) {
+		return;
+	}
+	if (vy > 3600.0) vy = 3600.0;
+	if (vy < -3600.0) vy = -3600.0;
+	l->scroll_vel = vy;
+	l->inertia_active = true;
+	il_outputs_damage_all(server);
+}
+
+bool il_launcher_tick(struct il_server *server, double dt)
+{
+	struct il_launcher *l = &server->launcher;
+	if (!l->open || dt <= 0.0) {
+		return false;
+	}
+
+	bool active = false;
+	if (l->anim_t < 1.0) {
+		l->anim_t += dt / 0.16;
+		if (l->anim_t >= 1.0) {
+			l->anim_t = 1.0;
+		} else {
+			active = true;
+		}
+	}
+
+	if (l->inertia_active) {
+		l->scroll_y += l->scroll_vel * dt;
+		if (l->scroll_y <= 0.0) {
+			l->scroll_y = 0.0;
+			l->scroll_vel = 0.0;
+			l->inertia_active = false;
+		} else if (l->scroll_y >= l->max_scroll_y) {
+			l->scroll_y = l->max_scroll_y;
+			l->scroll_vel = 0.0;
+			l->inertia_active = false;
+		} else {
+			l->scroll_vel *= exp(-dt * 6.5);
+			if (fabs(l->scroll_vel) < 15.0) {
+				l->scroll_vel = 0.0;
+				l->inertia_active = false;
+			} else {
+				active = true;
+			}
+		}
+	}
+
+	if (l->preload_idx < l->count) {
+		preload_icons_batch(server, 3);
+		active = true;
+	}
+
+	return active;
 }
 
 static void launch_app_entry(const struct il_app_entry *e)
@@ -500,12 +586,20 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		return;
 	}
 
+	double t = l->anim_t;
+	if (t < 0.0) t = 0.0;
+	if (t > 1.0) t = 1.0;
+	double ease = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+	float alpha = (float)(0.25 + 0.75 * ease);
+	double slide_y = (1.0 - ease) * 18.0;
+
 	il_render_add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.60f});
+			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.60f * (float)ease});
 
 	struct wlr_box panel;
 	int cols, tile_w, tile_h;
 	panel_geometry(vp_w, vp_h, &panel, &cols, &tile_w, &tile_h);
+	double py = (double)panel.y + slide_y;
 
 	int gap = 12;
 	int rows = (int)((l->count + (size_t)cols - 1) / (size_t)cols);
@@ -516,18 +610,24 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		l->scroll_y = l->max_scroll_y;
 	}
 
-	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			(struct wlr_render_color){0.08f, 0.10f, 0.14f, 0.96f});
+	il_render_add_rect(pass, output->wlr_output, panel.x, py, panel.width, panel.height,
+			(struct wlr_render_color){0.08f, 0.10f, 0.14f, 0.96f * alpha});
 	il_render_add_outline(pass, output->wlr_output,
-			panel.x, panel.y, panel.width, panel.height, 1.5,
-			(struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
+			panel.x, py, panel.width, panel.height, 1.5,
+			(struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f * alpha});
 
 	il_font_draw(pass, output->wlr_output, "APPLICATIONS",
-			panel.x + 18, panel.y + 18, 2.2, panel.width - 36,
-			(struct wlr_render_color){0.82f, 0.88f, 0.98f, 1.0f});
+			panel.x + 18, py + 18, 2.2, panel.width - 36,
+			(struct wlr_render_color){0.82f, 0.88f, 0.98f, alpha});
 
-	double list_top = (double)(panel.y + 52);
-	double list_bot = (double)(panel.y + panel.height - 16);
+	double list_top = py + 52.0;
+	double list_bot = py + (double)panel.height - 16.0;
+
+	pixman_region32_t list_clip;
+	const pixman_region32_t *prev_clip = il_render_push_clip(
+			output->wlr_output, &list_clip,
+			(double)panel.x + 12.0, list_top,
+			(double)panel.width - 24.0, list_bot - list_top);
 
 	for (size_t i = 0; i < l->count; i++) {
 		int row = (int)(i / (size_t)cols);
@@ -535,7 +635,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		double tx = (double)(panel.x + 18 + col * (tile_w + gap));
 		double ty = list_top + (double)(row * (tile_h + gap)) - l->scroll_y;
 
-		if (ty < list_top - 4.0 || ty + tile_h > list_bot + 4.0) {
+		if (ty + tile_h <= list_top || ty >= list_bot) {
 			continue;
 		}
 
@@ -547,7 +647,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 
 		/* Subtle GNOME-like tile card */
 		il_render_add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h,
-				(struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.82f});
+				(struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.82f * alpha});
 
 		const double icon_draw = 52.0;
 		double ix = tx + ((double)tile_w - icon_draw) * 0.5;
@@ -559,15 +659,16 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 				.clip = il_render_current_clip(),
 				.transform = output->wlr_output->transform,
 				.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+				.alpha = &alpha,
 			});
 		} else {
 			/* Fallback colored icon badge with initial */
 			il_render_add_rect(pass, output->wlr_output, ix, iy, icon_draw, icon_draw,
-					(struct wlr_render_color){e->r * 0.85f, e->g * 0.85f, e->b * 0.85f, 0.95f});
+					(struct wlr_render_color){e->r * 0.85f, e->g * 0.85f, e->b * 0.85f, 0.95f * alpha});
 			char initial[2] = { e->name[0], '\0' };
 			il_font_draw(pass, output->wlr_output, initial,
 					ix + 19.0, iy + 14.0, 3.2, 24.0,
-					(struct wlr_render_color){1.0f, 1.0f, 1.0f, 1.0f});
+					(struct wlr_render_color){1.0f, 1.0f, 1.0f, alpha});
 		}
 
 		/* Truncated centered label under icon */
@@ -578,6 +679,20 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		double lx = tx + fmax(6.0, ((double)tile_w - tw) * 0.5);
 		il_font_draw(pass, output->wlr_output, lbl,
 				lx, ty + 74.0, fpx, (double)tile_w - 12.0,
-				(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+				(struct wlr_render_color){0.92f, 0.95f, 1.0f, alpha});
+	}
+
+	il_render_pop_clip(&list_clip, prev_clip);
+
+	/* Slim scrollbar track + thumb when list is scrollable */
+	if (l->max_scroll_y > 1.0 && content_h > view_h) {
+		double track_h = list_bot - list_top;
+		double thumb_h = fmax(28.0, track_h * (view_h / content_h));
+		double thumb_y = list_top + (track_h - thumb_h) * (l->scroll_y / l->max_scroll_y);
+		double track_x = (double)panel.x + (double)panel.width - 9.0;
+		il_render_add_rect(pass, output->wlr_output, track_x, list_top, 3.0, track_h,
+				(struct wlr_render_color){0.20f, 0.25f, 0.34f, 0.45f * alpha});
+		il_render_add_rect(pass, output->wlr_output, track_x, thumb_y, 3.0, thumb_h,
+				(struct wlr_render_color){0.55f, 0.72f, 0.96f, 0.85f * alpha});
 	}
 }

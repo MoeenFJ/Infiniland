@@ -43,6 +43,25 @@ const pixman_region32_t *il_render_current_clip(void)
 	return g_render_clip;
 }
 
+const pixman_region32_t *il_render_push_clip(struct wlr_output *output,
+		pixman_region32_t *storage, double lx, double ly, double lw, double lh)
+{
+	const pixman_region32_t *prev = g_render_clip;
+	struct wlr_box b = il_render_to_buffer_box(output, lx, ly, lw, lh);
+	pixman_region32_init_rect(storage, b.x, b.y, b.width, b.height);
+	if (prev) {
+		pixman_region32_intersect(storage, storage, prev);
+	}
+	g_render_clip = storage;
+	return prev;
+}
+
+void il_render_pop_clip(pixman_region32_t *storage, const pixman_region32_t *prev)
+{
+	g_render_clip = prev;
+	pixman_region32_fini(storage);
+}
+
 struct wlr_box il_render_to_buffer_box(struct wlr_output *output,
 		double lx, double ly, double lw, double lh)
 {
@@ -120,12 +139,12 @@ static struct wlr_box hud_button_box(int vp_h, int index)
 
 struct wlr_box il_render_gesture_pill_box(int vp_w, int vp_h)
 {
-	int pw = (vp_w >= 540) ? 180 : (vp_w / 3);
+	int pw = (vp_w >= 540) ? 260 : (vp_w / 2);
 	return (struct wlr_box){
 		.x = (vp_w - pw) / 2,
-		.y = vp_h - 28,
+		.y = vp_h - 30,
 		.width = pw,
-		.height = 28,
+		.height = 30,
 	};
 }
 
@@ -1190,11 +1209,11 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
 	struct il_server *server = output->server;
-	if (server->osk.open || vp_w < 300) {
+	if (!il_canvas_is_focused(&server->canvas) || server->osk.open || vp_w < 300) {
 		return;
 	}
 	bool active = (server->input.touch_mode == IL_TOUCH_GESTURE_PILL);
-	double pw = (vp_w >= 540) ? 124.0 : 88.0;
+	double pw = (vp_w >= 540) ? 200.0 : 120.0;
 	double px = ((double)vp_w - pw) * 0.5;
 	double py = (double)vp_h - 11.0;
 	add_logical_rect(pass, output->wlr_output, px - 1.0, py - 1.0, pw + 2.0, 6.5,
@@ -1203,27 +1222,6 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 		? (struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.95f}
 		: (struct wlr_render_color){0.86f, 0.91f, 0.98f, 0.52f};
 	add_logical_rect(pass, output->wlr_output, px, py, pw, 4.5, col);
-}
-
-static void render_ripples(struct wlr_render_pass *pass, struct il_output *output)
-{
-	const struct il_server *server = output->server;
-	for (int i = 0; i < IL_MAX_RIPPLES; i++) {
-		const struct il_ripple *rp = &server->ripples[i];
-		if (!rp->active) {
-			continue;
-		}
-		double t = rp->age / 0.28;
-		if (t < 0.0) t = 0.0;
-		if (t > 1.0) t = 1.0;
-		float a = (float)(0.68 * (1.0 - t));
-		double r = 6.0 + 20.0 * t;
-		struct wlr_render_color col = rp->is_stylus
-			? (struct wlr_render_color){0.96f, 0.76f, 0.26f, a}
-			: (struct wlr_render_color){0.35f, 0.90f, 0.92f, a};
-		il_render_add_outline(pass, output->wlr_output,
-				rp->sx - r, rp->sy - r, r * 2.0, r * 2.0, 2.0, col);
-	}
 }
 
 void il_render_output(struct il_output *output)
@@ -1294,8 +1292,6 @@ void il_render_output(struct il_output *output)
 		};
 		wlr_surface_for_each_surface(drag->icon->surface, render_surface_cb, &dctx);
 	}
-
-	render_ripples(pass, output);
 
 	/* Stylus hover / contact reticle */
 	if (server->input.stylus_in_proximity) {

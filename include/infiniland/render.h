@@ -24,6 +24,11 @@ enum il_hud_action {
 /* Active frame damage clip region during il_render_output (NULL outside frame). */
 const pixman_region32_t *il_render_current_clip(void);
 
+/* Push a temporary logical-space clip intersected with active frame damage. */
+const pixman_region32_t *il_render_push_clip(struct wlr_output *output,
+		pixman_region32_t *storage, double lx, double ly, double lw, double lh);
+void il_render_pop_clip(pixman_region32_t *storage, const pixman_region32_t *prev);
+
 /* Transform a logical-pixel rectangle into rotated/scaled output buffer pixels. */
 struct wlr_box il_render_to_buffer_box(struct wlr_output *output,
 		double lx, double ly, double lw, double lh);
