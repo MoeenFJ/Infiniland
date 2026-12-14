@@ -7,10 +7,21 @@
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
+#include "infiniland/notes.h"
 #include "infiniland/osk.h"
+#include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
+
+#define IL_MAX_RIPPLES 10
+
+struct il_ripple {
+	bool active;
+	double sx, sy;
+	double age;
+	bool is_stylus;
+};
 
 struct wlr_allocator;
 struct wlr_backend;
@@ -78,6 +89,9 @@ struct il_server {
 	struct wl_list views; /* il_view.link, front = topmost */
 
 	struct il_canvas canvas;
+	struct il_whiteboard whiteboard;
+	struct il_persistence persistence;
+	struct il_ripple ripples[IL_MAX_RIPPLES];
 	struct il_input input;
 	struct il_text_input_relay text_input_relay;
 	struct il_launcher launcher;
@@ -96,10 +110,12 @@ struct il_server {
 bool il_server_init(struct il_server *server);
 void il_server_run(struct il_server *server, const char *startup_cmd);
 void il_server_fini(struct il_server *server);
+void il_server_spawn_ripple(struct il_server *server, double sx, double sy, bool is_stylus);
 
 static inline bool il_server_hud_visible(const struct il_server *server)
 {
 	return il_canvas_is_unfocused(&server->canvas) ||
+	       server->whiteboard.ink_mode ||
 	       server->launcher.open || server->power_panel.open;
 }
 

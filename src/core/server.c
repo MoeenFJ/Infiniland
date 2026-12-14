@@ -1,13 +1,17 @@
 #include "infiniland/server.h"
+#include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
 #include "infiniland/view.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
@@ -20,6 +24,7 @@
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
@@ -43,14 +48,74 @@ struct il_surface_tracker {
 	struct wl_listener destroy;
 };
 
+static void damage_surface_bounds(struct il_server *server, struct wlr_surface *surface)
+{
+	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	struct wlr_xdg_toplevel *tl = root ? wlr_xdg_toplevel_try_from_wlr_surface(root) : NULL;
+	if (!tl || !tl->base || !tl->base->data) {
+		il_outputs_damage_all(server);
+		return;
+	}
+
+	struct il_view *view = tl->base->data;
+	if (!view->mapped || !wl_list_empty(&tl->base->popups)) {
+		il_outputs_damage_all(server);
+		return;
+	}
+
+	struct il_output *primary = il_output_primary(server);
+	if (!primary) {
+		return;
+	}
+	int vp_w = 0, vp_h = 0;
+	il_output_logical_size(primary, &vp_w, &vp_h);
+
+	double wx, wy, ww, wh;
+	il_view_get_world_box(view, &wx, &wy, &ww, &wh);
+	double sx, sy;
+	il_canvas_world_to_screen(&server->canvas, vp_w, vp_h, wx, wy, &sx, &sy);
+	double sw = ww * server->canvas.zoom;
+	double sh = wh * server->canvas.zoom;
+	double pad_top = fmax(IL_VIEW_TITLEBAR_H * server->canvas.zoom, 30.0) + 26.0;
+	double margin = 24.0;
+
+	il_outputs_damage_box(server,
+			sx - margin, sy - pad_top,
+			sw + margin * 2.0, sh + pad_top + margin);
+}
+
 static void on_surface_commit(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_surface_tracker *tr = wl_container_of(listener, tr, commit);
 	if (tr->surface->mapped || tr->was_mapped) {
-		il_outputs_damage_all(tr->server);
+		damage_surface_bounds(tr->server, tr->surface);
 	}
 	tr->was_mapped = tr->surface->mapped;
+}
+
+void il_server_spawn_ripple(struct il_server *server, double sx, double sy, bool is_stylus)
+{
+	int best = 0;
+	double max_age = -1.0;
+	for (int i = 0; i < IL_MAX_RIPPLES; i++) {
+		if (!server->ripples[i].active) {
+			best = i;
+			break;
+		}
+		if (server->ripples[i].age > max_age) {
+			max_age = server->ripples[i].age;
+			best = i;
+		}
+	}
+	server->ripples[best] = (struct il_ripple){
+		.active = true,
+		.sx = sx,
+		.sy = sy,
+		.age = 0.0,
+		.is_stylus = is_stylus,
+	};
+	il_outputs_damage_box(server, sx - 34.0, sy - 34.0, 68.0, 68.0);
 }
 
 static void on_surface_destroy(struct wl_listener *listener, void *data)
@@ -155,6 +220,8 @@ bool il_server_init(struct il_server *server)
 	wl_list_init(&server->views);
 
 	il_canvas_init(&server->canvas);
+	il_whiteboard_init(&server->whiteboard);
+	il_persistence_load(server);
 	il_launcher_init(&server->launcher);
 	il_osk_init(&server->osk);
 	il_power_panel_init(&server->power_panel, server);
@@ -221,6 +288,8 @@ void il_server_run(struct il_server *server, const char *startup_cmd)
 void il_server_fini(struct il_server *server)
 {
 	server->running = false;
+	il_persistence_save(server);
+	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
 	il_system_fini(server);
 	il_power_panel_fini(&server->power_panel);

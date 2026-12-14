@@ -153,6 +153,7 @@ void il_font_draw(struct wlr_render_pass *pass, struct wlr_output *output,
 							ly + (double)row * px_size,
 							(double)(end - col) * px_size,
 							px_size),
+					.clip = il_render_current_clip(),
 					.color = color,
 				});
 				col = end;

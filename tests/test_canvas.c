@@ -1,4 +1,5 @@
 #include "infiniland/canvas.h"
+#include "infiniland/notes.h"
 
 #include <assert.h>
 #include <math.h>
@@ -72,6 +73,17 @@ int main(void)
 	il_canvas_pan_screen(&c, 10.0, 0.0);
 	assert(!c.snap_focused);
 	assert(il_canvas_is_unfocused(&c));
+
+	/* Whiteboard ink stroke & eraser */
+	struct il_whiteboard wb;
+	il_whiteboard_init(&wb);
+	il_whiteboard_begin_stroke(&wb, 0.0, 0.0, 0.8f);
+	assert(il_whiteboard_extend_stroke(&wb, 50.0, 0.0, 0.9f));
+	il_whiteboard_end_stroke(&wb);
+	assert(wb.stroke_count == 1);
+	assert(il_whiteboard_erase_at(&wb, 25.0, 4.0, 10.0));
+	assert(wb.stroke_count == 0);
+	il_whiteboard_fini(&wb);
 
 	printf("test_canvas: all assertions passed.\n");
 	return 0;

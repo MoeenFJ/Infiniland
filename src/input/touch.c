@@ -2,14 +2,17 @@
 #include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
 #include "infiniland/view.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
@@ -17,6 +20,85 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_xdg_shell.h>
+
+struct view_pos_entry {
+	struct il_view *view;
+	double cx;
+	double cy;
+	int row_band;
+};
+
+static int cmp_view_spatial(const void *pa, const void *pb)
+{
+	const struct view_pos_entry *a = pa;
+	const struct view_pos_entry *b = pb;
+	if (a->row_band != b->row_band) {
+		return (a->row_band < b->row_band) ? -1 : 1;
+	}
+	if (fabs(a->cx - b->cx) > 1.0) {
+		return (a->cx < b->cx) ? -1 : 1;
+	}
+	if (a->cy != b->cy) {
+		return (a->cy < b->cy) ? -1 : 1;
+	}
+	return 0;
+}
+
+static void cycle_spatial_app(struct il_server *server, int dir)
+{
+	struct view_pos_entry entries[64];
+	int count = 0;
+	struct il_view *v;
+	wl_list_for_each(v, &server->views, link) {
+		if (!v->mapped || count >= 64) {
+			continue;
+		}
+		double wx, wy, ww, wh;
+		il_view_get_world_box(v, &wx, &wy, &ww, &wh);
+		double cx = wx + ww * 0.5;
+		double cy = wy + wh * 0.5;
+		entries[count++] = (struct view_pos_entry){
+			.view = v,
+			.cx = cx,
+			.cy = cy,
+			.row_band = (int)llround(cy / 450.0),
+		};
+	}
+	if (count == 0) {
+		return;
+	}
+	if (count == 1) {
+		il_view_focus_frame(entries[0].view);
+		return;
+	}
+
+	qsort(entries, (size_t)count, sizeof(entries[0]), cmp_view_spatial);
+
+	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+	int cur = 0;
+	bool found = false;
+	for (int i = 0; i < count; i++) {
+		if (focused && il_view_surface(entries[i].view) == focused) {
+			cur = i;
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		double best_d = 1e18;
+		for (int i = 0; i < count; i++) {
+			double d = hypot(entries[i].cx - server->canvas.cam_x,
+					entries[i].cy - server->canvas.cam_y);
+			if (d < best_d) {
+				best_d = d;
+				cur = i;
+			}
+		}
+	}
+
+	int next = (cur + count + dir) % count;
+	il_view_focus_frame(entries[next].view);
+}
 
 static bool stylus_palm_rejected(const struct il_input *input, uint32_t now_msec)
 {
@@ -236,6 +318,10 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
+	if (input->touch_count == 1) {
+		il_server_spawn_ripple(server, sx, sy, false);
+	}
+
 	/* 2 fingers: reserved for apps (native multi-touch scroll/pinch) */
 	if (input->touch_count == 2) {
 		if (input->touch_mode == IL_TOUCH_CLIENT && !input->active_drag) {
@@ -279,6 +365,13 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		input->tap_candidate = false;
 		return;
 	}
+	if (il_server_hud_visible(server) &&
+	    (il_render_ink_toolbar_handle_tap(server, vp_w, sx, sy) ||
+	     il_render_islands_handle_tap(server, vp_w, sx, sy))) {
+		input->touch_mode = IL_TOUCH_IDLE;
+		input->tap_candidate = false;
+		return;
+	}
 	if (server->launcher.open) {
 		input->touch_mode = IL_TOUCH_LAUNCHER;
 		input->tap_candidate = true;
@@ -294,6 +387,32 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	    il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
 		input->touch_mode = IL_TOUCH_MINIMAP;
 		il_canvas_fly_to(&server->canvas, jump_wx, jump_wy, server->canvas.zoom);
+		il_outputs_damage_all(server);
+		return;
+	}
+
+	/* Android-style bottom gesture pill: swipe left/right cycles apps, swipe up unfocuses */
+	struct wlr_box pill = il_render_gesture_pill_box(vp_w, vp_h);
+	if (sx >= pill.x && sx <= pill.x + pill.width &&
+	    sy >= pill.y && sy <= pill.y + pill.height) {
+		input->touch_mode = IL_TOUCH_GESTURE_PILL;
+		input->tap_candidate = false;
+		il_outputs_damage_box(server, pill.x - 4.0, pill.y - 4.0,
+				pill.width + 8.0, pill.height + 8.0);
+		return;
+	}
+
+	/* Whiteboard Ink drawing/erasing when ink mode is toggled on */
+	if (server->whiteboard.ink_mode) {
+		double wx, wy;
+		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
+		input->touch_mode = IL_TOUCH_INK;
+		if (server->whiteboard.eraser_mode) {
+			il_whiteboard_erase_at(&server->whiteboard, wx, wy,
+					18.0 / server->canvas.zoom);
+		} else {
+			il_whiteboard_begin_stroke(&server->whiteboard, wx, wy, 0.78f);
+		}
 		il_outputs_damage_all(server);
 		return;
 	}
@@ -385,6 +504,10 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
+
+	if (input->touch_count == 1) {
+		il_server_spawn_ripple(server, sx, sy, false);
+	}
 
 	double dt = (double)(ev->time_msec - input->last_motion_msec) * 1e-3;
 	input->last_motion_msec = ev->time_msec;
@@ -479,6 +602,20 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 			il_input_apply_view_resize(input, input->touch_grabbed_view, wx, wy);
 		}
 		return;
+	case IL_TOUCH_INK: {
+		double wx, wy;
+		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
+		if (server->whiteboard.eraser_mode) {
+			if (il_whiteboard_erase_at(&server->whiteboard, wx, wy,
+					18.0 / server->canvas.zoom)) {
+				il_outputs_damage_all(server);
+			}
+		} else if (il_whiteboard_extend_stroke(&server->whiteboard, wx, wy, 0.78f)) {
+			il_outputs_damage_all(server);
+		}
+		return;
+	}
+	case IL_TOUCH_GESTURE_PILL:
 	case IL_TOUCH_IDLE:
 	case IL_TOUCH_OSK:
 	case IL_TOUCH_BOTTOM_EDGE:
@@ -508,6 +645,7 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			il_osk_handle_touch_up(server, ev->time_msec);
 		} else if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
 			il_view_clear_snap_guides(server);
+			il_persistence_mark_dirty(server);
 			if (input->tap_candidate && input->touch_grabbed_view) {
 				uint32_t gap = ev->time_msec - input->last_view_tap_msec;
 				if (gap < 350 && input->last_view_tap_ptr == input->touch_grabbed_view) {
@@ -521,6 +659,23 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			}
 		} else if (input->touch_mode == IL_TOUCH_VIEW_RESIZE) {
 			il_input_end_view_resize(input->touch_grabbed_view);
+			il_persistence_mark_dirty(server);
+		} else if (input->touch_mode == IL_TOUCH_INK) {
+			il_whiteboard_end_stroke(&server->whiteboard);
+			il_persistence_mark_dirty(server);
+		} else if (input->touch_mode == IL_TOUCH_GESTURE_PILL && slot) {
+			double dx = up_sx - slot->start_sx;
+			double dy = up_sy - slot->start_sy;
+			if (dy < -30.0 && fabs(dy) >= fabs(dx)) {
+				server->canvas.snap_focused = false;
+				if (server->canvas.zoom >= IL_ZOOM_UNFOCUS_THRESHOLD) {
+					il_canvas_fly_to(&server->canvas,
+							server->canvas.cam_x, server->canvas.cam_y, 0.48);
+				}
+			} else if (fabs(dx) >= 34.0 && fabs(dx) > fabs(dy)) {
+				cycle_spatial_app(server, (dx < 0.0) ? 1 : -1);
+			}
+			il_outputs_damage_all(server);
 		} else if (input->touch_mode == IL_TOUCH_LAUNCHER && input->tap_candidate) {
 			int vp_w = 1280, vp_h = 800;
 			il_input_primary_viewport(server, &vp_w, &vp_h);

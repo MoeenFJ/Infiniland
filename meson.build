@@ -58,7 +58,9 @@ sources = files(
   'src/main.c',
   'src/core/server.c',
   'src/core/system.c',
+  'src/core/persistence.c',
   'src/canvas/canvas.c',
+  'src/canvas/notes.c',
   'src/shell/view.c',
   'src/shell/layer.c',
   'src/shell/launcher.c',
@@ -95,7 +97,7 @@ executable(
 if not meson.is_cross_build()
   test_canvas = executable(
     'test_canvas',
-    files('tests/test_canvas.c', 'src/canvas/canvas.c'),
+    files('tests/test_canvas.c', 'src/canvas/canvas.c', 'src/canvas/notes.c'),
     include_directories: inc,
     dependencies: [math_dep],
   )

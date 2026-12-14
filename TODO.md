@@ -26,19 +26,21 @@
 - [x] **Stylus Support (`NVTCapacitivePen` via `wlr_tablet_v2`)**
   - Forward pressure/tilt/proximity/swapped buttons in world-to-surface coordinates + pointer fallback passthrough
   - Automatic palm rejection for touch while stylus is in proximity + hover reticle
+- [x] **Spatial Islands & Bookmarks UI**
+  - Top-left `+ Island` / tappable island chips + world-space island tags + minimap markers
+- [x] **Infinite Whiteboard Annotations**
+  - Pressure-sensitive vector ink strokes, 6-color palette, eraser, undo/clear, and minimap dots
+- [x] **Persistent Canvas Layout**
+  - Save/restore camera, islands, whiteboard strokes, and per-app window geometry (`$XDG_STATE_HOME/infiniland/layout.dat`)
+- [x] **Android-Style Bottom Gesture Pill, Ripples, Damage Ring, & Aspect-Locked Resize**
+  - Center pill swipe left/right cycles spatially ordered apps, swipe up zooms out to Unfocused mode
+  - Touch/stylus ripple feedback + `wlr_damage_ring` region clipping + hysteresis aspect-ratio lock on resize
 
 ## Upcoming Features
-- [ ] **Spatial Islands & Bookmarks UI**
-  - Surface `il_canvas` bookmarks as tappable chips in a collapsible drawer / radial switcher
-  - Overview zoom-out mode showing named islands
 - [ ] **Semantic Zoom (Level of Detail)**
   - Below ~35% zoom, render windows as crisp titled summary cards instead of unreadable miniature UI
-- [ ] **Infinite Whiteboard Annotations**
-  - Lightweight vector ink strokes, arrows, and sticky notes directly on the infinite canvas
 - [ ] **Edge Swipes & Ergonomics**
   - Left/right thumb-zone edge swipes for quick launcher / minimap focus
   - Configurable gestures and `~/.config/infiniland/` settings + autostart
-- [ ] **Persistent Canvas Layout**
-  - Save and restore window world coordinates, islands, and camera position across sessions
 - [ ] **XWayland Support**
   - Plug `IL_VIEW_XWAYLAND` into the `il_view` abstraction for legacy X11 apps

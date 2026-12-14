@@ -2,6 +2,7 @@
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
 #include "infiniland/output.h"
+#include "infiniland/persistence.h"
 #include "infiniland/server.h"
 #include "infiniland/text_input.h"
 
@@ -464,6 +465,9 @@ struct il_view *il_view_at(struct il_server *server, double wx, double wy,
 static void place_new_view(struct il_view *view)
 {
 	struct il_server *server = view->server;
+	if (il_persistence_claim_view_pos(server, view)) {
+		return;
+	}
 	double w = (double)(view->width > 0 ? view->width : 640);
 	double h = (double)(view->height > 0 ? view->height : 480);
 
@@ -534,6 +538,8 @@ static void on_xdg_toplevel_unmap(struct wl_listener *listener, void *data)
 		view->server->canvas.snap_focused = false;
 		il_text_input_focus_surface(view->server, NULL);
 	}
+	il_persistence_snapshot_views(view->server);
+	il_persistence_mark_dirty(view->server);
 
 	il_outputs_damage_all(view->server);
 }
@@ -571,6 +577,7 @@ static void compute_initial_toplevel_size(const struct il_view *view,
 	double aspect = (double)vp_w / (double)vp_h;
 	int tw = (int)llround((double)vp_w * 0.82);
 	int th = (int)llround((double)vp_h * 0.82);
+	il_persistence_claim_view_size(view->server, tl->app_id, &tw, &th);
 
 	/* Keep exact screen aspect ratio within app min/max bounds; abort if forced incompatible. */
 	if (cur->max_width > 0 && tw > cur->max_width) {
@@ -762,6 +769,7 @@ static void on_new_xdg_toplevel(struct wl_listener *listener, void *data)
 	view->server = server;
 	view->type = IL_VIEW_XDG;
 	view->xdg_toplevel = xdg_toplevel;
+	view->saved_rule_idx = -1;
 	xdg_toplevel->base->data = view;
 	view->wx = server->canvas.cam_x - 320.0;
 	view->wy = server->canvas.cam_y - 240.0;

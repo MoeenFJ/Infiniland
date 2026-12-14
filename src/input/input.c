@@ -65,6 +65,12 @@ bool il_input_trigger_hud_action(struct il_server *server, enum il_hud_action ac
 	case IL_HUD_OSK:
 		il_osk_toggle(server);
 		return true;
+	case IL_HUD_INK:
+		il_launcher_close(server);
+		il_power_panel_close(server);
+		server->whiteboard.ink_mode = !server->whiteboard.ink_mode;
+		il_outputs_damage_all(server);
+		return true;
 	case IL_HUD_POWER:
 		il_launcher_close(server);
 		il_power_panel_toggle(server);
@@ -309,6 +315,8 @@ void il_input_begin_view_resize(struct il_input *input, struct il_view *view,
 	input->grab_geobox.y = (int)llround(view->wy);
 	input->grab_geobox.width = (int)llround(vw);
 	input->grab_geobox.height = (int)llround(vh);
+	input->grab_aspect = (vw > 16.0 && vh > 16.0) ? (vw / vh) : (16.0 / 10.0);
+	input->resize_aspect_broken = false;
 
 	view->pin_right = (corner == IL_CHROME_RESIZE_TL || corner == IL_CHROME_RESIZE_BL);
 	view->pin_bottom = (corner == IL_CHROME_RESIZE_TL || corner == IL_CHROME_RESIZE_TR);
@@ -321,23 +329,49 @@ void il_input_apply_view_resize(struct il_input *input, struct il_view *view,
 {
 	double dx = cur_wx - input->grab_wx;
 	double dy = cur_wy - input->grab_wy;
-	int new_w = input->grab_geobox.width;
-	int new_h = input->grab_geobox.height;
+	double raw_w = (double)input->grab_geobox.width;
+	double raw_h = (double)input->grab_geobox.height;
 
 	if (input->resize_corner == IL_CHROME_RESIZE_TL ||
 	    input->resize_corner == IL_CHROME_RESIZE_BL) {
-		new_w -= (int)llround(dx);
+		raw_w -= dx;
 	} else {
-		new_w += (int)llround(dx);
+		raw_w += dx;
 	}
 
 	if (input->resize_corner == IL_CHROME_RESIZE_TL ||
 	    input->resize_corner == IL_CHROME_RESIZE_TR) {
-		new_h -= (int)llround(dy);
+		raw_h -= dy;
 	} else {
-		new_h += (int)llround(dy);
+		raw_h += dy;
 	}
 
+	if (raw_w < 180.0) raw_w = 180.0;
+	if (raw_h < 120.0) raw_h = 120.0;
+
+	/* Lock to original aspect ratio unless user pulls far off-diagonal (>=56px). */
+	double aspect = (input->grab_aspect > 0.1) ? input->grab_aspect : 1.6;
+	double proj_h = (raw_w * aspect + raw_h) / (aspect * aspect + 1.0);
+	double locked_w = proj_h * aspect;
+	double locked_h = proj_h;
+	if (locked_w < 180.0) {
+		locked_w = 180.0;
+		locked_h = 180.0 / aspect;
+	}
+	if (locked_h < 120.0) {
+		locked_h = 120.0;
+		locked_w = 120.0 * aspect;
+	}
+
+	double off_px = hypot(raw_w - locked_w, raw_h - locked_h) * view->server->canvas.zoom;
+	if (!input->resize_aspect_broken && off_px >= 56.0) {
+		input->resize_aspect_broken = true;
+	} else if (input->resize_aspect_broken && off_px < 14.0) {
+		input->resize_aspect_broken = false;
+	}
+
+	int new_w = input->resize_aspect_broken ? (int)llround(raw_w) : (int)llround(locked_w);
+	int new_h = input->resize_aspect_broken ? (int)llround(raw_h) : (int)llround(locked_h);
 	if (new_w < 180) new_w = 180;
 	if (new_h < 120) new_h = 120;
 	wlr_xdg_toplevel_set_size(view->xdg_toplevel, new_w, new_h);
@@ -465,6 +499,11 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	double jump_wx, jump_wy;
 	if (ev->button == BTN_LEFT && il_server_hud_visible(server) &&
 	    il_input_trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
+		return;
+	}
+	if (ev->button == BTN_LEFT && il_server_hud_visible(server) &&
+	    (il_render_ink_toolbar_handle_tap(server, vp_w, sx, sy) ||
+	     il_render_islands_handle_tap(server, vp_w, sx, sy))) {
 		return;
 	}
 	if (ev->button == BTN_LEFT && server->launcher.open &&

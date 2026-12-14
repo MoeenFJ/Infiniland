@@ -38,6 +38,8 @@ enum il_touch_mode {
 	IL_TOUCH_POWER_PANEL,     /* Tapping inside session/power control panel */
 	IL_TOUCH_OSK,             /* Tapping built-in on-screen keyboard */
 	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */
+	IL_TOUCH_GESTURE_PILL,    /* Android-style bottom pill (cycle apps / unfocus) */
+	IL_TOUCH_INK,             /* Drawing / erasing infinite whiteboard ink */
 };
 
 struct il_touch_slot {
@@ -70,6 +72,8 @@ struct il_input {
 	enum il_chrome_hit resize_corner;
 	double grab_wx, grab_wy;
 	struct wlr_box grab_geobox;
+	double grab_aspect;
+	bool resize_aspect_broken;
 	uint32_t resize_edges;
 	double last_ptr_sx, last_ptr_sy;
 	bool pointer_pan_held;

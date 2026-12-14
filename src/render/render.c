@@ -3,8 +3,10 @@
 #include "infiniland/font.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/server.h"
 #include "infiniland/system.h"
@@ -17,6 +19,7 @@
 #include <time.h>
 #include <wlr/render/pass.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
@@ -29,9 +32,16 @@
 #define MINIMAP_H 112
 #define MINIMAP_MARGIN 16
 
-#define HUD_BTN_SIZE 44
-#define HUD_BTN_GAP 10
-#define HUD_MARGIN 16
+#define HUD_BTN_SIZE 42
+#define HUD_BTN_GAP 6
+#define HUD_MARGIN 12
+
+static const pixman_region32_t *g_render_clip = NULL;
+
+const pixman_region32_t *il_render_current_clip(void)
+{
+	return g_render_clip;
+}
 
 struct wlr_box il_render_to_buffer_box(struct wlr_output *output,
 		double lx, double ly, double lw, double lh)
@@ -67,6 +77,7 @@ void il_render_add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
 	}
 	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
 		.box = il_render_to_buffer_box(output, lx, ly, lw, lh),
+		.clip = g_render_clip,
 		.color = color,
 	});
 }
@@ -107,18 +118,30 @@ static struct wlr_box hud_button_box(int vp_h, int index)
 	};
 }
 
+struct wlr_box il_render_gesture_pill_box(int vp_w, int vp_h)
+{
+	int pw = (vp_w >= 540) ? 180 : (vp_w / 3);
+	return (struct wlr_box){
+		.x = (vp_w - pw) / 2,
+		.y = vp_h - 28,
+		.width = pw,
+		.height = 28,
+	};
+}
+
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy)
 {
 	(void)vp_w;
-	const enum il_hud_action actions[6] = {
+	const enum il_hud_action actions[7] = {
 		IL_HUD_LAUNCHER,
 		IL_HUD_HOME,
 		IL_HUD_LOCK_TOGGLE,
 		IL_HUD_ROTATE,
 		IL_HUD_OSK,
+		IL_HUD_INK,
 		IL_HUD_POWER,
 	};
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 7; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		if (sx >= b.x && sx <= b.x + b.width &&
 		    sy >= b.y && sy <= b.y + b.height) {
@@ -292,14 +315,30 @@ static void render_surface_cb(struct wlr_surface *surface, int sx, int sy, void 
 		? WLR_SCALE_FILTER_BILINEAR
 		: WLR_SCALE_FILTER_NEAREST;
 
+	const pixman_region32_t *eff_clip = ctx->clip;
+	pixman_region32_t combined_clip;
+	if (g_render_clip) {
+		if (ctx->clip) {
+			pixman_region32_init(&combined_clip);
+			pixman_region32_intersect(&combined_clip, ctx->clip, g_render_clip);
+			eff_clip = &combined_clip;
+		} else {
+			eff_clip = g_render_clip;
+		}
+	}
+
 	wlr_render_pass_add_texture(ctx->pass, &(struct wlr_render_texture_options){
 		.texture = tex,
 		.src_box = src_box,
 		.dst_box = dst_box,
-		.clip = ctx->clip,
+		.clip = eff_clip,
 		.transform = transform,
 		.filter_mode = filter,
 	});
+
+	if (g_render_clip && ctx->clip) {
+		pixman_region32_fini(&combined_clip);
+	}
 
 	wlr_surface_send_enter(surface, ctx->output);
 	wlr_surface_send_frame_done(surface, ctx->now);
@@ -521,6 +560,35 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 				(struct wlr_render_color){0.35f, 0.65f, 0.95f, 0.90f});
 	}
 
+	/* Whiteboard ink strokes & Island markers in minimap */
+	const struct il_whiteboard *wb = &server->whiteboard;
+	size_t step_s = (wb->stroke_count > 120) ? (wb->stroke_count / 120) : 1;
+	for (size_t i = 0; i < wb->stroke_count; i += step_s) {
+		const struct il_ink_stroke *st = &wb->strokes[i];
+		size_t step_p = (st->count > 8) ? (st->count / 8) : 1;
+		for (size_t k = 0; k < st->count; k += step_p) {
+			double px = (double)(mm.x + 6) + (st->pts[k].wx - min_x) * scale;
+			double py = (double)(mm.y + 6) + (st->pts[k].wy - min_y) * scale;
+			if (px >= mm.x + 2 && px <= mm.x + mm.width - 4 &&
+			    py >= mm.y + 2 && py <= mm.y + mm.height - 8) {
+				add_logical_rect(pass, output->wlr_output, px, py, 2.0, 2.0,
+						(struct wlr_render_color){st->r, st->g, st->b, 0.80f});
+			}
+		}
+	}
+	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+		if (!c->bookmarks[i].used) {
+			continue;
+		}
+		double ix = (double)(mm.x + 6) + (c->bookmarks[i].x - min_x) * scale;
+		double iy = (double)(mm.y + 6) + (c->bookmarks[i].y - min_y) * scale;
+		if (ix >= mm.x + 3 && ix <= mm.x + mm.width - 5 &&
+		    iy >= mm.y + 3 && iy <= mm.y + mm.height - 9) {
+			add_logical_rect(pass, output->wlr_output, ix - 2.5, iy - 2.5, 5.0, 5.0,
+					(struct wlr_render_color){0.96f, 0.72f, 0.24f, 0.95f});
+		}
+	}
+
 	/* Window footprints */
 	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
 	struct il_view *view;
@@ -572,18 +640,19 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 static void render_hud_buttons(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
-	if (vp_w < 340 || vp_h < 180) {
+	if (vp_w < 360 || vp_h < 180) {
 		return;
 	}
 	const struct il_canvas *c = &output->server->canvas;
 	const bool osk_on = output->server->text_input_relay.osk_visible;
 	const bool launcher_on = output->server->launcher.open;
+	const bool ink_on = output->server->whiteboard.ink_mode;
 	const bool power_on = output->server->power_panel.open;
 	const struct wlr_render_color bg = {0.07f, 0.09f, 0.13f, 0.86f};
 	const struct wlr_render_color border = {0.28f, 0.34f, 0.45f, 0.85f};
 	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
 
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 7; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		struct wlr_render_color bc = border;
 		if (i == 0 && launcher_on) {
@@ -592,7 +661,9 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			bc = (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f};
 		} else if (i == 4 && osk_on) {
 			bc = (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
-		} else if (i == 5 && power_on) {
+		} else if (i == 5 && ink_on) {
+			bc = (struct wlr_render_color){0.96f, 0.72f, 0.24f, 0.95f};
+		} else if (i == 6 && power_on) {
 			bc = (struct wlr_render_color){0.94f, 0.42f, 0.46f, 0.95f};
 		}
 
@@ -648,6 +719,18 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 						cx + (double)k * 3.5 - 1.0, cy - 2.5, 2.0, 2.0, kc);
 			}
 			add_logical_rect(pass, output->wlr_output, cx - 5.0, cy + 1.5, 10.0, 1.5, kc);
+		} else if (i == 5) {
+			/* Pen/Ink icon: toggle canvas whiteboard ink mode */
+			struct wlr_render_color ic = ink_on
+				? (struct wlr_render_color){0.96f, 0.72f, 0.24f, 1.0f}
+				: fg;
+			for (int k = -3; k <= 3; k++) {
+				add_logical_rect(pass, output->wlr_output,
+						cx + (double)k * 2.0 - 1.5, cy - (double)k * 2.0 - 1.5,
+						3.5, 3.5, ic);
+			}
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 4.0, 3.0,
+					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
 		} else {
 			/* Power icon: open ring + top vertical stem */
 			struct wlr_render_color pc = power_on
@@ -829,6 +912,320 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
 }
 
+static void render_whiteboard_ink(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	const struct il_whiteboard *wb = &output->server->whiteboard;
+	const struct il_canvas *c = &output->server->canvas;
+	for (size_t i = 0; i < wb->stroke_count; i++) {
+		const struct il_ink_stroke *st = &wb->strokes[i];
+		if (st->count == 0) {
+			continue;
+		}
+		double min_sx, min_sy, max_sx, max_sy;
+		il_canvas_world_to_screen(c, vp_w, vp_h, st->min_x, st->min_y, &min_sx, &min_sy);
+		il_canvas_world_to_screen(c, vp_w, vp_h, st->max_x, st->max_y, &max_sx, &max_sy);
+		double pad = (double)st->width * 1.6 * c->zoom + 4.0;
+		if (max_sx + pad < 0.0 || min_sx - pad > (double)vp_w ||
+		    max_sy + pad < 0.0 || min_sy - pad > (double)vp_h) {
+			continue;
+		}
+
+		struct wlr_render_color col = {st->r, st->g, st->b, 0.95f};
+		if (st->count == 1) {
+			double sx, sy;
+			il_canvas_world_to_screen(c, vp_w, vp_h, st->pts[0].wx, st->pts[0].wy, &sx, &sy);
+			double d = fmax(1.8, (double)st->width * st->pts[0].pressure * c->zoom);
+			add_logical_rect(pass, output->wlr_output, sx - d * 0.5, sy - d * 0.5, d, d, col);
+			continue;
+		}
+
+		for (size_t k = 1; k < st->count; k++) {
+			double ax, ay, bx, by;
+			il_canvas_world_to_screen(c, vp_w, vp_h, st->pts[k - 1].wx, st->pts[k - 1].wy, &ax, &ay);
+			il_canvas_world_to_screen(c, vp_w, vp_h, st->pts[k].wx, st->pts[k].wy, &bx, &by);
+			if (fmax(ax, bx) + pad < 0.0 || fmin(ax, bx) - pad > (double)vp_w ||
+			    fmax(ay, by) + pad < 0.0 || fmin(ay, by) - pad > (double)vp_h) {
+				continue;
+			}
+			double avg_p = (double)(st->pts[k - 1].pressure + st->pts[k].pressure) * 0.5;
+			double d = fmax(1.6, (double)st->width * avg_p * c->zoom);
+			double seg_len = hypot(bx - ax, by - ay);
+			double step_px = fmax(1.5, d * 0.42);
+			int steps = (int)ceil(seg_len / step_px);
+			if (steps < 1) steps = 1;
+			if (steps > 40) steps = 40;
+			for (int s = 0; s <= steps; s++) {
+				double t = (double)s / (double)steps;
+				double px = ax + (bx - ax) * t;
+				double py = ay + (by - ay) * t;
+				add_logical_rect(pass, output->wlr_output,
+						px - d * 0.5, py - d * 0.5, d, d, col);
+			}
+		}
+	}
+}
+
+static void render_world_islands(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	const struct il_canvas *c = &output->server->canvas;
+	if (!il_canvas_is_unfocused(c)) {
+		return;
+	}
+	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+		const struct il_bookmark *bm = &c->bookmarks[i];
+		if (!bm->used) {
+			continue;
+		}
+		double sx, sy;
+		il_canvas_world_to_screen(c, vp_w, vp_h, bm->x, bm->y, &sx, &sy);
+		if (sx < -120.0 || sx > (double)vp_w + 120.0 ||
+		    sy < -60.0 || sy > (double)vp_h + 60.0) {
+			continue;
+		}
+		double tw = il_font_measure_width(bm->name, 1.5);
+		double pw = tw + 16.0;
+		draw_hud_pill(pass, output->wlr_output, sx - pw * 0.5, sy - 13.0, pw, 22.0);
+		il_font_draw(pass, output->wlr_output, bm->name,
+				sx - tw * 0.5, sy - 7.0, 1.5, tw + 2.0,
+				(struct wlr_render_color){0.96f, 0.78f, 0.34f, 0.96f});
+	}
+}
+
+static double island_chip_width(const char *name)
+{
+	return il_font_measure_width(name, 1.4) + 34.0;
+}
+
+bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx, double sy)
+{
+	if (!il_server_hud_visible(server) || server->whiteboard.ink_mode ||
+	    server->launcher.open || server->power_panel.open || vp_w < 320) {
+		return false;
+	}
+	const double py = 44.0, ph = 24.0;
+	if (sy < py || sy > py + ph) {
+		return false;
+	}
+
+	double x = 14.0;
+	const double add_w = 88.0;
+	if (sx >= x && sx <= x + add_w) {
+		for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+			if (!server->canvas.bookmarks[i].used) {
+				il_canvas_save_bookmark(&server->canvas, i, NULL);
+				il_persistence_mark_dirty(server);
+				il_outputs_damage_all(server);
+				return true;
+			}
+		}
+		return true;
+	}
+	x += add_w + 6.0;
+
+	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+		if (!server->canvas.bookmarks[i].used) {
+			continue;
+		}
+		double cw = island_chip_width(server->canvas.bookmarks[i].name);
+		if (x + cw > (double)vp_w - 14.0) {
+			break;
+		}
+		if (sx >= x && sx <= x + cw) {
+			if (sx >= x + cw - 20.0) {
+				server->canvas.bookmarks[i].used = false;
+			} else {
+				il_canvas_jump_bookmark(&server->canvas, i);
+			}
+			il_persistence_mark_dirty(server);
+			il_outputs_damage_all(server);
+			return true;
+		}
+		x += cw + 6.0;
+	}
+	return false;
+}
+
+static void render_islands_bar(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w)
+{
+	struct il_server *server = output->server;
+	if (server->whiteboard.ink_mode || server->launcher.open ||
+	    server->power_panel.open || vp_w < 320) {
+		return;
+	}
+	const double py = 44.0, ph = 24.0;
+	double x = 14.0;
+	const double add_w = 88.0;
+	draw_hud_pill(pass, output->wlr_output, x, py, add_w, ph);
+	il_font_draw(pass, output->wlr_output, "+ ISLAND", x + 10.0, py + 7.0, 1.4, add_w - 14.0,
+			(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+	x += add_w + 6.0;
+
+	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+		if (!server->canvas.bookmarks[i].used) {
+			continue;
+		}
+		const char *nm = server->canvas.bookmarks[i].name;
+		double cw = island_chip_width(nm);
+		if (x + cw > (double)vp_w - 14.0) {
+			break;
+		}
+		draw_hud_pill(pass, output->wlr_output, x, py, cw, ph);
+		il_font_draw(pass, output->wlr_output, nm, x + 8.0, py + 7.0, 1.4, cw - 26.0,
+				(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+		il_font_draw(pass, output->wlr_output, "x", x + cw - 15.0, py + 7.0, 1.4, 12.0,
+				(struct wlr_render_color){0.92f, 0.48f, 0.52f, 0.95f});
+		x += cw + 6.0;
+	}
+}
+
+static double ink_toolbar_left(int vp_w, double *out_w)
+{
+	const double pw = 434.0;
+	if (out_w) *out_w = pw;
+	return ((double)vp_w - pw) * 0.5;
+}
+
+bool il_render_ink_toolbar_handle_tap(struct il_server *server, int vp_w, double sx, double sy)
+{
+	struct il_whiteboard *wb = &server->whiteboard;
+	if (!wb->ink_mode) {
+		return false;
+	}
+	double pw = 0.0;
+	double px = ink_toolbar_left(vp_w, &pw);
+	const double py = 44.0, ph = 30.0;
+	if (sx < px || sx > px + pw || sy < py || sy > py + ph) {
+		return false;
+	}
+
+	double cx = px + 10.0;
+	for (int i = 0; i < IL_INK_PALETTE_COUNT; i++) {
+		if (sx >= cx && sx <= cx + 22.0) {
+			wb->color_idx = i;
+			wb->eraser_mode = false;
+			il_outputs_damage_all(server);
+			return true;
+		}
+		cx += 26.0;
+	}
+
+	/* [ERASE] [UNDO] [CLEAR] [DONE] */
+	const struct { double w; int act; } btns[4] = {
+		{60.0, 0}, {54.0, 1}, {60.0, 2}, {52.0, 3},
+	};
+	cx += 6.0;
+	for (int i = 0; i < 4; i++) {
+		if (sx >= cx && sx <= cx + btns[i].w) {
+			if (i == 0) {
+				wb->eraser_mode = !wb->eraser_mode;
+			} else if (i == 1) {
+				il_whiteboard_undo(wb);
+				il_persistence_mark_dirty(server);
+			} else if (i == 2) {
+				il_whiteboard_clear(wb);
+				il_persistence_mark_dirty(server);
+			} else {
+				wb->ink_mode = false;
+			}
+			il_outputs_damage_all(server);
+			return true;
+		}
+		cx += btns[i].w + 6.0;
+	}
+	return true;
+}
+
+static void render_ink_toolbar(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w)
+{
+	const struct il_whiteboard *wb = &output->server->whiteboard;
+	if (!wb->ink_mode || vp_w < 430) {
+		return;
+	}
+	double pw = 0.0;
+	double px = ink_toolbar_left(vp_w, &pw);
+	const double py = 44.0, ph = 30.0;
+	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
+
+	double cx = px + 10.0;
+	for (int i = 0; i < IL_INK_PALETTE_COUNT; i++) {
+		float r, g, b;
+		il_whiteboard_palette_color(i, &r, &g, &b);
+		add_logical_rect(pass, output->wlr_output, cx, py + 5.0, 20.0, 20.0,
+				(struct wlr_render_color){r, g, b, 1.0f});
+		if (!wb->eraser_mode && wb->color_idx == i) {
+			il_render_add_outline(pass, output->wlr_output,
+					cx - 2.0, py + 3.0, 24.0, 24.0, 2.0,
+					(struct wlr_render_color){1.0f, 1.0f, 1.0f, 1.0f});
+		}
+		cx += 26.0;
+	}
+
+	const struct { const char *lbl; double w; bool active; } btns[4] = {
+		{"ERASE", 60.0, wb->eraser_mode},
+		{"UNDO",  54.0, false},
+		{"CLEAR", 60.0, false},
+		{"DONE",  52.0, false},
+	};
+	cx += 6.0;
+	for (int i = 0; i < 4; i++) {
+		struct wlr_render_color bcol = btns[i].active
+			? (struct wlr_render_color){0.96f, 0.62f, 0.24f, 0.95f}
+			: (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f};
+		add_logical_rect(pass, output->wlr_output, cx, py + 4.0, btns[i].w, 22.0,
+				(struct wlr_render_color){0.11f, 0.14f, 0.20f, 0.95f});
+		il_render_add_outline(pass, output->wlr_output,
+				cx, py + 4.0, btns[i].w, 22.0, 1.5, bcol);
+		il_font_draw(pass, output->wlr_output, btns[i].lbl,
+				cx + 7.0, py + 10.0, 1.4, btns[i].w - 10.0,
+				(struct wlr_render_color){0.94f, 0.96f, 1.0f, 1.0f});
+		cx += btns[i].w + 6.0;
+	}
+}
+
+static void render_gesture_pill(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	struct il_server *server = output->server;
+	if (server->osk.open || vp_w < 300) {
+		return;
+	}
+	bool active = (server->input.touch_mode == IL_TOUCH_GESTURE_PILL);
+	double pw = (vp_w >= 540) ? 124.0 : 88.0;
+	double px = ((double)vp_w - pw) * 0.5;
+	double py = (double)vp_h - 11.0;
+	add_logical_rect(pass, output->wlr_output, px - 1.0, py - 1.0, pw + 2.0, 6.5,
+			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.45f});
+	struct wlr_render_color col = active
+		? (struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.95f}
+		: (struct wlr_render_color){0.86f, 0.91f, 0.98f, 0.52f};
+	add_logical_rect(pass, output->wlr_output, px, py, pw, 4.5, col);
+}
+
+static void render_ripples(struct wlr_render_pass *pass, struct il_output *output)
+{
+	const struct il_server *server = output->server;
+	for (int i = 0; i < IL_MAX_RIPPLES; i++) {
+		const struct il_ripple *rp = &server->ripples[i];
+		if (!rp->active) {
+			continue;
+		}
+		double t = rp->age / 0.28;
+		if (t < 0.0) t = 0.0;
+		if (t > 1.0) t = 1.0;
+		float a = (float)(0.68 * (1.0 - t));
+		double r = 6.0 + 20.0 * t;
+		struct wlr_render_color col = rp->is_stylus
+			? (struct wlr_render_color){0.96f, 0.76f, 0.26f, a}
+			: (struct wlr_render_color){0.35f, 0.90f, 0.92f, a};
+		il_render_add_outline(pass, output->wlr_output,
+				rp->sx - r, rp->sy - r, r * 2.0, r * 2.0, 2.0, col);
+	}
+}
+
 void il_render_output(struct il_output *output)
 {
 	struct il_server *server = output->server;
@@ -842,6 +1239,11 @@ void il_render_output(struct il_output *output)
 		return;
 	}
 
+	pixman_region32_t frame_damage;
+	pixman_region32_init(&frame_damage);
+	wlr_damage_ring_rotate_buffer(&output->damage_ring, state.buffer, &frame_damage);
+	g_render_clip = &frame_damage;
+
 	int vp_w, vp_h;
 	il_output_logical_size(output, &vp_w, &vp_h);
 
@@ -853,23 +1255,28 @@ void il_render_output(struct il_output *output)
 			(struct wlr_render_color){0.085f, 0.098f, 0.125f, 1.0f});
 
 	render_infinite_grid(pass, output, &server->canvas, vp_w, vp_h);
+	render_whiteboard_ink(pass, output, vp_w, vp_h);
+	render_world_islands(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 0, 1, &now);
 	render_views(pass, output, vp_w, vp_h, &now);
 	render_snap_guides(pass, output, vp_w, vp_h);
 
-	/* Only show HUD controls, minimap, and top status pills when zoomed out (or panel open) */
+	/* Only show HUD controls, minimap, islands, ink bar, and top status pills when HUD visible */
 	if (il_server_hud_visible(server)) {
 		render_minimap_hud(pass, output, vp_w, vp_h);
 		render_hud_buttons(pass, output, vp_w, vp_h);
 		double clock_x = render_clock_hud(pass, output, vp_w);
 		render_perf_hud(pass, output, clock_x);
 		render_battery_hud(pass, output, vp_w);
+		render_islands_bar(pass, output, vp_w);
+		render_ink_toolbar(pass, output, vp_w);
 	}
 
 	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
 	il_osk_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
+	render_gesture_pill(pass, output, vp_w, vp_h);
 
 	/* Render Wayland Drag-and-Drop icon on top at active finger/cursor position */
 	struct wlr_drag *drag = output->server->input.active_drag;
@@ -888,6 +1295,8 @@ void il_render_output(struct il_output *output)
 		wlr_surface_for_each_surface(drag->icon->surface, render_surface_cb, &dctx);
 	}
 
+	render_ripples(pass, output);
+
 	/* Stylus hover / contact reticle */
 	if (server->input.stylus_in_proximity) {
 		double sx = server->input.stylus_sx;
@@ -903,7 +1312,10 @@ void il_render_output(struct il_output *output)
 		}
 	}
 
+	g_render_clip = NULL;
 	wlr_render_pass_submit(pass);
+	wlr_output_state_set_damage(&state, &output->damage_ring.current);
 	wlr_output_commit_state(wlr_output, &state);
+	pixman_region32_fini(&frame_damage);
 	wlr_output_state_finish(&state);
 }

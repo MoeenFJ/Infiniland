@@ -23,6 +23,7 @@ static double timespec_diff_sec(const struct timespec *a, const struct timespec 
 void il_output_schedule_frame(struct il_output *output)
 {
 	output->needs_frame = true;
+	wlr_damage_ring_add_whole(&output->damage_ring);
 	wlr_output_schedule_frame(output->wlr_output);
 }
 
@@ -31,6 +32,32 @@ void il_outputs_damage_all(struct il_server *server)
 	struct il_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		il_output_schedule_frame(output);
+	}
+}
+
+void il_output_damage_box(struct il_output *output,
+		double lx, double ly, double lw, double lh)
+{
+	if (!output || !output->wlr_output || lw <= 0.0 || lh <= 0.0) {
+		return;
+	}
+	int vp_w = 0, vp_h = 0;
+	il_output_logical_size(output, &vp_w, &vp_h);
+	if (lx + lw < 0.0 || ly + lh < 0.0 || lx > (double)vp_w || ly > (double)vp_h) {
+		return;
+	}
+	struct wlr_box box = il_render_to_buffer_box(output->wlr_output, lx, ly, lw, lh);
+	wlr_damage_ring_add_box(&output->damage_ring, &box);
+	output->needs_frame = true;
+	wlr_output_schedule_frame(output->wlr_output);
+}
+
+void il_outputs_damage_box(struct il_server *server,
+		double lx, double ly, double lw, double lh)
+{
+	struct il_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		il_output_damage_box(output, lx, ly, lw, lh);
 	}
 }
 
@@ -95,6 +122,7 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 		wlr_output_state_set_transform(&tstate, output->pending_transform);
 		if (wlr_output_commit_state(output->wlr_output, &tstate)) {
 			il_layer_arrange_output(output);
+			wlr_damage_ring_add_whole(&output->damage_ring);
 			output->needs_frame = true;
 		}
 		wlr_output_state_finish(&tstate);
@@ -142,12 +170,33 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 		}
 	}
 
+	bool ripples_active = false;
+	double rdt = (dt > 0.0 && dt < 0.1) ? dt : 0.016;
+	for (int i = 0; i < IL_MAX_RIPPLES; i++) {
+		struct il_ripple *rp = &server->ripples[i];
+		if (!rp->active) {
+			continue;
+		}
+		il_output_damage_box(output, rp->sx - 34.0, rp->sy - 34.0, 68.0, 68.0);
+		rp->age += rdt;
+		if (rp->age >= 0.28) {
+			rp->active = false;
+		} else {
+			ripples_active = true;
+		}
+	}
+
+	if (moved || edge_panning) {
+		wlr_damage_ring_add_whole(&output->damage_ring);
+	}
+
 	if (output->needs_frame || moved || edge_panning) {
 		output->needs_frame = false;
 		il_render_output(output);
 	}
 
-	if (server->canvas.animating || server->canvas.inertia_active || edge_panning) {
+	if (server->canvas.animating || server->canvas.inertia_active ||
+	    edge_panning || ripples_active) {
 		wlr_output_schedule_frame(output->wlr_output);
 	}
 }
@@ -165,6 +214,7 @@ static void on_output_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_output *output = wl_container_of(listener, output, destroy);
+	wlr_damage_ring_finish(&output->damage_ring);
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->destroy.link);
@@ -211,6 +261,7 @@ static void on_new_output(struct wl_listener *listener, void *data)
 	output->wlr_output = wlr_output;
 	output->server = server;
 	wlr_output->data = output;
+	wlr_damage_ring_init(&output->damage_ring);
 	clock_gettime(CLOCK_MONOTONIC, &output->last_frame);
 
 	for (size_t i = 0; i < 4; i++) {

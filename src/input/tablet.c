@@ -2,8 +2,10 @@
 #include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
+#include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
@@ -34,6 +36,7 @@ enum il_stylus_mode {
 	IL_STYLUS_VIEW_MOVE,
 	IL_STYLUS_VIEW_RESIZE,
 	IL_STYLUS_PAN_CANVAS,
+	IL_STYLUS_INK,
 };
 
 struct il_tablet {
@@ -55,6 +58,7 @@ struct il_tablet_tool {
 	struct wlr_tablet_v2_tablet_tool *v2_tool;
 
 	double last_nx, last_ny;
+	float last_pressure;
 	bool has_coords;
 	bool in_proximity;
 	bool tip_down;
@@ -299,12 +303,19 @@ static void finish_tip_down_state(struct il_tablet *tablet, struct il_tablet_too
 		break;
 	case IL_STYLUS_VIEW_MOVE:
 		il_view_clear_snap_guides(server);
+		il_persistence_mark_dirty(server);
 		break;
 	case IL_STYLUS_VIEW_RESIZE:
 		il_input_end_view_resize(tool->grabbed_view);
+		il_persistence_mark_dirty(server);
 		break;
 	case IL_STYLUS_PAN_CANVAS:
 		il_view_snap_magnetic(server);
+		il_persistence_mark_dirty(server);
+		break;
+	case IL_STYLUS_INK:
+		il_whiteboard_end_stroke(&server->whiteboard);
+		il_persistence_mark_dirty(server);
 		break;
 	default:
 		break;
@@ -376,14 +387,19 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 		tool->last_ny = ev->y;
 		tool->has_coords = true;
 	}
+	if (ev->updated_axes & WLR_TABLET_TOOL_AXIS_PRESSURE) {
+		tool->last_pressure = (float)ev->pressure;
+	}
 	tool->in_proximity = true;
 	input->stylus_in_proximity = true;
 
+	double old_sx = input->stylus_sx, old_sy = input->stylus_sy;
 	double sx, sy;
 	update_stylus_cursor(tablet, tool, ev->time_msec, &sx, &sy);
 
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
+	bool full_damage = false;
 
 	switch (tool->mode) {
 	case IL_STYLUS_LAUNCHER_SCROLL:
@@ -391,6 +407,7 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 			tool->tap_candidate = false;
 		}
 		il_launcher_scroll(server, sy - tool->prev_sy);
+		full_damage = true;
 		break;
 	case IL_STYLUS_MINIMAP: {
 		double jump_wx, jump_wy;
@@ -398,12 +415,32 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 			server->canvas.cam_x = jump_wx;
 			server->canvas.cam_y = jump_wy;
 			server->canvas.animating = false;
+			full_damage = true;
 		}
 		break;
 	}
 	case IL_STYLUS_PAN_CANVAS:
 		il_canvas_pan_screen(&server->canvas, sx - tool->prev_sx, sy - tool->prev_sy);
+		full_damage = true;
 		break;
+	case IL_STYLUS_INK: {
+		double wx, wy;
+		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
+		if (server->whiteboard.eraser_mode) {
+			if (il_whiteboard_erase_at(&server->whiteboard, wx, wy,
+					18.0 / server->canvas.zoom)) {
+				full_damage = true;
+			}
+		} else if (il_whiteboard_extend_stroke(&server->whiteboard, wx, wy,
+				(tool->last_pressure > 0.05f) ? tool->last_pressure : 0.75f)) {
+			double pad = 28.0;
+			il_outputs_damage_box(server,
+					fmin(old_sx, sx) - pad, fmin(old_sy, sy) - pad,
+					fabs(sx - old_sx) + pad * 2.0,
+					fabs(sy - old_sy) + pad * 2.0);
+		}
+		break;
+	}
 	case IL_STYLUS_VIEW_MOVE:
 		if (tool->grabbed_view) {
 			double wx, wy;
@@ -464,7 +501,12 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 
 	tool->prev_sx = sx;
 	tool->prev_sy = sy;
-	il_outputs_damage_all(server);
+	if (full_damage) {
+		il_outputs_damage_all(server);
+	} else {
+		il_outputs_damage_box(server, old_sx - 12.0, old_sy - 12.0, 24.0, 24.0);
+		il_outputs_damage_box(server, sx - 12.0, sy - 12.0, 24.0, 24.0);
+	}
 }
 
 static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *tool,
@@ -480,6 +522,7 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	tool->start_sy = tool->prev_sy = sy;
 	input->stylus_tip_down = true;
 	il_touch_reject_palm(input, time_msec);
+	il_server_spawn_ripple(server, sx, sy, true);
 
 	if (server->osk.open &&
 	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, time_msec)) {
@@ -488,6 +531,12 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	}
 	if (il_server_hud_visible(server) &&
 	    il_input_trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
+	if (il_server_hud_visible(server) &&
+	    (il_render_ink_toolbar_handle_tap(server, vp_w, sx, sy) ||
+	     il_render_islands_handle_tap(server, vp_w, sx, sy))) {
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
@@ -506,6 +555,20 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	    il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
 		tool->mode = IL_STYLUS_MINIMAP;
 		il_canvas_fly_to(&server->canvas, jump_wx, jump_wy, server->canvas.zoom);
+		return;
+	}
+	if (server->whiteboard.ink_mode) {
+		double wx, wy;
+		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
+		tool->mode = IL_STYLUS_INK;
+		if (server->whiteboard.eraser_mode) {
+			il_whiteboard_erase_at(&server->whiteboard, wx, wy,
+					18.0 / server->canvas.zoom);
+		} else {
+			il_whiteboard_begin_stroke(&server->whiteboard, wx, wy,
+					(tool->last_pressure > 0.05f) ? tool->last_pressure : 0.75f);
+		}
+		il_outputs_damage_all(server);
 		return;
 	}
 

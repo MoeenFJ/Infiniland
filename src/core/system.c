@@ -1,6 +1,7 @@
 #include "infiniland/system.h"
 #include "infiniland/canvas.h"
 #include "infiniland/output.h"
+#include "infiniland/persistence.h"
 #include "infiniland/server.h"
 
 #include <dirent.h>
@@ -192,7 +193,11 @@ static int on_battery_timer(void *data)
 
 	struct il_server *server = sys->server;
 	if (changed && il_server_hud_visible(server)) {
-		il_outputs_damage_all(server);
+		il_outputs_damage_box(server, 0.0, 0.0, 2200.0, 48.0);
+	}
+	if ((sys->battery_tick_div % 3) == 0 &&
+	    (server->persistence.dirty || server->whiteboard.dirty)) {
+		il_persistence_save(server);
 	}
 	wl_event_source_timer_update(sys->battery_timer, SYSTEM_POLL_MS);
 	return 0;

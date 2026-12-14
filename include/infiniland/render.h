@@ -1,6 +1,7 @@
 #ifndef INFINILAND_RENDER_H
 #define INFINILAND_RENDER_H
 
+#include <pixman.h>
 #include <stdbool.h>
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
@@ -16,8 +17,12 @@ enum il_hud_action {
 	IL_HUD_LOCK_TOGGLE,
 	IL_HUD_ROTATE,
 	IL_HUD_OSK,
+	IL_HUD_INK,
 	IL_HUD_POWER,
 };
+
+/* Active frame damage clip region during il_render_output (NULL outside frame). */
+const pixman_region32_t *il_render_current_clip(void);
 
 /* Transform a logical-pixel rectangle into rotated/scaled output buffer pixels. */
 struct wlr_box il_render_to_buffer_box(struct wlr_output *output,
@@ -36,8 +41,15 @@ void il_render_add_outline(struct wlr_render_pass *pass, struct wlr_output *outp
 /* Compute screen-space bounding box of the corner minimap HUD. */
 struct wlr_box il_render_minimap_box(int vp_w, int vp_h);
 
+/* Bottom-center Android-style gesture pill hit box. */
+struct wlr_box il_render_gesture_pill_box(int vp_w, int vp_h);
+
 /* Hit-test touch-friendly quick action buttons on the HUD. */
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy);
+
+/* Hit-test & execute taps on the Spatial Islands bar or Ink toolbar. Return true if handled. */
+bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx, double sy);
+bool il_render_ink_toolbar_handle_tap(struct il_server *server, int vp_w, double sx, double sy);
 
 /*
  * Map a screen point inside the minimap HUD to the corresponding world-space
