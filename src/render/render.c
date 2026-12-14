@@ -1,0 +1,430 @@
+#include "infiniland/render.h"
+#include "infiniland/canvas.h"
+#include "infiniland/layer.h"
+#include "infiniland/output.h"
+#include "infiniland/server.h"
+#include "infiniland/view.h"
+
+#include <math.h>
+#include <time.h>
+#include <wlr/render/pass.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/box.h>
+#include <wlr/util/transform.h>
+
+#define MINIMAP_W 168
+#define MINIMAP_H 112
+#define MINIMAP_MARGIN 16
+
+static struct wlr_box to_buffer_box(struct wlr_output *output,
+		double lx, double ly, double lw, double lh)
+{
+	float scale = output->scale;
+	int x1 = (int)floor(lx * scale);
+	int y1 = (int)floor(ly * scale);
+	int x2 = (int)ceil((lx + lw) * scale);
+	int y2 = (int)ceil((ly + lh) * scale);
+
+	struct wlr_box box = {
+		.x = x1,
+		.y = y1,
+		.width = (x2 > x1) ? (x2 - x1) : 1,
+		.height = (y2 > y1) ? (y2 - y1) : 1,
+	};
+
+	int trans_w, trans_h;
+	wlr_output_transformed_resolution(output, &trans_w, &trans_h);
+	enum wl_output_transform inv = wlr_output_transform_invert(output->transform);
+
+	struct wlr_box out_box;
+	wlr_box_transform(&out_box, &box, inv, trans_w, trans_h);
+	return out_box;
+}
+
+static void add_logical_rect(struct wlr_render_pass *pass,
+		struct wlr_output *output, double lx, double ly, double lw, double lh,
+		struct wlr_render_color color)
+{
+	if (lw <= 0.0 || lh <= 0.0) {
+		return;
+	}
+	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+		.box = to_buffer_box(output, lx, ly, lw, lh),
+		.color = color,
+	});
+}
+
+struct wlr_box il_render_minimap_box(int vp_w, int vp_h)
+{
+	return (struct wlr_box){
+		.x = vp_w - MINIMAP_W - MINIMAP_MARGIN,
+		.y = vp_h - MINIMAP_H - MINIMAP_MARGIN,
+		.width = MINIMAP_W,
+		.height = MINIMAP_H,
+	};
+}
+
+static void compute_minimap_bounds(struct il_server *server, int vp_w, int vp_h,
+		double *out_min_x, double *out_min_y, double *out_scale)
+{
+	const struct il_canvas *c = &server->canvas;
+	double half_w = ((double)vp_w * 0.5) / c->zoom;
+	double half_h = ((double)vp_h * 0.5) / c->zoom;
+
+	double min_x = c->cam_x - half_w;
+	double max_x = c->cam_x + half_w;
+	double min_y = c->cam_y - half_h;
+	double max_y = c->cam_y + half_h;
+
+	/* Include origin so users never lose spatial orientation. */
+	if (-200.0 < min_x) min_x = -200.0;
+	if (200.0 > max_x) max_x = 200.0;
+	if (-200.0 < min_y) min_y = -200.0;
+	if (200.0 > max_y) max_y = 200.0;
+
+	struct il_view *view;
+	wl_list_for_each(view, &server->views, link) {
+		if (!view->mapped) {
+			continue;
+		}
+		double vx, vy, vw, vh;
+		il_view_get_world_box(view, &vx, &vy, &vw, &vh);
+		if (vx < min_x) min_x = vx;
+		if (vy < min_y) min_y = vy;
+		if (vx + vw > max_x) max_x = vx + vw;
+		if (vy + vh > max_y) max_y = vy + vh;
+	}
+
+	double span_x = (max_x - min_x) * 1.25;
+	double span_y = (max_y - min_y) * 1.25;
+	double sx = (double)(MINIMAP_W - 12) / span_x;
+	double sy = (double)(MINIMAP_H - 16) / span_y;
+	double scale = (sx < sy) ? sx : sy;
+
+	double mid_x = (min_x + max_x) * 0.5;
+	double mid_y = (min_y + max_y) * 0.5;
+
+	*out_min_x = mid_x - ((double)(MINIMAP_W - 12) * 0.5) / scale;
+	*out_min_y = mid_y - ((double)(MINIMAP_H - 16) * 0.5) / scale;
+	*out_scale = scale;
+}
+
+bool il_render_minimap_to_world(struct il_server *server, int vp_w, int vp_h,
+		double sx, double sy, double *out_wx, double *out_wy)
+{
+	struct wlr_box mm = il_render_minimap_box(vp_w, vp_h);
+	if (sx < mm.x || sx > mm.x + mm.width || sy < mm.y || sy > mm.y + mm.height) {
+		return false;
+	}
+
+	double min_x, min_y, scale;
+	compute_minimap_bounds(server, vp_w, vp_h, &min_x, &min_y, &scale);
+
+	*out_wx = min_x + (sx - (double)(mm.x + 6)) / scale;
+	*out_wy = min_y + (sy - (double)(mm.y + 6)) / scale;
+	return true;
+}
+
+static void render_infinite_grid(struct wlr_render_pass *pass,
+		struct il_output *output, const struct il_canvas *canvas,
+		int vp_w, int vp_h)
+{
+	double step = il_canvas_grid_step(canvas->zoom);
+	double major_step = step * 4.0;
+
+	double world_left, world_top, world_right, world_bottom;
+	il_canvas_screen_to_world(canvas, vp_w, vp_h, 0.0, 0.0, &world_left, &world_top);
+	il_canvas_screen_to_world(canvas, vp_w, vp_h, (double)vp_w, (double)vp_h,
+			&world_right, &world_bottom);
+
+	/* Subtle major grid lines */
+	const struct wlr_render_color major_col = {0.13f, 0.15f, 0.20f, 1.0f};
+	double start_mx = floor(world_left / major_step) * major_step;
+	for (double wx = start_mx; wx <= world_right; wx += major_step) {
+		double sx, sy;
+		il_canvas_world_to_screen(canvas, vp_w, vp_h, wx, 0.0, &sx, &sy);
+		add_logical_rect(pass, output->wlr_output, sx, 0.0, 1.0, (double)vp_h, major_col);
+	}
+	double start_my = floor(world_top / major_step) * major_step;
+	for (double wy = start_my; wy <= world_bottom; wy += major_step) {
+		double sx, sy;
+		il_canvas_world_to_screen(canvas, vp_w, vp_h, 0.0, wy, &sx, &sy);
+		add_logical_rect(pass, output->wlr_output, 0.0, sy, (double)vp_w, 1.0, major_col);
+	}
+
+	/* Minor grid dots */
+	const struct wlr_render_color dot_col = {0.20f, 0.23f, 0.30f, 1.0f};
+	double start_x = floor(world_left / step) * step;
+	double start_y = floor(world_top / step) * step;
+	for (double wy = start_y; wy <= world_bottom; wy += step) {
+		for (double wx = start_x; wx <= world_right; wx += step) {
+			double sx, sy;
+			il_canvas_world_to_screen(canvas, vp_w, vp_h, wx, wy, &sx, &sy);
+			add_logical_rect(pass, output->wlr_output, sx - 1.0, sy - 1.0,
+					2.0, 2.0, dot_col);
+		}
+	}
+
+	/* Origin (0,0) anchor marker */
+	double ox, oy;
+	il_canvas_world_to_screen(canvas, vp_w, vp_h, 0.0, 0.0, &ox, &oy);
+	if (ox >= -24.0 && ox <= (double)vp_w + 24.0 &&
+	    oy >= -24.0 && oy <= (double)vp_h + 24.0) {
+		const struct wlr_render_color origin_col = {0.28f, 0.56f, 0.90f, 0.85f};
+		add_logical_rect(pass, output->wlr_output, ox - 14.0, oy - 1.0, 28.0, 2.0, origin_col);
+		add_logical_rect(pass, output->wlr_output, ox - 1.0, oy - 14.0, 2.0, 28.0, origin_col);
+	}
+}
+
+struct surface_render_ctx {
+	struct wlr_render_pass *pass;
+	struct wlr_output *output;
+	const struct il_canvas *canvas;
+	int vp_w, vp_h;
+	double base_x, base_y;
+	bool is_world_space;
+	const struct timespec *now;
+};
+
+static void render_surface_cb(struct wlr_surface *surface, int sx, int sy, void *data)
+{
+	struct surface_render_ctx *ctx = data;
+	struct wlr_texture *tex = wlr_surface_get_texture(surface);
+	if (!tex) {
+		return;
+	}
+
+	double lx, ly, lw, lh;
+	if (ctx->is_world_space) {
+		double wx = ctx->base_x + (double)sx;
+		double wy = ctx->base_y + (double)sy;
+		il_canvas_world_to_screen(ctx->canvas, ctx->vp_w, ctx->vp_h, wx, wy, &lx, &ly);
+		lw = (double)surface->current.width * ctx->canvas->zoom;
+		lh = (double)surface->current.height * ctx->canvas->zoom;
+	} else {
+		lx = ctx->base_x + (double)sx;
+		ly = ctx->base_y + (double)sy;
+		lw = (double)surface->current.width;
+		lh = (double)surface->current.height;
+	}
+
+	if (lx + lw < 0.0 || ly + lh < 0.0 || lx > ctx->vp_w || ly > ctx->vp_h) {
+		return;
+	}
+
+	enum wl_output_transform transform = wlr_output_transform_compose(
+			wlr_output_transform_invert(surface->current.transform),
+			ctx->output->transform);
+
+	enum wlr_scale_filter_mode filter =
+		(ctx->is_world_space && fabs(ctx->canvas->zoom - 1.0) > 0.001)
+		? WLR_SCALE_FILTER_BILINEAR
+		: WLR_SCALE_FILTER_NEAREST;
+
+	wlr_render_pass_add_texture(ctx->pass, &(struct wlr_render_texture_options){
+		.texture = tex,
+		.dst_box = to_buffer_box(ctx->output, lx, ly, lw, lh),
+		.transform = transform,
+		.filter_mode = filter,
+	});
+
+	wlr_surface_send_frame_done(surface, ctx->now);
+}
+
+static void render_views(struct wlr_render_pass *pass, struct il_output *output,
+		int vp_w, int vp_h, const struct timespec *now)
+{
+	struct il_server *server = output->server;
+	const struct il_canvas *canvas = &server->canvas;
+	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+
+	struct il_view *view;
+	wl_list_for_each_reverse(view, &server->views, link) {
+		if (!view->mapped) {
+			continue;
+		}
+
+		double wx, wy, ww, wh;
+		il_view_get_world_box(view, &wx, &wy, &ww, &wh);
+
+		double sx, sy;
+		il_canvas_world_to_screen(canvas, vp_w, vp_h, wx, wy, &sx, &sy);
+		double sw = ww * canvas->zoom;
+		double sh = wh * canvas->zoom;
+
+		/* Viewport culling for power efficiency */
+		if (sx + sw < -32.0 || sy + sh < -32.0 ||
+		    sx > (double)vp_w + 32.0 || sy > (double)vp_h + 32.0) {
+			continue;
+		}
+
+		bool is_active = (focused == il_view_surface(view));
+		struct wlr_render_color border_col = is_active
+			? (struct wlr_render_color){0.30f, 0.55f, 1.0f, 0.90f}
+			: (struct wlr_render_color){0.18f, 0.22f, 0.29f, 0.75f};
+		double bw = is_active ? 2.0 : 1.0;
+
+		/* Subtle border around window frame */
+		add_logical_rect(pass, output->wlr_output, sx - bw, sy - bw, sw + 2 * bw, bw, border_col);
+		add_logical_rect(pass, output->wlr_output, sx - bw, sy + sh, sw + 2 * bw, bw, border_col);
+		add_logical_rect(pass, output->wlr_output, sx - bw, sy, bw, sh, border_col);
+		add_logical_rect(pass, output->wlr_output, sx + sw, sy, bw, sh, border_col);
+
+		struct surface_render_ctx ctx = {
+			.pass = pass,
+			.output = output->wlr_output,
+			.canvas = canvas,
+			.vp_w = vp_w,
+			.vp_h = vp_h,
+			.base_x = view->wx,
+			.base_y = view->wy,
+			.is_world_space = true,
+			.now = now,
+		};
+		wlr_xdg_surface_for_each_surface(view->xdg_toplevel->base,
+				render_surface_cb, &ctx);
+	}
+}
+
+static void render_layer_range(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h,
+		int min_layer, int max_layer, const struct timespec *now)
+{
+	for (int l = min_layer; l <= max_layer; l++) {
+		struct il_layer_surface *ls;
+		wl_list_for_each(ls, &output->layers[l], link) {
+			if (!ls->mapped) {
+				continue;
+			}
+			struct surface_render_ctx ctx = {
+				.pass = pass,
+				.output = output->wlr_output,
+				.canvas = &output->server->canvas,
+				.vp_w = vp_w,
+				.vp_h = vp_h,
+				.base_x = (double)ls->geo.x,
+				.base_y = (double)ls->geo.y,
+				.is_world_space = false,
+				.now = now,
+			};
+			wlr_layer_surface_v1_for_each_surface(ls->layer_surface,
+					render_surface_cb, &ctx);
+		}
+	}
+}
+
+static void render_minimap_hud(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	if (vp_w < 320 || vp_h < 240) {
+		return;
+	}
+	struct il_server *server = output->server;
+	const struct il_canvas *c = &server->canvas;
+	struct wlr_box mm = il_render_minimap_box(vp_w, vp_h);
+
+	/* Panel backdrop + border */
+	add_logical_rect(pass, output->wlr_output,
+			mm.x, mm.y, mm.width, mm.height,
+			(struct wlr_render_color){0.05f, 0.06f, 0.09f, 0.78f});
+	struct wlr_render_color frame_col = c->locked
+		? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.85f}
+		: (struct wlr_render_color){0.26f, 0.31f, 0.42f, 0.80f};
+	add_logical_rect(pass, output->wlr_output, mm.x, mm.y, mm.width, 1.0, frame_col);
+	add_logical_rect(pass, output->wlr_output, mm.x, mm.y + mm.height - 1.0, mm.width, 1.0, frame_col);
+	add_logical_rect(pass, output->wlr_output, mm.x, mm.y, 1.0, mm.height, frame_col);
+	add_logical_rect(pass, output->wlr_output, mm.x + mm.width - 1.0, mm.y, 1.0, mm.height, frame_col);
+
+	double min_x, min_y, scale;
+	compute_minimap_bounds(server, vp_w, vp_h, &min_x, &min_y, &scale);
+
+	/* Origin dot inside minimap */
+	double ox = (double)(mm.x + 6) + (0.0 - min_x) * scale;
+	double oy = (double)(mm.y + 6) + (0.0 - min_y) * scale;
+	if (ox >= mm.x + 2 && ox <= mm.x + mm.width - 4 &&
+	    oy >= mm.y + 2 && oy <= mm.y + mm.height - 8) {
+		add_logical_rect(pass, output->wlr_output, ox - 2.0, oy - 2.0, 4.0, 4.0,
+				(struct wlr_render_color){0.35f, 0.65f, 0.95f, 0.90f});
+	}
+
+	/* Window footprints */
+	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+	struct il_view *view;
+	wl_list_for_each_reverse(view, &server->views, link) {
+		if (!view->mapped) {
+			continue;
+		}
+		double wx, wy, ww, wh;
+		il_view_get_world_box(view, &wx, &wy, &ww, &wh);
+		double rx = (double)(mm.x + 6) + (wx - min_x) * scale;
+		double ry = (double)(mm.y + 6) + (wy - min_y) * scale;
+		double rw = fmax(4.0, ww * scale);
+		double rh = fmax(3.0, wh * scale);
+		struct wlr_render_color vcol = (focused == il_view_surface(view))
+			? (struct wlr_render_color){0.36f, 0.62f, 1.0f, 0.95f}
+			: (struct wlr_render_color){0.48f, 0.54f, 0.66f, 0.75f};
+		add_logical_rect(pass, output->wlr_output, rx, ry, rw, rh, vcol);
+	}
+
+	/* Active camera viewport outline */
+	double vx_w = ((double)vp_w) / c->zoom;
+	double vy_h = ((double)vp_h) / c->zoom;
+	double vpx = (double)(mm.x + 6) + (c->cam_x - vx_w * 0.5 - min_x) * scale;
+	double vpy = (double)(mm.y + 6) + (c->cam_y - vy_h * 0.5 - min_y) * scale;
+	double vpw = fmax(6.0, vx_w * scale);
+	double vph = fmax(4.0, vy_h * scale);
+	struct wlr_render_color cam_col = {0.35f, 0.88f, 0.86f, 0.90f};
+	add_logical_rect(pass, output->wlr_output, vpx, vpy, vpw, 1.5, cam_col);
+	add_logical_rect(pass, output->wlr_output, vpx, vpy + vph - 1.5, vpw, 1.5, cam_col);
+	add_logical_rect(pass, output->wlr_output, vpx, vpy, 1.5, vph, cam_col);
+	add_logical_rect(pass, output->wlr_output, vpx + vpw - 1.5, vpy, 1.5, vph, cam_col);
+
+	/* Bottom zoom meter bar inside minimap */
+	double z_norm = (log2(c->zoom) - log2(IL_CANVAS_MIN_ZOOM)) /
+	                (log2(IL_CANVAS_MAX_ZOOM) - log2(IL_CANVAS_MIN_ZOOM));
+	if (z_norm < 0.0) z_norm = 0.0;
+	if (z_norm > 1.0) z_norm = 1.0;
+	add_logical_rect(pass, output->wlr_output,
+			mm.x + 6, mm.y + mm.height - 6, mm.width - 12, 2.0,
+			(struct wlr_render_color){0.18f, 0.21f, 0.28f, 0.9f});
+	add_logical_rect(pass, output->wlr_output,
+			mm.x + 6 + z_norm * (double)(mm.width - 18), mm.y + mm.height - 7, 6.0, 4.0,
+			(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+}
+
+void il_render_output(struct il_output *output)
+{
+	struct wlr_output *wlr_output = output->wlr_output;
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+
+	struct wlr_render_pass *pass = wlr_output_begin_render_pass(wlr_output, &state, NULL);
+	if (!pass) {
+		wlr_output_state_finish(&state);
+		return;
+	}
+
+	int vp_w, vp_h;
+	il_output_logical_size(output, &vp_w, &vp_h);
+
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	/* Clear whiteboard background */
+	add_logical_rect(pass, wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
+			(struct wlr_render_color){0.085f, 0.098f, 0.125f, 1.0f});
+
+	render_infinite_grid(pass, output, &output->server->canvas, vp_w, vp_h);
+	render_layer_range(pass, output, vp_w, vp_h, 0, 1, &now);
+	render_views(pass, output, vp_w, vp_h, &now);
+	render_minimap_hud(pass, output, vp_w, vp_h);
+	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
+
+	wlr_render_pass_submit(pass);
+	wlr_output_commit_state(wlr_output, &state);
+	wlr_output_state_finish(&state);
+}

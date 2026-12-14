@@ -1,0 +1,101 @@
+#ifndef INFINILAND_INPUT_H
+#define INFINILAND_INPUT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <wayland-server-core.h>
+#include <wlr/util/box.h>
+
+#define IL_MAX_TOUCH_POINTS 16
+
+struct il_server;
+struct il_view;
+struct wlr_input_device;
+struct wlr_pointer;
+struct wlr_touch;
+struct wlr_surface;
+
+enum il_cursor_mode {
+	IL_CURSOR_PASSTHROUGH = 0,
+	IL_CURSOR_MOVE_VIEW,
+	IL_CURSOR_RESIZE_VIEW,
+	IL_CURSOR_PAN_CANVAS,
+};
+
+enum il_touch_mode {
+	IL_TOUCH_IDLE = 0,
+	IL_TOUCH_CLIENT,       /* 1 finger passed directly to focused Wayland surface */
+	IL_TOUCH_CANVAS_PAN,   /* 1 finger dragging empty canvas */
+	IL_TOUCH_CANVAS_PINCH, /* 2 fingers panning + pinching to zoom */
+	IL_TOUCH_VIEW_MOVE,    /* 3 fingers dragging a view across the canvas */
+	IL_TOUCH_MINIMAP,      /* Dragging inside the minimap HUD */
+};
+
+struct il_touch_slot {
+	bool active;
+	int32_t id;
+	double start_sx, start_sy;
+	double cur_sx, cur_sy;
+	double prev_sx, prev_sy;
+	uint32_t down_msec;
+};
+
+struct il_keyboard {
+	struct wl_list link;
+	struct il_server *server;
+	struct wlr_keyboard *wlr_keyboard;
+
+	struct wl_listener modifiers;
+	struct wl_listener key;
+	struct wl_listener destroy;
+};
+
+struct il_input {
+	struct il_server *server;
+
+	struct wlr_cursor *cursor;
+	struct wlr_xcursor_manager *cursor_mgr;
+
+	enum il_cursor_mode cursor_mode;
+	struct il_view *grabbed_view;
+	double grab_wx, grab_wy;
+	struct wlr_box grab_geobox;
+	uint32_t resize_edges;
+	double last_ptr_sx, last_ptr_sy;
+	bool pointer_pan_held;
+
+	/* Touch-first multi-finger state */
+	enum il_touch_mode touch_mode;
+	struct il_touch_slot touch_slots[IL_MAX_TOUCH_POINTS];
+	int touch_count;
+	struct il_view *touch_grabbed_view;
+	double touch_view_offset_wx, touch_view_offset_wy;
+	double touch_vx, touch_vy; /* smoothed screen px/sec for inertia */
+	uint32_t last_motion_msec;
+	uint32_t last_canvas_tap_msec;
+	double last_canvas_tap_sx, last_canvas_tap_sy;
+	bool tap_candidate;
+
+	struct wl_list keyboards;
+
+	struct wl_listener new_input;
+	struct wl_listener request_cursor;
+	struct wl_listener request_set_selection;
+
+	struct wl_listener cursor_motion;
+	struct wl_listener cursor_motion_absolute;
+	struct wl_listener cursor_button;
+	struct wl_listener cursor_axis;
+	struct wl_listener cursor_frame;
+
+	struct wl_listener touch_down;
+	struct wl_listener touch_up;
+	struct wl_listener touch_motion;
+	struct wl_listener touch_cancel;
+	struct wl_listener touch_frame;
+};
+
+void il_input_init(struct il_server *server);
+void il_input_fini(struct il_server *server);
+
+#endif

@@ -1,0 +1,87 @@
+project(
+  'infiniland',
+  'c',
+  version: '0.1.0',
+  license: 'MIT',
+  default_options: [
+    'c_std=c11',
+    'warning_level=2',
+    'werror=false',
+  ],
+)
+
+add_project_arguments(
+  [
+    '-DWLR_USE_UNSTABLE',
+    '-D_POSIX_C_SOURCE=200809L',
+    '-DINFINILAND_VERSION="' + meson.project_version() + '"',
+  ],
+  language: 'c',
+)
+
+cc = meson.get_compiler('c')
+
+wlroots_dep = dependency('wlroots-0.20')
+wayland_server_dep = dependency('wayland-server')
+wayland_protos_dep = dependency('wayland-protocols')
+xkbcommon_dep = dependency('xkbcommon')
+pixman_dep = dependency('pixman-1')
+libinput_dep = dependency('libinput')
+math_dep = cc.find_library('m', required: false)
+
+wayland_scanner = find_program('wayland-scanner')
+wl_protocol_dir = wayland_protos_dep.get_variable('pkgdatadir')
+
+xdg_shell_xml = wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml'
+xdg_shell_header = custom_target(
+  'xdg-shell-protocol.h',
+  input: xdg_shell_xml,
+  output: 'xdg-shell-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+
+layer_shell_xml = files('protocols/wlr-layer-shell-unstable-v1.xml')
+layer_shell_header = custom_target(
+  'wlr-layer-shell-unstable-v1-protocol.h',
+  input: layer_shell_xml,
+  output: 'wlr-layer-shell-unstable-v1-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+
+inc = include_directories('include')
+
+sources = files(
+  'src/main.c',
+  'src/core/server.c',
+  'src/canvas/canvas.c',
+  'src/shell/view.c',
+  'src/shell/layer.c',
+  'src/output/output.c',
+  'src/render/render.c',
+  'src/input/input.c',
+)
+
+executable(
+  'infiniland',
+  [sources, xdg_shell_header, layer_shell_header],
+  include_directories: inc,
+  dependencies: [
+    wlroots_dep,
+    wayland_server_dep,
+    xkbcommon_dep,
+    pixman_dep,
+    libinput_dep,
+    math_dep,
+  ],
+  install: true,
+)
+
+if not meson.is_cross_build()
+  test_canvas = executable(
+    'test_canvas',
+    files('tests/test_canvas.c', 'src/canvas/canvas.c'),
+    include_directories: inc,
+    dependencies: [math_dep],
+  )
+  test('canvas math and transforms', test_canvas)
+endif

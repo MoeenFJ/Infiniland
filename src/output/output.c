@@ -1,0 +1,144 @@
+#include "infiniland/output.h"
+#include "infiniland/canvas.h"
+#include "infiniland/layer.h"
+#include "infiniland/render.h"
+#include "infiniland/server.h"
+
+#include <stdlib.h>
+#include <time.h>
+#include <wlr/backend.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/util/log.h>
+
+static double timespec_diff_sec(const struct timespec *a, const struct timespec *b)
+{
+	return (double)(a->tv_sec - b->tv_sec) +
+	       (double)(a->tv_nsec - b->tv_nsec) * 1e-9;
+}
+
+void il_output_schedule_frame(struct il_output *output)
+{
+	output->needs_frame = true;
+	wlr_output_schedule_frame(output->wlr_output);
+}
+
+void il_outputs_damage_all(struct il_server *server)
+{
+	struct il_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		il_output_schedule_frame(output);
+	}
+}
+
+struct il_output *il_output_primary(struct il_server *server)
+{
+	if (wl_list_empty(&server->outputs)) {
+		return NULL;
+	}
+	struct il_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		return output;
+	}
+	return NULL;
+}
+
+void il_output_logical_size(struct il_output *output, int *w, int *h)
+{
+	wlr_output_effective_resolution(output->wlr_output, w, h);
+}
+
+static void on_output_frame(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_output *output = wl_container_of(listener, output, frame);
+	struct il_server *server = output->server;
+
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	double dt = timespec_diff_sec(&now, &output->last_frame);
+	output->last_frame = now;
+
+	bool moved = il_canvas_tick(&server->canvas, dt);
+	if (output->needs_frame || moved) {
+		output->needs_frame = false;
+		il_render_output(output);
+	}
+
+	if (server->canvas.animating || server->canvas.inertia_active) {
+		wlr_output_schedule_frame(output->wlr_output);
+	}
+}
+
+static void on_output_request_state(struct wl_listener *listener, void *data)
+{
+	struct il_output *output = wl_container_of(listener, output, request_state);
+	const struct wlr_output_event_request_state *event = data;
+	wlr_output_commit_state(output->wlr_output, event->state);
+	il_layer_arrange_output(output);
+	il_output_schedule_frame(output);
+}
+
+static void on_output_destroy(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_output *output = wl_container_of(listener, output, destroy);
+	wl_list_remove(&output->frame.link);
+	wl_list_remove(&output->request_state.link);
+	wl_list_remove(&output->destroy.link);
+	wl_list_remove(&output->link);
+	free(output);
+}
+
+static void on_new_output(struct wl_listener *listener, void *data)
+{
+	struct il_server *server = wl_container_of(listener, server, new_output);
+	struct wlr_output *wlr_output = data;
+
+	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, true);
+
+	struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+	if (mode) {
+		wlr_output_state_set_mode(&state, mode);
+	}
+	wlr_output_commit_state(wlr_output, &state);
+	wlr_output_state_finish(&state);
+
+	struct il_output *output = calloc(1, sizeof(*output));
+	output->wlr_output = wlr_output;
+	output->server = server;
+	wlr_output->data = output;
+	clock_gettime(CLOCK_MONOTONIC, &output->last_frame);
+
+	for (size_t i = 0; i < 4; i++) {
+		wl_list_init(&output->layers[i]);
+	}
+
+	output->frame.notify = on_output_frame;
+	wl_signal_add(&wlr_output->events.frame, &output->frame);
+
+	output->request_state.notify = on_output_request_state;
+	wl_signal_add(&wlr_output->events.request_state, &output->request_state);
+
+	output->destroy.notify = on_output_destroy;
+	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
+
+	wl_list_insert(&server->outputs, &output->link);
+	wlr_output_layout_add_auto(server->output_layout, wlr_output);
+
+	wlr_log(WLR_INFO, "Configured output %s (%dx%d, scale=%.2f)",
+			wlr_output->name, wlr_output->width, wlr_output->height,
+			wlr_output->scale);
+
+	il_output_schedule_frame(output);
+}
+
+void il_output_init(struct il_server *server)
+{
+	server->new_output.notify = on_new_output;
+	wl_signal_add(&server->backend->events.new_output, &server->new_output);
+}

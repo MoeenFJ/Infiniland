@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Infiniland
+Comment=Touch-first infinite canvas Wayland compositor
+Exec=infiniland
+Type=Application
+DesktopNames=Infiniland

@@ -1,0 +1,20 @@
+# Build outputs
+/build*/
+*.o
+*.a
+*.so
+*.so.*
+
+# Cross-compile sysroot and Arch package artifacts
+/.sysroot-aarch64/
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/*.pkg.tar.*
+/packaging/arch/infiniland-*.tar.*
+*.pkg.tar.*
+
+# Editor / local state
+.cache/
+.vscode/
+.clangd/
+compile_commands.json

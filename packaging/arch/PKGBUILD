@@ -1,0 +1,71 @@
+# Maintainer: Moeen <moeenfarhadi@gmail.com>
+pkgname=infiniland
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Lightweight, touch-first infinite canvas Wayland compositor'
+arch=('aarch64' 'x86_64')
+url='https://github.com/MoeenFJ/Infiniland'
+license=('MIT')
+depends=(
+    'wlroots0.20'
+    'wayland'
+    'libinput'
+    'libxkbcommon'
+    'pixman'
+    'libdrm'
+    'mesa'
+    'seatd'
+)
+makedepends=(
+    'meson'
+    'ninja'
+    'wayland-protocols'
+    'pkgconf'
+)
+optdepends=(
+    'foot: lightweight Wayland terminal'
+    'wvkbd: touch on-screen keyboard'
+    'squeekboard: Phosh/wlroots touch on-screen keyboard'
+)
+source=()
+
+_src_dir() {
+    if [[ -n "${INFINILAND_SRC_DIR:-}" ]]; then
+        printf '%s\n' "$INFINILAND_SRC_DIR"
+    else
+        printf '%s\n' "$startdir/../.."
+    fi
+}
+
+build() {
+    local srcdir_root
+    srcdir_root="$(cd "$(_src_dir)" && pwd)"
+
+    local meson_args=(
+        --prefix=/usr
+        --buildtype=release
+    )
+
+    if [[ -n "${INFINILAND_MESON_CROSS:-}" ]]; then
+        meson_args+=(--cross-file "$INFINILAND_MESON_CROSS" -Dstrip=true)
+    fi
+
+    meson setup "$srcdir/build" "$srcdir_root" "${meson_args[@]}"
+    meson compile -C "$srcdir/build"
+}
+
+check() {
+    if [[ -z "${INFINILAND_MESON_CROSS:-}" ]]; then
+        meson test -C "$srcdir/build" --print-errorlogs
+    fi
+}
+
+package() {
+    meson install -C "$srcdir/build" --destdir "$pkgdir"
+    local srcdir_root
+    srcdir_root="$(cd "$(_src_dir)" && pwd)"
+    install -Dm644 "$srcdir_root/packaging/arch/infiniland.desktop" \
+        "$pkgdir/usr/share/wayland-sessions/infiniland.desktop"
+    install -Dm644 "$srcdir_root/LICENSE" \
+        "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
