@@ -49,7 +49,7 @@ int main(void)
 	il_canvas_apply_zoom_detent(&c);
 	assert(approx_eq(c.zoom, 1.0));
 
-	/* Bookmarks save & jump */
+	/* Bookmarks save, jump, and cycle */
 	assert(il_canvas_save_bookmark(&c, 0, "Origin"));
 	il_canvas_pan_screen(&c, -500.0, -300.0);
 	assert(il_canvas_jump_bookmark(&c, 0));
@@ -59,6 +59,17 @@ int main(void)
 	}
 	assert(!c.animating);
 	assert(fabs(c.cam_x - c.bookmarks[0].x) < 1.0);
+	c.cam_x = 1200.0;
+	c.cam_y = 0.0;
+	assert(il_canvas_save_bookmark(&c, 1, "Second"));
+	c.cam_x = 2400.0;
+	assert(il_canvas_save_bookmark(&c, 2, "Third"));
+	assert(il_canvas_cycle_bookmark(&c, 1));
+	assert(c.active_bookmark == 0);
+	c.cam_x = c.bookmarks[0].x;
+	c.cam_y = c.bookmarks[0].y;
+	assert(il_canvas_cycle_bookmark(&c, -1));
+	assert(c.active_bookmark == 2);
 
 	/* Focus vs Unfocused transitions (60% threshold + snap focus override) */
 	il_canvas_init(&c);

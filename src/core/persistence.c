@@ -1,5 +1,6 @@
 #include "infiniland/persistence.h"
 #include "infiniland/canvas.h"
+#include "infiniland/launcher.h"
 #include "infiniland/notes.h"
 #include "infiniland/server.h"
 #include "infiniland/view.h"
@@ -174,6 +175,14 @@ bool il_persistence_save(struct il_server *server)
 				c->bookmarks[i].zoom, c->bookmarks[i].name);
 	}
 
+	const struct il_launcher *l = &server->launcher;
+	if (l->pins_loaded) {
+		fprintf(fp, "PINS_SET 1\n");
+		for (size_t i = 0; i < l->pinned_count; i++) {
+			fprintf(fp, "PINNED %s\n", l->pinned_ids[i]);
+		}
+	}
+
 	const struct il_persistence *p = &server->persistence;
 	for (int i = 0; i < IL_MAX_SAVED_VIEWS; i++) {
 		const struct il_saved_view_rule *r = &p->view_rules[i];
@@ -261,6 +270,11 @@ bool il_persistence_load(struct il_server *server)
 				snprintf(c->bookmarks[slot].name, sizeof(c->bookmarks[slot].name),
 						"%.31s", nm[0] ? nm : "Island");
 			}
+		} else if (strncmp(line, "PINS_SET ", 9) == 0) {
+			server->launcher.pins_loaded = true;
+		} else if (strncmp(line, "PINNED ", 7) == 0) {
+			server->launcher.pins_loaded = true;
+			il_launcher_pin_id(&server->launcher, line + 7);
 		} else if (strncmp(line, "VIEW ", 5) == 0) {
 			if (rule_count < IL_MAX_SAVED_VIEWS) {
 				double x = 0.0, y = 0.0;

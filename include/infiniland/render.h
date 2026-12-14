@@ -21,6 +21,13 @@ enum il_hud_action {
 	IL_HUD_POWER,
 };
 
+enum il_hud_control {
+	IL_CTRL_NONE = 0,
+	IL_CTRL_MUTE,
+	IL_CTRL_VOLUME,
+	IL_CTRL_BRIGHTNESS,
+};
+
 /* Active frame damage clip region during il_render_output (NULL outside frame). */
 const pixman_region32_t *il_render_current_clip(void);
 
@@ -55,6 +62,12 @@ enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double 
 /* Hit-test & execute taps on the Spatial Islands bar or Ink toolbar. Return true if handled. */
 bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx, double sy);
 bool il_render_ink_toolbar_handle_tap(struct il_server *server, int vp_w, double sx, double sy);
+
+/* Hit-test & scrub top-right Volume / Brightness control sliders. */
+enum il_hud_control il_render_controls_hit_test(struct il_server *server,
+		int vp_w, int vp_h, double sx, double sy);
+void il_render_controls_drag(struct il_server *server, int vp_w, int vp_h,
+		enum il_hud_control ctrl, double sx, bool final_commit);
 
 /*
  * Map a screen point inside the minimap HUD to the corresponding world-space

@@ -24,6 +24,7 @@ enum il_cursor_mode {
 	IL_CURSOR_MOVE_VIEW,
 	IL_CURSOR_RESIZE_VIEW,
 	IL_CURSOR_PAN_CANVAS,
+	IL_CURSOR_HUD_SLIDER,
 };
 
 enum il_touch_mode {
@@ -34,10 +35,12 @@ enum il_touch_mode {
 	IL_TOUCH_VIEW_MOVE,       /* 1 finger titlebar drag moving a view */
 	IL_TOUCH_VIEW_RESIZE,     /* 1 finger bottom-right corner resize grip */
 	IL_TOUCH_MINIMAP,         /* Dragging inside the minimap HUD */
+	IL_TOUCH_HUD_SLIDER,      /* Scrubbing HUD volume or brightness slider */
 	IL_TOUCH_LAUNCHER,        /* Tapping or scrolling inside app launcher */
 	IL_TOUCH_POWER_PANEL,     /* Tapping inside session/power control panel */
 	IL_TOUCH_OSK,             /* Tapping built-in on-screen keyboard */
 	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */
+	IL_TOUCH_SIDE_EDGE,       /* Left/right-edge swipe inward to cycle islands */
 	IL_TOUCH_GESTURE_PILL,    /* Android-style bottom pill (cycle apps / unfocus) */
 };
 
@@ -84,6 +87,10 @@ struct il_input {
 	struct il_view *touch_grabbed_view;
 	double touch_view_offset_wx, touch_view_offset_wy;
 	double touch_vx, touch_vy; /* smoothed screen px/sec for inertia */
+	int active_slider;
+	int side_edge_dir;
+	double edge_swipe_progress;
+	uint8_t edge_pan_mask; /* bits: 1=L, 2=R, 4=T, 8=B */
 	uint32_t last_motion_msec;
 	uint32_t last_canvas_tap_msec;
 	double last_canvas_tap_sx, last_canvas_tap_sy;
@@ -102,6 +109,8 @@ struct il_input {
 	bool stylus_tip_down;
 	double stylus_sx, stylus_sy;
 	uint32_t stylus_last_active_msec;
+	struct il_view *stylus_grabbed_view;
+	double stylus_view_offset_wx, stylus_view_offset_wy;
 
 	/* Active Wayland Drag and Drop state */
 	struct wlr_drag *active_drag;
@@ -135,5 +144,9 @@ void il_input_fini(struct il_server *server);
 
 /* Re-evaluate drag target surface after edge auto-pan moves the canvas. */
 void il_input_refresh_drag_target(struct il_server *server, uint32_t time_msec);
+
+/* Advance canvas auto-pan while dragging DnD or moving a window near viewport edges. */
+bool il_input_edge_pan_step(struct il_server *server, int vp_w, int vp_h,
+		double dt, uint32_t time_msec);
 
 #endif

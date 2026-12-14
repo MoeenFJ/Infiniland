@@ -1,8 +1,10 @@
 #include "infiniland/launcher.h"
 #include "infiniland/font.h"
 #include "infiniland/output.h"
+#include "infiniland/persistence.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/view.h"
 
 #include <cairo/cairo.h>
 #include <ctype.h>
@@ -18,6 +20,7 @@
 #include <unistd.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
 
 #define LAUNCHER_ICON_PX 64
@@ -193,6 +196,13 @@ static void parse_desktop_file(struct il_launcher *launcher, const char *path)
 
 	struct il_app_entry *e = &launcher->entries[launcher->count++];
 	memset(e, 0, sizeof(*e));
+	const char *base = strrchr(path, '/');
+	base = base ? (base + 1) : path;
+	snprintf(e->desktop_id, sizeof(e->desktop_id), "%.63s", base);
+	size_t dlen = strlen(e->desktop_id);
+	if (dlen > 8 && strcmp(e->desktop_id + dlen - 8, ".desktop") == 0) {
+		e->desktop_id[dlen - 8] = '\0';
+	}
 	snprintf(e->name, sizeof(e->name), "%s", name);
 	strip_exec_placeholders(raw_exec, e->exec_cmd, sizeof(e->exec_cmd));
 	snprintf(e->icon_name, sizeof(e->icon_name), "%s", icon);
@@ -420,6 +430,137 @@ static void preload_icons_batch(struct il_server *server, size_t max_load)
 	}
 }
 
+void il_launcher_ensure_populated(struct il_server *server)
+{
+	struct il_launcher *l = &server->launcher;
+	if (!l->populated) {
+		refresh_apps(l);
+		l->populated = true;
+		l->preload_idx = 0;
+		preload_icons_batch(server, 15);
+	}
+}
+
+static const char *entry_pin_key(const struct il_app_entry *e)
+{
+	return (e->desktop_id[0] != '\0') ? e->desktop_id : e->name;
+}
+
+static bool entry_matches_id(const struct il_app_entry *e, const char *id)
+{
+	if (!id || id[0] == '\0') {
+		return false;
+	}
+	return (strcasecmp(e->desktop_id, id) == 0 || strcasecmp(e->name, id) == 0);
+}
+
+static int find_pin_slot(const struct il_launcher *l, const struct il_app_entry *e)
+{
+	for (size_t i = 0; i < l->pinned_count; i++) {
+		if (entry_matches_id(e, l->pinned_ids[i])) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
+static bool contains_icase(const char *hay, const char *needle)
+{
+	if (!hay || !needle || needle[0] == '\0') {
+		return false;
+	}
+	size_t nlen = strlen(needle);
+	for (size_t i = 0; hay[i] != '\0'; i++) {
+		if (strncasecmp(hay + i, needle, nlen) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static struct il_app_entry *find_pinned_entry(struct il_launcher *l, const char *pin_id)
+{
+	for (size_t i = 0; i < l->count; i++) {
+		if (entry_matches_id(&l->entries[i], pin_id)) {
+			return &l->entries[i];
+		}
+	}
+	for (size_t i = 0; i < l->count; i++) {
+		if (contains_icase(l->entries[i].desktop_id, pin_id) ||
+		    contains_icase(l->entries[i].name, pin_id)) {
+			return &l->entries[i];
+		}
+	}
+	return NULL;
+}
+
+bool il_launcher_pin_id(struct il_launcher *l, const char *id)
+{
+	if (!id || id[0] == '\0' || l->pinned_count >= IL_LAUNCHER_MAX_PINNED) {
+		return false;
+	}
+	for (size_t i = 0; i < l->pinned_count; i++) {
+		if (strcasecmp(l->pinned_ids[i], id) == 0) {
+			return true;
+		}
+	}
+	snprintf(l->pinned_ids[l->pinned_count++], sizeof(l->pinned_ids[0]), "%s", id);
+	return true;
+}
+
+static void toggle_pin_entry(struct il_server *server, const struct il_app_entry *e)
+{
+	struct il_launcher *l = &server->launcher;
+	int idx = find_pin_slot(l, e);
+	if (idx >= 0) {
+		for (size_t i = (size_t)idx; i + 1 < l->pinned_count; i++) {
+			snprintf(l->pinned_ids[i], sizeof(l->pinned_ids[0]),
+					"%s", l->pinned_ids[i + 1]);
+		}
+		l->pinned_count--;
+	} else {
+		il_launcher_pin_id(l, entry_pin_key(e));
+	}
+	l->pins_loaded = true;
+	il_persistence_mark_dirty(server);
+	il_outputs_damage_all(server);
+}
+
+static void ensure_default_pins(struct il_server *server)
+{
+	struct il_launcher *l = &server->launcher;
+	il_launcher_ensure_populated(server);
+	if (l->pins_loaded) {
+		return;
+	}
+	l->pins_loaded = true;
+	if (l->pinned_count > 0) {
+		return;
+	}
+	static const char *const defaults[] = {
+		"foot",
+		"firefox",
+		"com.github.xournalpp.xournalpp",
+		"org.gnome.Nautilus",
+		"org.gnome.TextEditor",
+		"org.gnome.Settings",
+		"chromium",
+	};
+	for (size_t i = 0; i < sizeof(defaults) / sizeof(defaults[0]); i++) {
+		if (l->pinned_count >= 6) {
+			break;
+		}
+		struct il_app_entry *e = find_pinned_entry(l, defaults[i]);
+		if (e && find_pin_slot(l, e) < 0) {
+			il_launcher_pin_id(l, entry_pin_key(e));
+		}
+	}
+	/* Fallback: if none matched cleanly, pin first up to 5 installed apps */
+	for (size_t i = 0; i < l->count && l->pinned_count < 5 && l->pinned_count == 0; i++) {
+		il_launcher_pin_id(l, entry_pin_key(&l->entries[i]));
+	}
+}
+
 void il_launcher_toggle(struct il_server *server)
 {
 	struct il_launcher *l = &server->launcher;
@@ -429,12 +570,7 @@ void il_launcher_toggle(struct il_server *server)
 	if (l->open) {
 		l->scroll_y = 0.0;
 		l->anim_t = 0.0;
-		if (!l->populated) {
-			refresh_apps(l);
-			l->populated = true;
-			l->preload_idx = 0;
-			preload_icons_batch(server, 15);
-		}
+		il_launcher_ensure_populated(server);
 	}
 	il_outputs_damage_all(server);
 }
@@ -568,6 +704,11 @@ bool il_launcher_handle_tap(struct il_server *server, int vp_w, int vp_h,
 		double tx = (double)(panel.x + 18 + col * (tile_w + gap));
 		double ty = list_top + (double)(row * (tile_h + gap)) - l->scroll_y;
 		if (sx >= tx && sx <= tx + tile_w && sy >= ty && sy <= ty + tile_h) {
+			/* Tapping top-right corner badge toggles pin state */
+			if (sx >= tx + (double)tile_w - 26.0 && sy <= ty + 26.0) {
+				toggle_pin_entry(server, &l->entries[i]);
+				return true;
+			}
 			launch_app_entry(&l->entries[i]);
 			il_launcher_close(server);
 			return true;
@@ -575,6 +716,199 @@ bool il_launcher_handle_tap(struct il_server *server, int vp_w, int vp_h,
 	}
 
 	return true;
+}
+
+bool il_launcher_toggle_pin_at(struct il_server *server, int vp_w, int vp_h,
+		double sx, double sy)
+{
+	struct il_launcher *l = &server->launcher;
+	if (!l->open) {
+		return false;
+	}
+	struct wlr_box panel;
+	int cols, tile_w, tile_h;
+	panel_geometry(vp_w, vp_h, &panel, &cols, &tile_w, &tile_h);
+	double list_top = (double)(panel.y + 52);
+	double list_bot = (double)(panel.y + panel.height - 16);
+	if (sy < list_top || sy > list_bot) {
+		return false;
+	}
+	int gap = 12;
+	for (size_t i = 0; i < l->count; i++) {
+		int row = (int)(i / (size_t)cols);
+		int col = (int)(i % (size_t)cols);
+		double tx = (double)(panel.x + 18 + col * (tile_w + gap));
+		double ty = list_top + (double)(row * (tile_h + gap)) - l->scroll_y;
+		if (sx >= tx && sx <= tx + tile_w && sy >= ty && sy <= ty + tile_h) {
+			toggle_pin_entry(server, &l->entries[i]);
+			return true;
+		}
+	}
+	return false;
+}
+
+static void render_app_icon(struct wlr_render_pass *pass, struct wlr_output *wlr_output,
+		struct il_server *server, struct il_app_entry *e,
+		double ix, double iy, double icon_draw, float alpha)
+{
+	if (!e->icon_loaded) {
+		e->icon_loaded = true;
+		e->icon_tex = load_icon_texture(server, e->icon_name);
+	}
+	if (e->icon_tex) {
+		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+			.texture = e->icon_tex,
+			.dst_box = il_render_to_buffer_box(wlr_output, ix, iy, icon_draw, icon_draw),
+			.clip = il_render_current_clip(),
+			.transform = wlr_output->transform,
+			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+			.alpha = &alpha,
+		});
+	} else {
+		il_render_add_rect(pass, wlr_output, ix, iy, icon_draw, icon_draw,
+				(struct wlr_render_color){e->r * 0.85f, e->g * 0.85f, e->b * 0.85f, 0.95f * alpha});
+		char initial[2] = { e->name[0], '\0' };
+		double fpx = fmax(2.0, icon_draw * 0.06);
+		il_font_draw(pass, wlr_output, initial,
+				ix + icon_draw * 0.36, iy + icon_draw * 0.27, fpx, icon_draw * 0.5,
+				(struct wlr_render_color){1.0f, 1.0f, 1.0f, alpha});
+	}
+}
+
+static size_t dock_layout(struct il_server *server, int vp_w, int vp_h,
+		struct il_app_entry **out_entries,
+		struct wlr_box *out_dock, int *out_slot_sz, int *out_gap)
+{
+	ensure_default_pins(server);
+	struct il_launcher *l = &server->launcher;
+
+	/* Left HUD ends at x=342, Minimap starts at vp_w - 184 */
+	const int left_lim = 354;
+	const int right_lim = vp_w - 196;
+	int avail_w = right_lim - left_lim;
+	if (avail_w < 62 || vp_h < 200) {
+		return 0;
+	}
+
+	size_t resolved = 0;
+	for (size_t i = 0; i < l->pinned_count && resolved < IL_LAUNCHER_MAX_PINNED; i++) {
+		struct il_app_entry *e = find_pinned_entry(l, l->pinned_ids[i]);
+		if (e) {
+			out_entries[resolved++] = e;
+		}
+	}
+	if (resolved == 0) {
+		return 0;
+	}
+
+	int slot_sz = 42;
+	int gap = 8;
+	int max_fit = (avail_w - 14 + gap) / (slot_sz + gap);
+	if (max_fit < 1) {
+		return 0;
+	}
+	if (resolved > (size_t)max_fit) {
+		resolved = (size_t)max_fit;
+	}
+
+	int dock_w = 14 + (int)resolved * slot_sz + (int)(resolved - 1) * gap;
+	int dock_h = 50;
+	int dock_x = left_lim + (avail_w - dock_w) / 2;
+	int dock_y = vp_h - dock_h - 10;
+
+	*out_dock = (struct wlr_box){
+		.x = dock_x, .y = dock_y, .width = dock_w, .height = dock_h,
+	};
+	*out_slot_sz = slot_sz;
+	*out_gap = gap;
+	return resolved;
+}
+
+static bool app_has_open_view(struct il_server *server, const struct il_app_entry *e)
+{
+	struct il_view *v;
+	wl_list_for_each(v, &server->views, link) {
+		if (!v->mapped || !v->xdg_toplevel || !v->xdg_toplevel->app_id) {
+			continue;
+		}
+		const char *aid = v->xdg_toplevel->app_id;
+		if (strcasecmp(aid, e->desktop_id) == 0 ||
+		    strcasecmp(aid, e->name) == 0 ||
+		    contains_icase(e->desktop_id, aid)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool il_launcher_dock_handle_tap(struct il_server *server, int vp_w, int vp_h,
+		double sx, double sy)
+{
+	if (!il_server_hud_visible(server) || server->osk.open ||
+	    server->launcher.open || server->power_panel.open ||
+	    server->whiteboard.ink_mode) {
+		return false;
+	}
+	struct il_app_entry *entries[IL_LAUNCHER_MAX_PINNED];
+	struct wlr_box dock;
+	int slot_sz = 0, gap = 0;
+	size_t count = dock_layout(server, vp_w, vp_h, entries, &dock, &slot_sz, &gap);
+	if (count == 0) {
+		return false;
+	}
+	if (sx < dock.x || sx > dock.x + dock.width ||
+	    sy < dock.y || sy > dock.y + dock.height) {
+		return false;
+	}
+	for (size_t i = 0; i < count; i++) {
+		double x = (double)(dock.x + 7 + (int)i * (slot_sz + gap));
+		double y = (double)(dock.y + 4);
+		if (sx >= x && sx <= x + slot_sz && sy >= y && sy <= y + slot_sz) {
+			launch_app_entry(entries[i]);
+			il_outputs_damage_all(server);
+			return true;
+		}
+	}
+	return true;
+}
+
+void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *output,
+		int vp_w, int vp_h)
+{
+	struct il_server *server = output->server;
+	if (server->osk.open || server->launcher.open ||
+	    server->power_panel.open || server->whiteboard.ink_mode) {
+		return;
+	}
+	struct il_app_entry *entries[IL_LAUNCHER_MAX_PINNED];
+	struct wlr_box dock;
+	int slot_sz = 0, gap = 0;
+	size_t count = dock_layout(server, vp_w, vp_h, entries, &dock, &slot_sz, &gap);
+	if (count == 0) {
+		return;
+	}
+
+	il_render_add_rect(pass, output->wlr_output, dock.x, dock.y, dock.width, dock.height,
+			(struct wlr_render_color){0.07f, 0.09f, 0.13f, 0.88f});
+	il_render_add_outline(pass, output->wlr_output,
+			dock.x, dock.y, dock.width, dock.height, 1.2,
+			(struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.90f});
+
+	for (size_t i = 0; i < count; i++) {
+		double x = (double)(dock.x + 7 + (int)i * (slot_sz + gap));
+		double y = (double)(dock.y + 3);
+		il_render_add_rect(pass, output->wlr_output, x, y, slot_sz, slot_sz,
+				(struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.78f});
+		render_app_icon(pass, output->wlr_output, server, entries[i],
+				x + 5.0, y + 4.0, 32.0, 1.0f);
+		if (app_has_open_view(server, entries[i])) {
+			il_render_add_rect(pass, output->wlr_output,
+					x + ((double)slot_sz - 14.0) * 0.5,
+					y + (double)slot_sz - 1.0,
+					14.0, 2.5,
+					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.96f});
+		}
+	}
 }
 
 void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
@@ -640,36 +974,26 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		}
 
 		struct il_app_entry *e = &l->entries[i];
-		if (!e->icon_loaded) {
-			e->icon_loaded = true;
-			e->icon_tex = load_icon_texture(server, e->icon_name);
-		}
 
 		/* Subtle GNOME-like tile card */
 		il_render_add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h,
 				(struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.82f * alpha});
 
+		bool pinned = (find_pin_slot(l, e) >= 0);
+		double bx = tx + (double)tile_w - 18.0;
+		double by = ty + 6.0;
+		if (pinned) {
+			il_render_add_rect(pass, output->wlr_output, bx, by, 10.0, 10.0,
+					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.92f * alpha});
+		} else {
+			il_render_add_outline(pass, output->wlr_output, bx, by, 10.0, 10.0, 1.2,
+					(struct wlr_render_color){0.42f, 0.49f, 0.62f, 0.45f * alpha});
+		}
+
 		const double icon_draw = 52.0;
 		double ix = tx + ((double)tile_w - icon_draw) * 0.5;
 		double iy = ty + 10.0;
-		if (e->icon_tex) {
-			wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
-				.texture = e->icon_tex,
-				.dst_box = il_render_to_buffer_box(output->wlr_output, ix, iy, icon_draw, icon_draw),
-				.clip = il_render_current_clip(),
-				.transform = output->wlr_output->transform,
-				.filter_mode = WLR_SCALE_FILTER_BILINEAR,
-				.alpha = &alpha,
-			});
-		} else {
-			/* Fallback colored icon badge with initial */
-			il_render_add_rect(pass, output->wlr_output, ix, iy, icon_draw, icon_draw,
-					(struct wlr_render_color){e->r * 0.85f, e->g * 0.85f, e->b * 0.85f, 0.95f * alpha});
-			char initial[2] = { e->name[0], '\0' };
-			il_font_draw(pass, output->wlr_output, initial,
-					ix + 19.0, iy + 14.0, 3.2, 24.0,
-					(struct wlr_render_color){1.0f, 1.0f, 1.0f, alpha});
-		}
+		render_app_icon(pass, output->wlr_output, server, e, ix, iy, icon_draw, alpha);
 
 		/* Truncated centered label under icon */
 		char lbl[16];

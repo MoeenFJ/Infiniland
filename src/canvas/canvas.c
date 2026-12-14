@@ -21,6 +21,7 @@ void il_canvas_init(struct il_canvas *canvas)
 	canvas->cam_x = 0.0;
 	canvas->cam_y = 0.0;
 	canvas->zoom = 1.0;
+	canvas->active_bookmark = -1;
 }
 
 void il_canvas_world_to_screen(const struct il_canvas *canvas,
@@ -191,6 +192,7 @@ bool il_canvas_save_bookmark(struct il_canvas *canvas, size_t slot, const char *
 	} else {
 		snprintf(bm->name, sizeof(bm->name), "Island %zu", slot + 1);
 	}
+	canvas->active_bookmark = (int)slot;
 	return true;
 }
 
@@ -200,6 +202,57 @@ bool il_canvas_jump_bookmark(struct il_canvas *canvas, size_t slot)
 		return false;
 	}
 	const struct il_bookmark *bm = &canvas->bookmarks[slot];
+	canvas->snap_focused = false;
+	canvas->active_bookmark = (int)slot;
 	il_canvas_fly_to(canvas, bm->x, bm->y, bm->zoom);
 	return true;
+}
+
+bool il_canvas_cycle_bookmark(struct il_canvas *canvas, int dir)
+{
+	size_t used[IL_CANVAS_MAX_BOOKMARKS];
+	size_t count = 0;
+	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+		if (canvas->bookmarks[i].used) {
+			used[count++] = i;
+		}
+	}
+	if (count == 0) {
+		return false;
+	}
+	if (count == 1) {
+		return il_canvas_jump_bookmark(canvas, used[0]);
+	}
+
+	int step = (dir >= 0) ? 1 : -1;
+	size_t cur = 0;
+	bool found = false;
+	if (canvas->active_bookmark >= 0 &&
+	    canvas->active_bookmark < IL_CANVAS_MAX_BOOKMARKS &&
+	    canvas->bookmarks[canvas->active_bookmark].used) {
+		const struct il_bookmark *abm = &canvas->bookmarks[canvas->active_bookmark];
+		if (hypot(canvas->cam_x - abm->x, canvas->cam_y - abm->y) < 350.0) {
+			for (size_t i = 0; i < count; i++) {
+				if ((int)used[i] == canvas->active_bookmark) {
+					cur = i;
+					found = true;
+					break;
+				}
+			}
+		}
+	}
+	if (!found) {
+		double best_d = 1e18;
+		for (size_t i = 0; i < count; i++) {
+			const struct il_bookmark *bm = &canvas->bookmarks[used[i]];
+			double d = hypot(canvas->cam_x - bm->x, canvas->cam_y - bm->y);
+			if (d < best_d) {
+				best_d = d;
+				cur = i;
+			}
+		}
+	}
+
+	size_t next = (cur + count + (size_t)((step > 0) ? 1 : -1)) % count;
+	return il_canvas_jump_bookmark(canvas, used[next]);
 }

@@ -44,6 +44,7 @@ struct il_canvas {
 	/* True when snapped/focused onto a window (keeps focus mode even below 60% zoom) */
 	bool snap_focused;
 
+	int active_bookmark;
 	struct il_bookmark bookmarks[IL_CANVAS_MAX_BOOKMARKS];
 };
 
@@ -93,5 +94,6 @@ double il_canvas_grid_step(double zoom);
 
 bool il_canvas_save_bookmark(struct il_canvas *canvas, size_t slot, const char *name);
 bool il_canvas_jump_bookmark(struct il_canvas *canvas, size_t slot);
+bool il_canvas_cycle_bookmark(struct il_canvas *canvas, int dir);
 
 #endif

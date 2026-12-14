@@ -9,6 +9,7 @@
 #include "infiniland/power_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/system.h"
 #include "infiniland/view.h"
 
 #include <linux/input-event-codes.h>
@@ -33,6 +34,7 @@ enum il_stylus_mode {
 	IL_STYLUS_OSK,        /* Pen tap on built-in OSK */
 	IL_STYLUS_LAUNCHER_SCROLL,
 	IL_STYLUS_MINIMAP,
+	IL_STYLUS_SLIDER,
 	IL_STYLUS_VIEW_MOVE,
 	IL_STYLUS_VIEW_RESIZE,
 	IL_STYLUS_PAN_CANVAS,
@@ -301,8 +303,19 @@ static void finish_tip_down_state(struct il_tablet *tablet, struct il_tablet_too
 			il_launcher_handle_tap(server, vp_w, vp_h, input->stylus_sx, input->stylus_sy);
 		}
 		break;
+	case IL_STYLUS_SLIDER: {
+		int vp_w = 1280, vp_h = 800;
+		il_input_primary_viewport(server, &vp_w, &vp_h);
+		il_render_controls_drag(server, vp_w, vp_h,
+				(enum il_hud_control)input->active_slider,
+				input->stylus_sx, true);
+		input->active_slider = IL_CTRL_NONE;
+		break;
+	}
 	case IL_STYLUS_VIEW_MOVE:
 		il_view_clear_snap_guides(server);
+		input->stylus_grabbed_view = NULL;
+		input->edge_pan_mask = 0;
 		il_persistence_mark_dirty(server);
 		break;
 	case IL_STYLUS_VIEW_RESIZE:
@@ -408,6 +421,10 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 		}
 		il_launcher_scroll(server, sy - tool->prev_sy);
 		full_damage = true;
+		break;
+	case IL_STYLUS_SLIDER:
+		il_render_controls_drag(server, vp_w, vp_h,
+				(enum il_hud_control)input->active_slider, sx, false);
 		break;
 	case IL_STYLUS_MINIMAP: {
 		double jump_wx, jump_wy;
@@ -539,6 +556,25 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
+	{
+		enum il_hud_control ctrl = il_render_controls_hit_test(server, vp_w, vp_h, sx, sy);
+		if (ctrl == IL_CTRL_MUTE) {
+			il_system_toggle_mute(server);
+			tool->mode = IL_STYLUS_UI_SWALLOW;
+			il_outputs_damage_all(server);
+			return;
+		}
+		if (ctrl == IL_CTRL_VOLUME || ctrl == IL_CTRL_BRIGHTNESS) {
+			tool->mode = IL_STYLUS_SLIDER;
+			input->active_slider = (int)ctrl;
+			il_render_controls_drag(server, vp_w, vp_h, ctrl, sx, false);
+			return;
+		}
+	}
+	if (il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
 	if (server->launcher.open) {
 		tool->mode = IL_STYLUS_LAUNCHER_SCROLL;
 		tool->tap_candidate = true;
@@ -599,6 +635,9 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 				tool->grabbed_view = view;
 				tool->grab_offset_wx = view->wx - wx;
 				tool->grab_offset_wy = view->wy - wy;
+				input->stylus_grabbed_view = view;
+				input->stylus_view_offset_wx = tool->grab_offset_wx;
+				input->stylus_view_offset_wy = tool->grab_offset_wy;
 				return;
 			}
 			if (il_input_is_resize_hit(hit)) {

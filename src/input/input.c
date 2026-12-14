@@ -405,6 +405,12 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 		il_outputs_damage_all(server);
 	}
 
+	if (input->cursor_mode == IL_CURSOR_HUD_SLIDER) {
+		il_render_controls_drag(server, vp_w, vp_h,
+				(enum il_hud_control)input->active_slider, sx, false);
+		return;
+	}
+
 	if (input->cursor_mode == IL_CURSOR_PAN_CANVAS) {
 		il_canvas_pan_screen(&server->canvas, dsx, dsy);
 		il_outputs_damage_all(server);
@@ -468,13 +474,21 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 			bool was_pan = (input->cursor_mode == IL_CURSOR_PAN_CANVAS);
 			bool was_move = (input->cursor_mode == IL_CURSOR_MOVE_VIEW);
 			bool was_resize = (input->cursor_mode == IL_CURSOR_RESIZE_VIEW);
+			bool was_slider = (input->cursor_mode == IL_CURSOR_HUD_SLIDER);
 			if (was_resize) {
 				il_input_end_view_resize(input->grabbed_view);
 			}
+			if (was_slider) {
+				il_render_controls_drag(server, vp_w, vp_h,
+						(enum il_hud_control)input->active_slider, sx, true);
+				input->active_slider = IL_CTRL_NONE;
+			}
 			input->cursor_mode = IL_CURSOR_PASSTHROUGH;
 			input->grabbed_view = NULL;
+			input->edge_pan_mask = 0;
 			if (was_move) {
 				il_view_clear_snap_guides(server);
+				il_persistence_mark_dirty(server);
 			}
 			if (was_pan) {
 				il_view_snap_magnetic(server);
@@ -504,6 +518,28 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	if (ev->button == BTN_LEFT && il_server_hud_visible(server) &&
 	    (il_render_ink_toolbar_handle_tap(server, vp_w, sx, sy) ||
 	     il_render_islands_handle_tap(server, vp_w, sx, sy))) {
+		return;
+	}
+	if (ev->button == BTN_LEFT) {
+		enum il_hud_control ctrl = il_render_controls_hit_test(server, vp_w, vp_h, sx, sy);
+		if (ctrl == IL_CTRL_MUTE) {
+			il_system_toggle_mute(server);
+			il_outputs_damage_all(server);
+			return;
+		}
+		if (ctrl == IL_CTRL_VOLUME || ctrl == IL_CTRL_BRIGHTNESS) {
+			input->cursor_mode = IL_CURSOR_HUD_SLIDER;
+			input->active_slider = (int)ctrl;
+			il_render_controls_drag(server, vp_w, vp_h, ctrl, sx, false);
+			return;
+		}
+	}
+	if (ev->button == BTN_LEFT &&
+	    il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
+	if (ev->button == BTN_RIGHT && server->launcher.open &&
+	    il_launcher_toggle_pin_at(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
 	if (ev->button == BTN_LEFT && server->launcher.open &&
@@ -795,6 +831,114 @@ void il_input_refresh_drag_target(struct il_server *server, uint32_t time_msec)
 			wlr_seat_pointer_clear_focus(server->seat);
 		}
 	}
+}
+
+bool il_input_edge_pan_step(struct il_server *server, int vp_w, int vp_h,
+		double dt, uint32_t time_msec)
+{
+	struct il_input *input = &server->input;
+	uint8_t prev_mask = input->edge_pan_mask;
+	input->edge_pan_mask = 0;
+
+	if (server->canvas.locked) {
+		if (prev_mask != 0) {
+			il_outputs_damage_all(server);
+		}
+		return false;
+	}
+
+	bool drag_dnd = (input->active_drag != NULL);
+	bool drag_touch = (!drag_dnd && input->touch_mode == IL_TOUCH_VIEW_MOVE &&
+			input->touch_grabbed_view != NULL);
+	bool drag_ptr = (!drag_dnd && !drag_touch && input->cursor_mode == IL_CURSOR_MOVE_VIEW &&
+			input->grabbed_view != NULL);
+	bool drag_stylus = (!drag_dnd && !drag_touch && !drag_ptr &&
+			input->stylus_grabbed_view != NULL);
+
+	if (!drag_dnd && !drag_touch && !drag_ptr && !drag_stylus) {
+		if (prev_mask != 0) {
+			il_outputs_damage_all(server);
+		}
+		return false;
+	}
+
+	double esx = 0.0, esy = 0.0;
+	if (drag_dnd) {
+		esx = input->drag_sx;
+		esy = input->drag_sy;
+	} else if (drag_touch) {
+		int cnt = 0;
+		for (int i = 0; i < IL_MAX_TOUCH_POINTS; i++) {
+			if (input->touch_slots[i].active) {
+				esx += input->touch_slots[i].cur_sx;
+				esy += input->touch_slots[i].cur_sy;
+				cnt++;
+			}
+		}
+		if (cnt == 0) {
+			return false;
+		}
+		esx /= (double)cnt;
+		esy /= (double)cnt;
+	} else if (drag_ptr) {
+		esx = input->cursor->x;
+		esy = input->cursor->y;
+	} else {
+		esx = input->stylus_sx;
+		esy = input->stylus_sy;
+	}
+
+	const double edge = 56.0;
+	const double max_speed = 540.0;
+	double vx = 0.0, vy = 0.0;
+	uint8_t mask = 0;
+
+	if (esx < edge) {
+		vx = max_speed * (edge - esx) / edge;
+		mask |= 1;
+	} else if (esx > (double)vp_w - edge) {
+		vx = -max_speed * (esx - ((double)vp_w - edge)) / edge;
+		mask |= 2;
+	}
+	if (esy < edge) {
+		vy = max_speed * (edge - esy) / edge;
+		mask |= 4;
+	} else if (esy > (double)vp_h - edge) {
+		vy = -max_speed * (esy - ((double)vp_h - edge)) / edge;
+		mask |= 8;
+	}
+
+	if (fabs(vx) <= 1.0 && fabs(vy) <= 1.0) {
+		if (prev_mask != 0) {
+			il_outputs_damage_all(server);
+		}
+		return false;
+	}
+
+	double cdt = (dt > 0.0 && dt < 0.05) ? dt : 0.016;
+	il_canvas_pan_screen(&server->canvas, vx * cdt, vy * cdt);
+
+	if (drag_dnd) {
+		il_input_refresh_drag_target(server, time_msec);
+	} else {
+		double wx, wy;
+		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, esx, esy, &wx, &wy);
+		if (drag_touch) {
+			il_view_move_snapped(input->touch_grabbed_view,
+					wx + input->touch_view_offset_wx,
+					wy + input->touch_view_offset_wy);
+		} else if (drag_ptr) {
+			il_view_move_snapped(input->grabbed_view,
+					wx - input->grab_wx, wy - input->grab_wy);
+		} else {
+			il_view_move_snapped(input->stylus_grabbed_view,
+					wx + input->stylus_view_offset_wx,
+					wy + input->stylus_view_offset_wy);
+		}
+	}
+
+	input->edge_pan_mask = mask;
+	return true;
 }
 
 static int on_scroll_snap_timer(void *data)

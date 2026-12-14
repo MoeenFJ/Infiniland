@@ -9,6 +9,7 @@
 #include "infiniland/power_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/system.h"
 #include "infiniland/view.h"
 
 #include <math.h>
@@ -383,6 +384,28 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		input->tap_candidate = false;
 		return;
 	}
+	{
+		enum il_hud_control ctrl = il_render_controls_hit_test(server, vp_w, vp_h, sx, sy);
+		if (ctrl == IL_CTRL_MUTE) {
+			il_system_toggle_mute(server);
+			input->touch_mode = IL_TOUCH_IDLE;
+			input->tap_candidate = false;
+			il_outputs_damage_all(server);
+			return;
+		}
+		if (ctrl == IL_CTRL_VOLUME || ctrl == IL_CTRL_BRIGHTNESS) {
+			input->touch_mode = IL_TOUCH_HUD_SLIDER;
+			input->active_slider = (int)ctrl;
+			input->tap_candidate = false;
+			il_render_controls_drag(server, vp_w, vp_h, ctrl, sx, false);
+			return;
+		}
+	}
+	if (il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		input->touch_mode = IL_TOUCH_IDLE;
+		input->tap_candidate = false;
+		return;
+	}
 	if (server->launcher.open) {
 		server->launcher.inertia_active = false;
 		server->launcher.scroll_vel = 0.0;
@@ -417,6 +440,17 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 					pill.width + 8.0, pill.height + 8.0);
 			return;
 		}
+	}
+
+	/* Left/right side-edge inward swipe gesture cycles saved islands */
+	if (sy >= 74.0 && sy <= (double)vp_h - 66.0 && !server->whiteboard.ink_mode &&
+	    (sx <= 26.0 || sx >= (double)vp_w - 26.0)) {
+		input->touch_mode = IL_TOUCH_SIDE_EDGE;
+		input->side_edge_dir = (sx <= 26.0) ? -1 : 1;
+		input->edge_swipe_progress = 0.0;
+		input->tap_candidate = false;
+		il_outputs_damage_all(server);
+		return;
 	}
 
 	struct il_output *output = il_output_primary(server);
@@ -603,6 +637,20 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 			il_input_apply_view_resize(input, input->touch_grabbed_view, wx, wy);
 		}
 		return;
+	case IL_TOUCH_HUD_SLIDER:
+		il_render_controls_drag(server, vp_w, vp_h,
+				(enum il_hud_control)input->active_slider, sx, false);
+		return;
+	case IL_TOUCH_SIDE_EDGE: {
+		double inward = -(double)input->side_edge_dir * (sx - slot->start_sx);
+		if (inward < 0.0) inward = 0.0;
+		double p = inward / 42.0;
+		if (p > 1.0) p = 1.0;
+		input->edge_swipe_progress = p;
+		double ex = (input->side_edge_dir < 0) ? 0.0 : ((double)vp_w - 40.0);
+		il_outputs_damage_box(server, ex, 0.0, 40.0, (double)vp_h);
+		return;
+	}
 	case IL_TOUCH_GESTURE_PILL:
 	case IL_TOUCH_IDLE:
 	case IL_TOUCH_OSK:
@@ -621,6 +669,7 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 	struct il_touch_slot *slot = il_touch_find_slot(input, ev->touch_id);
 	double up_sx = slot ? slot->cur_sx : 0.0;
 	double up_sy = slot ? slot->cur_sy : 0.0;
+	uint32_t down_msec = slot ? slot->down_msec : ev->time_msec;
 
 	if (input->touch_mode == IL_TOUCH_CLIENT) {
 		wlr_seat_touch_notify_up(server->seat, ev->time_msec, ev->touch_id);
@@ -633,6 +682,7 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			il_osk_handle_touch_up(server, ev->time_msec);
 		} else if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
 			il_view_clear_snap_guides(server);
+			input->edge_pan_mask = 0;
 			il_persistence_mark_dirty(server);
 			if (input->tap_candidate && input->touch_grabbed_view) {
 				uint32_t gap = ev->time_msec - input->last_view_tap_msec;
@@ -648,6 +698,20 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 		} else if (input->touch_mode == IL_TOUCH_VIEW_RESIZE) {
 			il_input_end_view_resize(input->touch_grabbed_view);
 			il_persistence_mark_dirty(server);
+		} else if (input->touch_mode == IL_TOUCH_HUD_SLIDER) {
+			int vp_w = 1280, vp_h = 800;
+			il_input_primary_viewport(server, &vp_w, &vp_h);
+			il_render_controls_drag(server, vp_w, vp_h,
+					(enum il_hud_control)input->active_slider, up_sx, true);
+			input->active_slider = IL_CTRL_NONE;
+		} else if (input->touch_mode == IL_TOUCH_SIDE_EDGE && slot) {
+			double inward = -(double)input->side_edge_dir * (up_sx - slot->start_sx);
+			double dy = fabs(up_sy - slot->start_sy);
+			if (inward >= 42.0 && inward >= dy * 0.8) {
+				il_canvas_cycle_bookmark(&server->canvas, input->side_edge_dir);
+			}
+			input->edge_swipe_progress = 0.0;
+			il_outputs_damage_all(server);
 		} else if (input->touch_mode == IL_TOUCH_GESTURE_PILL && slot) {
 			double dx = up_sx - slot->start_sx;
 			double dy = up_sy - slot->start_sy;
@@ -665,7 +729,12 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			if (input->tap_candidate) {
 				int vp_w = 1280, vp_h = 800;
 				il_input_primary_viewport(server, &vp_w, &vp_h);
-				il_launcher_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
+				if ((ev->time_msec - down_msec) >= 450 &&
+				    il_launcher_toggle_pin_at(server, vp_w, vp_h, up_sx, up_sy)) {
+					/* Long press toggled pin badge */
+				} else {
+					il_launcher_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
+				}
 			} else {
 				il_launcher_start_inertia(server, -input->touch_vy);
 			}
@@ -740,8 +809,15 @@ void il_touch_on_cancel(struct wl_listener *listener, void *data)
 	}
 	free_touch_slot(input, ev->touch_id);
 	if (input->touch_count == 0) {
+		if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
+			il_view_clear_snap_guides(input->server);
+		}
 		input->touch_mode = IL_TOUCH_IDLE;
 		input->touch_grabbed_view = NULL;
+		input->active_slider = IL_CTRL_NONE;
+		input->edge_swipe_progress = 0.0;
+		input->edge_pan_mask = 0;
+		il_outputs_damage_all(input->server);
 	}
 }
 

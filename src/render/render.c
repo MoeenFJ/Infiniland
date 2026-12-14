@@ -1,6 +1,7 @@
 #include "infiniland/render.h"
 #include "infiniland/canvas.h"
 #include "infiniland/font.h"
+#include "infiniland/input.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
 #include "infiniland/notes.h"
@@ -146,6 +147,161 @@ struct wlr_box il_render_gesture_pill_box(int vp_w, int vp_h)
 		.width = pw,
 		.height = 30,
 	};
+}
+
+static void draw_hud_pill(struct wlr_render_pass *pass,
+		struct wlr_output *wlr_output, double px, double py, double pw, double ph);
+
+static void controls_geometry(int vp_w, int vp_h, struct wlr_box *card,
+		double *track_x, double *track_w)
+{
+	(void)vp_h;
+	const int pw = 212;
+	const int ph = 64;
+	card->x = vp_w - pw - 14;
+	card->y = 44;
+	card->width = pw;
+	card->height = ph;
+	*track_x = (double)card->x + 38.0;
+	*track_w = 120.0;
+}
+
+static bool controls_visible(const struct il_server *server, int vp_w)
+{
+	return il_server_hud_visible(server) &&
+	       !server->whiteboard.ink_mode &&
+	       !server->launcher.open &&
+	       !server->power_panel.open &&
+	       vp_w >= 460;
+}
+
+enum il_hud_control il_render_controls_hit_test(struct il_server *server,
+		int vp_w, int vp_h, double sx, double sy)
+{
+	if (!controls_visible(server, vp_w)) {
+		return IL_CTRL_NONE;
+	}
+	struct wlr_box card;
+	double track_x = 0.0, track_w = 0.0;
+	controls_geometry(vp_w, vp_h, &card, &track_x, &track_w);
+	if (sx < card.x || sx > card.x + card.width ||
+	    sy < card.y || sy > card.y + card.height) {
+		return IL_CTRL_NONE;
+	}
+	bool top_row = (sy < (double)card.y + (double)card.height * 0.5);
+	if (top_row) {
+		if (sx < track_x - 4.0) {
+			return IL_CTRL_MUTE;
+		}
+		return IL_CTRL_VOLUME;
+	}
+	if (server->system.backlight.available) {
+		return IL_CTRL_BRIGHTNESS;
+	}
+	return IL_CTRL_NONE;
+}
+
+void il_render_controls_drag(struct il_server *server, int vp_w, int vp_h,
+		enum il_hud_control ctrl, double sx, bool final_commit)
+{
+	struct wlr_box card;
+	double track_x = 0.0, track_w = 0.0;
+	controls_geometry(vp_w, vp_h, &card, &track_x, &track_w);
+	double frac = (sx - track_x) / track_w;
+	if (frac < 0.0) frac = 0.0;
+	if (frac > 1.0) frac = 1.0;
+	int pct = (int)llround(frac * 100.0);
+
+	if (ctrl == IL_CTRL_VOLUME) {
+		il_system_set_volume(server, pct, final_commit);
+		il_outputs_damage_box(server, card.x - 4.0, card.y - 4.0,
+				card.width + 8.0, card.height + 8.0);
+	} else if (ctrl == IL_CTRL_BRIGHTNESS) {
+		il_system_set_brightness(server, pct);
+		il_outputs_damage_box(server, card.x - 4.0, card.y - 4.0,
+				card.width + 8.0, card.height + 8.0);
+	}
+}
+
+static void render_slider_row(struct wlr_render_pass *pass, struct wlr_output *wlr_output,
+		double tx, double ty, double tw, double row_y, int pct,
+		struct wlr_render_color fill_col, const char *txt)
+{
+	const double th = 7.0;
+	add_logical_rect(pass, wlr_output, tx, ty, tw, th,
+			(struct wlr_render_color){0.17f, 0.21f, 0.28f, 0.95f});
+	double fw = tw * ((double)pct / 100.0);
+	if (fw > 0.5) {
+		add_logical_rect(pass, wlr_output, tx, ty, fw, th, fill_col);
+	}
+	double kx = tx + fw - 4.0;
+	if (kx < tx - 2.0) kx = tx - 2.0;
+	if (kx > tx + tw - 6.0) kx = tx + tw - 6.0;
+	add_logical_rect(pass, wlr_output, kx, ty - 4.0, 8.0, 15.0,
+			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 0.96f});
+	il_font_draw(pass, wlr_output, txt, tx + tw + 8.0, row_y + 5.0, 1.45, 42.0,
+			(struct wlr_render_color){0.88f, 0.92f, 0.98f, 0.95f});
+}
+
+static void render_controls_hud(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	struct il_server *server = output->server;
+	if (!controls_visible(server, vp_w)) {
+		return;
+	}
+	struct wlr_box card;
+	double tx = 0.0, tw = 0.0;
+	controls_geometry(vp_w, vp_h, &card, &tx, &tw);
+	draw_hud_pill(pass, output->wlr_output, card.x, card.y, card.width, card.height);
+
+	const struct il_audio_state *au = &server->system.audio;
+	const struct il_backlight_state *bl = &server->system.backlight;
+	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
+
+	/* Row 1: Speaker icon + Volume slider */
+	double r1y = (double)card.y + 8.0;
+	double ix = (double)card.x + 12.0;
+	double iy = r1y + 5.0;
+	struct wlr_render_color vcol = au->muted
+		? (struct wlr_render_color){0.92f, 0.42f, 0.46f, 0.95f}
+		: (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
+	add_logical_rect(pass, output->wlr_output, ix, iy + 3.0, 5.0, 6.0, fg);
+	add_logical_rect(pass, output->wlr_output, ix + 5.0, iy + 1.0, 4.0, 10.0, fg);
+	if (au->muted) {
+		add_logical_rect(pass, output->wlr_output, ix + 11.0, iy + 2.0, 6.0, 2.0, vcol);
+		add_logical_rect(pass, output->wlr_output, ix + 11.0, iy + 8.0, 6.0, 2.0, vcol);
+		add_logical_rect(pass, output->wlr_output, ix + 13.0, iy + 4.0, 2.0, 4.0, vcol);
+	} else {
+		add_logical_rect(pass, output->wlr_output, ix + 11.0, iy + 3.0, 2.0, 6.0, vcol);
+		add_logical_rect(pass, output->wlr_output, ix + 15.0, iy + 1.0, 2.0, 10.0, vcol);
+	}
+	char vtxt[12];
+	if (au->muted) {
+		snprintf(vtxt, sizeof(vtxt), "MUTE");
+	} else {
+		snprintf(vtxt, sizeof(vtxt), "%d%%", au->percent);
+	}
+	render_slider_row(pass, output->wlr_output, tx, r1y + 7.5, tw, r1y,
+			au->muted ? 0 : au->percent, vcol, vtxt);
+
+	/* Row 2: Sun icon + Brightness slider */
+	double r2y = (double)card.y + 36.0;
+	double sx = ix + 6.0, sy = r2y + 8.0;
+	struct wlr_render_color bcol = {0.96f, 0.76f, 0.26f, 0.95f};
+	add_logical_rect(pass, output->wlr_output, sx - 3.0, sy - 3.0, 6.0, 6.0, bcol);
+	add_logical_rect(pass, output->wlr_output, sx - 6.0, sy - 1.0, 2.0, 2.0, bcol);
+	add_logical_rect(pass, output->wlr_output, sx + 4.0, sy - 1.0, 2.0, 2.0, bcol);
+	add_logical_rect(pass, output->wlr_output, sx - 1.0, sy - 6.0, 2.0, 2.0, bcol);
+	add_logical_rect(pass, output->wlr_output, sx - 1.0, sy + 4.0, 2.0, 2.0, bcol);
+	char btxt[12];
+	if (bl->available) {
+		snprintf(btxt, sizeof(btxt), "%d%%", bl->percent);
+	} else {
+		snprintf(btxt, sizeof(btxt), "--");
+	}
+	render_slider_row(pass, output->wlr_output, tx, r2y + 7.5, tw, r2y,
+			bl->available ? bl->percent : 0, bcol, btxt);
 }
 
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy)
@@ -1043,12 +1199,15 @@ bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx,
 	}
 	x += add_w + 6.0;
 
+	double max_right = controls_visible(server, vp_w)
+		? ((double)vp_w - 236.0)
+		: ((double)vp_w - 14.0);
 	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
 		if (!server->canvas.bookmarks[i].used) {
 			continue;
 		}
 		double cw = island_chip_width(server->canvas.bookmarks[i].name);
-		if (x + cw > (double)vp_w - 14.0) {
+		if (x + cw > max_right) {
 			break;
 		}
 		if (sx >= x && sx <= x + cw) {
@@ -1082,13 +1241,16 @@ static void render_islands_bar(struct wlr_render_pass *pass,
 			(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
 	x += add_w + 6.0;
 
+	double max_right = controls_visible(server, vp_w)
+		? ((double)vp_w - 236.0)
+		: ((double)vp_w - 14.0);
 	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
 		if (!server->canvas.bookmarks[i].used) {
 			continue;
 		}
 		const char *nm = server->canvas.bookmarks[i].name;
 		double cw = island_chip_width(nm);
-		if (x + cw > (double)vp_w - 14.0) {
+		if (x + cw > max_right) {
 			break;
 		}
 		draw_hud_pill(pass, output->wlr_output, x, py, cw, ph);
@@ -1224,6 +1386,32 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 	add_logical_rect(pass, output->wlr_output, px, py, pw, 4.5, col);
 }
 
+static void render_edge_feedback(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	const struct il_input *input = &output->server->input;
+	uint8_t mask = input->edge_pan_mask;
+	const struct wlr_render_color pan_col = {0.35f, 0.88f, 0.86f, 0.72f};
+	if (mask & 1) add_logical_rect(pass, output->wlr_output, 0.0, 0.0, 4.0, (double)vp_h, pan_col);
+	if (mask & 2) add_logical_rect(pass, output->wlr_output, (double)vp_w - 4.0, 0.0, 4.0, (double)vp_h, pan_col);
+	if (mask & 4) add_logical_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, 4.0, pan_col);
+	if (mask & 8) add_logical_rect(pass, output->wlr_output, 0.0, (double)vp_h - 4.0, (double)vp_w, 4.0, pan_col);
+
+	if (input->touch_mode == IL_TOUCH_SIDE_EDGE) {
+		double p = input->edge_swipe_progress;
+		if (p < 0.0) p = 0.0;
+		if (p > 1.0) p = 1.0;
+		double bar_h = 96.0 + 48.0 * p;
+		double bar_w = 5.0 + 8.0 * p;
+		double by = ((double)vp_h - bar_h) * 0.5;
+		double bx = (input->side_edge_dir < 0) ? 4.0 : ((double)vp_w - bar_w - 4.0);
+		struct wlr_render_color col = (p >= 1.0)
+			? (struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.95f}
+			: (struct wlr_render_color){0.78f, 0.86f, 0.96f, 0.65f};
+		add_logical_rect(pass, output->wlr_output, bx, by, bar_w, bar_h, col);
+	}
+}
+
 void il_render_output(struct il_output *output)
 {
 	struct il_server *server = output->server;
@@ -1259,13 +1447,15 @@ void il_render_output(struct il_output *output)
 	render_views(pass, output, vp_w, vp_h, &now);
 	render_snap_guides(pass, output, vp_w, vp_h);
 
-	/* Only show HUD controls, minimap, islands, ink bar, and top status pills when HUD visible */
+	/* Only show HUD controls, minimap, islands, ink bar, dock, and top status pills when HUD visible */
 	if (il_server_hud_visible(server)) {
 		render_minimap_hud(pass, output, vp_w, vp_h);
 		render_hud_buttons(pass, output, vp_w, vp_h);
+		il_launcher_render_dock(pass, output, vp_w, vp_h);
 		double clock_x = render_clock_hud(pass, output, vp_w);
 		render_perf_hud(pass, output, clock_x);
 		render_battery_hud(pass, output, vp_w);
+		render_controls_hud(pass, output, vp_w, vp_h);
 		render_islands_bar(pass, output, vp_w);
 		render_ink_toolbar(pass, output, vp_w);
 	}
@@ -1275,6 +1465,7 @@ void il_render_output(struct il_output *output)
 	il_osk_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 	render_gesture_pill(pass, output, vp_w, vp_h);
+	render_edge_feedback(pass, output, vp_w, vp_h);
 
 	/* Render Wayland Drag-and-Drop icon on top at active finger/cursor position */
 	struct wlr_drag *drag = output->server->input.active_drag;

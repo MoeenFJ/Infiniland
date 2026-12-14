@@ -139,36 +139,10 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 		il_view_snap_magnetic(server);
 	}
 
-	/* Edge auto-pan during active Wayland drag-and-drop */
-	bool edge_panning = false;
-	if (server->input.active_drag && !server->canvas.locked) {
-		int vp_w, vp_h;
-		il_output_logical_size(output, &vp_w, &vp_h);
-		const double edge = 44.0;
-		const double max_speed = 380.0;
-		double vx = 0.0, vy = 0.0;
-		double dsx = server->input.drag_sx;
-		double dsy = server->input.drag_sy;
-
-		if (dsx < edge) {
-			vx = max_speed * (edge - dsx) / edge;
-		} else if (dsx > (double)vp_w - edge) {
-			vx = -max_speed * (dsx - ((double)vp_w - edge)) / edge;
-		}
-		if (dsy < edge) {
-			vy = max_speed * (edge - dsy) / edge;
-		} else if (dsy > (double)vp_h - edge) {
-			vy = -max_speed * (dsy - ((double)vp_h - edge)) / edge;
-		}
-
-		if (fabs(vx) > 1.0 || fabs(vy) > 1.0) {
-			double cdt = (dt > 0.0 && dt < 0.05) ? dt : 0.016;
-			il_canvas_pan_screen(&server->canvas, vx * cdt, vy * cdt);
-			uint32_t msec = (uint32_t)((now.tv_sec * 1000LL) + (now.tv_nsec / 1000000LL));
-			il_input_refresh_drag_target(server, msec);
-			edge_panning = true;
-		}
-	}
+	int vp_w = 1280, vp_h = 800;
+	il_output_logical_size(output, &vp_w, &vp_h);
+	uint32_t msec = (uint32_t)((now.tv_sec * 1000LL) + (now.tv_nsec / 1000000LL));
+	bool edge_panning = il_input_edge_pan_step(server, vp_w, vp_h, dt, msec);
 
 	double anim_dt = (dt > 0.0 && dt < 0.1) ? dt : 0.016;
 	bool launcher_active = il_launcher_tick(server, anim_dt);

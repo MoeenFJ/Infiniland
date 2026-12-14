@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <systemd/sd-bus.h>
 #include <time.h>
 #include <unistd.h>
@@ -181,11 +182,97 @@ static bool poll_clock(struct il_system *sys)
 	return false;
 }
 
+static bool poll_backlight(struct il_system *sys)
+{
+	struct il_backlight_state *bl = &sys->backlight;
+	if (!bl->available) {
+		DIR *dir = opendir("/sys/class/backlight");
+		if (!dir) {
+			return false;
+		}
+		struct dirent *ent;
+		while ((ent = readdir(dir)) != NULL) {
+			if (ent->d_name[0] == '.') {
+				continue;
+			}
+			char cand[512];
+			char max_buf[32];
+			snprintf(cand, sizeof(cand), "/sys/class/backlight/%.240s", ent->d_name);
+			if (read_sysfs_str(cand, "max_brightness", max_buf, sizeof(max_buf))) {
+				int max_v = atoi(max_buf);
+				if (max_v > 0) {
+					bl->available = true;
+					snprintf(bl->dev_name, sizeof(bl->dev_name), "%.63s", ent->d_name);
+					snprintf(bl->sysfs_dir, sizeof(bl->sysfs_dir), "%s", cand);
+					bl->max_brightness = max_v;
+					break;
+				}
+			}
+		}
+		closedir(dir);
+	}
+	if (!bl->available || bl->max_brightness <= 0) {
+		return false;
+	}
+
+	char buf[32];
+	int prev_pct = bl->percent;
+	if (read_sysfs_str(bl->sysfs_dir, "brightness", buf, sizeof(buf))) {
+		int cur = atoi(buf);
+		if (cur < 0) cur = 0;
+		if (cur > bl->max_brightness) cur = bl->max_brightness;
+		bl->brightness = cur;
+		bl->percent = (int)llround(100.0 * (double)cur / (double)bl->max_brightness);
+	}
+	return bl->percent != prev_pct;
+}
+
+static bool poll_audio(struct il_system *sys)
+{
+	struct il_audio_state *au = &sys->audio;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	double since_cmd = (double)(now.tv_sec - au->last_cmd_at.tv_sec) +
+	                   (double)(now.tv_nsec - au->last_cmd_at.tv_nsec) * 1e-9;
+	if (au->last_cmd_at.tv_sec != 0 && since_cmd >= 0.0 && since_cmd < 1.2) {
+		return false;
+	}
+
+	FILE *fp = popen("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", "r");
+	if (!fp) {
+		return false;
+	}
+	char line[160] = {0};
+	bool ok = fgets(line, sizeof(line), fp) != NULL;
+	int status = pclose(fp);
+	if (!ok || status != 0) {
+		return false;
+	}
+
+	double vol = 0.0;
+	if (sscanf(line, "Volume: %lf", &vol) == 1) {
+		int pct = (int)llround(vol * 100.0);
+		if (pct < 0) pct = 0;
+		if (pct > 100) pct = 100;
+		bool muted = (strstr(line, "[MUTED]") != NULL);
+		bool changed = (!au->available || au->percent != pct || au->muted != muted);
+		au->available = true;
+		au->percent = pct;
+		au->muted = muted;
+		return changed;
+	}
+	return false;
+}
+
 static int on_battery_timer(void *data)
 {
 	struct il_system *sys = data;
 	bool changed = poll_cpu_ram(sys);
 	changed = poll_clock(sys) || changed;
+	if ((sys->battery_tick_div % 4) == 0) {
+		changed = poll_backlight(sys) || changed;
+		changed = poll_audio(sys) || changed;
+	}
 	if (++sys->battery_tick_div >= BATTERY_POLL_DIV) {
 		sys->battery_tick_div = 0;
 		changed = poll_battery(sys) || changed;
@@ -193,7 +280,7 @@ static int on_battery_timer(void *data)
 
 	struct il_server *server = sys->server;
 	if (changed && il_server_hud_visible(server)) {
-		il_outputs_damage_box(server, 0.0, 0.0, 2200.0, 48.0);
+		il_outputs_damage_box(server, 0.0, 0.0, 2200.0, 120.0);
 	}
 	if ((sys->battery_tick_div % 3) == 0 &&
 	    (server->persistence.dirty || server->whiteboard.dirty)) {
@@ -281,14 +368,34 @@ void il_system_init(struct il_server *server)
 	sys->power_inhibit_fd = -1;
 
 	poll_battery(sys);
+	poll_backlight(sys);
+	poll_audio(sys);
 	poll_cpu_ram(sys);
 	poll_clock(sys);
 	sys->battery_timer = wl_event_loop_add_timer(
 			server->wl_event_loop, on_battery_timer, sys);
 	wl_event_source_timer_update(sys->battery_timer, SYSTEM_POLL_MS);
 
+	snprintf(sys->session_path, sizeof(sys->session_path),
+			"/org/freedesktop/login1/session/auto");
 	if (sd_bus_open_system(&sys->bus) >= 0 && sys->bus) {
 		acquire_power_key_inhibit(sys);
+
+		sd_bus_error serr = SD_BUS_ERROR_NULL;
+		sd_bus_message *sreply = NULL;
+		if (sd_bus_call_method(sys->bus,
+				"org.freedesktop.login1",
+				"/org/freedesktop/login1",
+				"org.freedesktop.login1.Manager",
+				"GetSessionByPID",
+				&serr, &sreply, "u", (uint32_t)getpid()) >= 0) {
+			const char *spath = NULL;
+			if (sd_bus_message_read(sreply, "o", &spath) >= 0 && spath) {
+				snprintf(sys->session_path, sizeof(sys->session_path), "%s", spath);
+			}
+		}
+		sd_bus_error_free(&serr);
+		sd_bus_message_unref(sreply);
 
 		sd_bus_match_signal(sys->bus, NULL,
 				"org.freedesktop.login1",
@@ -378,4 +485,102 @@ void il_system_wake(struct il_server *server)
 	sys->suspended = false;
 	set_all_outputs_enabled(server, true);
 	poll_battery(sys);
+	poll_backlight(sys);
+}
+
+static void spawn_audio_cmd(const char *arg1, const char *arg2, const char *arg3)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		pid_t grand = fork();
+		if (grand == 0) {
+			execlp("wpctl", "wpctl", arg1, arg2, arg3, (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0) {
+		waitpid(pid, NULL, 0);
+	}
+}
+
+void il_system_set_brightness(struct il_server *server, int percent)
+{
+	struct il_system *sys = &server->system;
+	struct il_backlight_state *bl = &sys->backlight;
+	if (!bl->available || bl->max_brightness <= 0) {
+		return;
+	}
+	if (percent < 2) percent = 2;
+	if (percent > 100) percent = 100;
+
+	int raw = (int)llround(((double)percent / 100.0) * (double)bl->max_brightness);
+	if (raw < 1) raw = 1;
+	if (raw > bl->max_brightness) raw = bl->max_brightness;
+	bl->brightness = raw;
+	bl->percent = percent;
+
+	bool ok = false;
+	if (sys->bus) {
+		sd_bus_error err = SD_BUS_ERROR_NULL;
+		sd_bus_message *reply = NULL;
+		int r = sd_bus_call_method(sys->bus,
+				"org.freedesktop.login1",
+				sys->session_path,
+				"org.freedesktop.login1.Session",
+				"SetBrightness",
+				&err, &reply, "ssu",
+				"backlight", bl->dev_name, (uint32_t)raw);
+		ok = (r >= 0);
+		sd_bus_error_free(&err);
+		sd_bus_message_unref(reply);
+	}
+	if (!ok) {
+		char path[600];
+		snprintf(path, sizeof(path), "%s/brightness", bl->sysfs_dir);
+		FILE *fp = fopen(path, "w");
+		if (fp) {
+			fprintf(fp, "%d\n", raw);
+			fclose(fp);
+		}
+	}
+}
+
+void il_system_set_volume(struct il_server *server, int percent, bool immediate)
+{
+	struct il_audio_state *au = &server->system.audio;
+	if (percent < 0) percent = 0;
+	if (percent > 100) percent = 100;
+
+	bool unmute_now = (au->muted && percent > 0);
+	au->available = true;
+	au->percent = percent;
+	if (unmute_now) {
+		au->muted = false;
+	}
+
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	double elapsed_ms = (double)(now.tv_sec - au->last_cmd_at.tv_sec) * 1000.0 +
+	                    (double)(now.tv_nsec - au->last_cmd_at.tv_nsec) * 1e-6;
+	if (!immediate && au->last_cmd_at.tv_sec != 0 && elapsed_ms >= 0.0 && elapsed_ms < 50.0) {
+		return;
+	}
+	au->last_cmd_at = now;
+
+	if (unmute_now) {
+		spawn_audio_cmd("set-mute", "@DEFAULT_AUDIO_SINK@", "0");
+	}
+	char arg[16];
+	snprintf(arg, sizeof(arg), "%d%%", percent);
+	spawn_audio_cmd("set-volume", "@DEFAULT_AUDIO_SINK@", arg);
+}
+
+void il_system_toggle_mute(struct il_server *server)
+{
+	struct il_audio_state *au = &server->system.audio;
+	au->available = true;
+	au->muted = !au->muted;
+	clock_gettime(CLOCK_MONOTONIC, &au->last_cmd_at);
+	spawn_audio_cmd("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle");
 }
