@@ -335,11 +335,11 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			: (struct wlr_render_color){0.18f, 0.22f, 0.29f, 0.75f};
 		double bw = is_active ? 2.0 : 1.0;
 
-		bool zoomed_out = (canvas->zoom < IL_ZOOM_INTERACT_MIN);
-		double tb_h = zoomed_out
+		bool unfocused = il_canvas_is_unfocused(canvas);
+		double tb_h = unfocused
 			? fmax(IL_VIEW_TITLEBAR_H * canvas->zoom, 28.0)
 			: (IL_VIEW_TITLEBAR_H * canvas->zoom);
-		double btn_w = zoomed_out
+		double btn_w = unfocused
 			? fmax(IL_VIEW_BTN_W * canvas->zoom, 28.0)
 			: (IL_VIEW_BTN_W * canvas->zoom);
 
@@ -427,7 +427,7 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 				render_surface_cb, &ctx);
 		pixman_region32_fini(&clip_reg);
 
-		if (zoomed_out) {
+		if (unfocused) {
 			/* Large square resize handles: TL/TR sit above the titlebar, BL/BR at bottom */
 			double cs = 18.0;
 			double top_y = sy - tb_h;

@@ -284,9 +284,11 @@ bool il_view_snap_magnetic(struct il_server *server)
 			continue;
 		}
 
-		/* Already snapped cleanly; no redundant animation needed */
+		/* Already snapped cleanly; focus it and preserve focus mode without redundant fly */
 		if (dx_px < 1.5 && dy_px < 1.5 && fabs(c->zoom - fit_zoom) < 0.004) {
-			return false;
+			il_view_focus(view);
+			server->canvas.snap_focused = true;
+			return true;
 		}
 
 		double score = (dx_px / (double)vp_w) + (dy_px / (double)vp_h) +
@@ -304,7 +306,9 @@ bool il_view_snap_magnetic(struct il_server *server)
 		return false;
 	}
 
+	il_view_focus(best_view);
 	il_canvas_fly_to(&server->canvas, best_cx, best_cy, best_zoom);
+	server->canvas.snap_focused = true;
 	il_outputs_damage_all(server);
 	return true;
 }
@@ -318,12 +322,12 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 	double vx, vy, vw, vh;
 	il_view_get_world_box(view, &vx, &vy, &vw, &vh);
 	double zoom = view->server->canvas.zoom;
-	bool zoomed_out = (zoom < IL_ZOOM_INTERACT_MIN);
+	bool unfocused = il_canvas_is_unfocused(&view->server->canvas);
 
-	double tb_h = zoomed_out ? fmax(IL_VIEW_TITLEBAR_H, 28.0 / zoom) : IL_VIEW_TITLEBAR_H;
-	double btn_w = zoomed_out ? fmax(IL_VIEW_BTN_W, 28.0 / zoom) : IL_VIEW_BTN_W;
+	double tb_h = unfocused ? fmax(IL_VIEW_TITLEBAR_H, 28.0 / zoom) : IL_VIEW_TITLEBAR_H;
+	double btn_w = unfocused ? fmax(IL_VIEW_BTN_W, 28.0 / zoom) : IL_VIEW_BTN_W;
 
-	if (zoomed_out) {
+	if (unfocused) {
 		/* Large square grips at outer corners (TL & TR sit above the titlebar) */
 		double cs = IL_VIEW_CORNER_PX / zoom;
 		double pad = 8.0 / zoom;
@@ -372,7 +376,7 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 		enum il_chrome_hit *out_hit, struct wlr_surface **out_surface,
 		double *sx, double *sy)
 {
-	bool zoomed_out = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN);
+	bool unfocused = il_canvas_is_unfocused(&server->canvas);
 	struct il_view *view;
 	wl_list_for_each(view, &server->views, link) {
 		if (!view->mapped) {
@@ -385,7 +389,7 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 			return view;
 		}
 
-		if (zoomed_out) {
+		if (unfocused) {
 			double vx, vy, vw, vh;
 			il_view_get_world_box(view, &vx, &vy, &vw, &vh);
 			if (wx >= vx && wx <= vx + vw && wy >= vy && wy <= vy + vh) {
@@ -490,6 +494,7 @@ static void on_xdg_toplevel_unmap(struct wl_listener *listener, void *data)
 		view->server->input.touch_mode = IL_TOUCH_IDLE;
 	}
 	if (view->server->seat->keyboard_state.focused_surface == il_view_surface(view)) {
+		view->server->canvas.snap_focused = false;
 		il_text_input_focus_surface(view->server, NULL);
 	}
 

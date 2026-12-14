@@ -339,7 +339,7 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 			input->touch_grabbed_view = view;
 			input->touch_view_offset_wx = view->wx - wx;
 			input->touch_view_offset_wy = view->wy - wy;
-			input->tap_candidate = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN);
+			input->tap_candidate = il_canvas_is_unfocused(&server->canvas);
 			return;
 		}
 		if (il_input_is_resize_hit(hit)) {
@@ -513,8 +513,10 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 				if (gap < 350 && input->last_view_tap_ptr == input->touch_grabbed_view) {
 					double vx, vy, vw, vh;
 					il_view_get_world_box(input->touch_grabbed_view, &vx, &vy, &vw, &vh);
+					il_view_focus(input->touch_grabbed_view);
 					il_canvas_fly_to(&server->canvas,
 							vx + vw * 0.5, vy + vh * 0.5, 1.0);
+					server->canvas.snap_focused = true;
 					il_outputs_damage_all(server);
 					input->last_view_tap_msec = 0;
 					input->last_view_tap_ptr = NULL;

@@ -7,7 +7,7 @@
 
 #define IL_CANVAS_MIN_ZOOM 0.12
 #define IL_CANVAS_MAX_ZOOM 4.00
-#define IL_ZOOM_INTERACT_MIN 0.80
+#define IL_ZOOM_UNFOCUS_THRESHOLD 0.60
 #define IL_CANVAS_MAX_BOOKMARKS 16
 
 struct il_bookmark {
@@ -41,8 +41,21 @@ struct il_canvas {
 	/* When locked, touch pan/zoom on the canvas is disabled (useful for writing) */
 	bool locked;
 
+	/* True when snapped/focused onto a window (keeps focus mode even below 60% zoom) */
+	bool snap_focused;
+
 	struct il_bookmark bookmarks[IL_CANVAS_MAX_BOOKMARKS];
 };
+
+static inline bool il_canvas_is_unfocused(const struct il_canvas *canvas)
+{
+	return !canvas->snap_focused && (canvas->zoom < IL_ZOOM_UNFOCUS_THRESHOLD);
+}
+
+static inline bool il_canvas_is_focused(const struct il_canvas *canvas)
+{
+	return !il_canvas_is_unfocused(canvas);
+}
 
 void il_canvas_init(struct il_canvas *canvas);
 

@@ -59,6 +59,20 @@ int main(void)
 	assert(!c.animating);
 	assert(fabs(c.cam_x - c.bookmarks[0].x) < 1.0);
 
+	/* Focus vs Unfocused transitions (60% threshold + snap focus override) */
+	il_canvas_init(&c);
+	assert(il_canvas_is_focused(&c));
+	assert(!il_canvas_is_unfocused(&c));
+	c.zoom = 0.60;
+	assert(il_canvas_is_focused(&c));
+	c.zoom = 0.59;
+	assert(il_canvas_is_unfocused(&c));
+	c.snap_focused = true;
+	assert(il_canvas_is_focused(&c));
+	il_canvas_pan_screen(&c, 10.0, 0.0);
+	assert(!c.snap_focused);
+	assert(il_canvas_is_unfocused(&c));
+
 	printf("test_canvas: all assertions passed.\n");
 	return 0;
 }

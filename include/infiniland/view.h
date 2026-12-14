@@ -90,8 +90,8 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 
 /*
  * Hit-test views in top-to-bottom stacking order at world point (wx, wy).
- * When zoomed out (< IL_ZOOM_INTERACT_MIN), window body clicks/touches return
- * IL_CHROME_DRAG so users manage windows rather than forwarding to apps.
+ * When unfocused (!snap_focused && zoom < 60%), window body clicks/touches
+ * return IL_CHROME_DRAG so users manage windows rather than forwarding to apps.
  */
 struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 		enum il_chrome_hit *out_hit, struct wlr_surface **out_surface,

@@ -43,6 +43,7 @@ void il_canvas_pan_screen(struct il_canvas *canvas, double dsx, double dsy)
 		return;
 	}
 	canvas->animating = false;
+	canvas->snap_focused = false;
 	canvas->cam_x -= dsx / canvas->zoom;
 	canvas->cam_y -= dsy / canvas->zoom;
 }
@@ -54,6 +55,7 @@ void il_canvas_zoom_at(struct il_canvas *canvas, int vp_w, int vp_h,
 		return;
 	}
 	canvas->animating = false;
+	canvas->snap_focused = false;
 
 	double anchor_wx, anchor_wy;
 	il_canvas_screen_to_world(canvas, vp_w, vp_h, anchor_sx, anchor_sy,
@@ -78,6 +80,7 @@ void il_canvas_fly_to(struct il_canvas *canvas, double wx, double wy, double zoo
 	canvas->vel_x = 0.0;
 	canvas->vel_y = 0.0;
 	canvas->animating = true;
+	canvas->snap_focused = false;
 	canvas->target_x = wx;
 	canvas->target_y = wy;
 	canvas->target_zoom = clamp_zoom(zoom);

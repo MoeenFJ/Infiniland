@@ -99,7 +99,7 @@ void il_server_fini(struct il_server *server);
 
 static inline bool il_server_hud_visible(const struct il_server *server)
 {
-	return (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
+	return il_canvas_is_unfocused(&server->canvas) ||
 	       server->launcher.open || server->power_panel.open;
 }
 
