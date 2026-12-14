@@ -26,6 +26,7 @@ struct wlr_tablet_manager_v2;
 struct wlr_text_input_manager_v3;
 struct wlr_virtual_keyboard_manager_v1;
 struct wlr_xdg_activation_v1;
+struct wlr_xdg_decoration_manager_v1;
 struct wlr_xdg_shell;
 
 struct il_snap_guide {
@@ -51,8 +52,10 @@ struct il_server {
 	struct wl_listener new_output;
 
 	struct wlr_xdg_shell *xdg_shell;
+	struct wlr_xdg_decoration_manager_v1 *xdg_decoration_mgr;
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
+	struct wl_listener new_xdg_toplevel_decoration;
 
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;

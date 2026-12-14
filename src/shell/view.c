@@ -459,9 +459,12 @@ static void on_xdg_toplevel_map(struct wl_listener *listener, void *data)
 		il_output_logical_size(primary, &vp_w, &vp_h);
 		int max_w = (vp_w > 120) ? (vp_w - 48) : vp_w;
 		int max_h = (vp_h > 140) ? (vp_h - 96) : vp_h;
-		if (view->width > max_w || view->height > max_h) {
-			int cw = (view->width > max_w) ? max_w : view->width;
-			int ch = (view->height > max_h) ? max_h : view->height;
+		if ((view->width > max_w || view->height > max_h) &&
+		    view->width > 0 && view->height > 0) {
+			double scale_fit = fmin((double)max_w / (double)view->width,
+					(double)max_h / (double)view->height);
+			int cw = (int)fmax(160.0, floor((double)view->width * scale_fit));
+			int ch = (int)fmax(120.0, floor((double)view->height * scale_fit));
 			view->width = cw;
 			view->height = ch;
 			wlr_xdg_toplevel_set_size(view->xdg_toplevel, cw, ch);
@@ -493,6 +496,70 @@ static void on_xdg_toplevel_unmap(struct wl_listener *listener, void *data)
 	il_outputs_damage_all(view->server);
 }
 
+static void compute_initial_toplevel_size(const struct il_view *view,
+		int *out_w, int *out_h)
+{
+	*out_w = 0;
+	*out_h = 0;
+
+	struct wlr_xdg_toplevel *tl = view->xdg_toplevel;
+	const struct wlr_xdg_toplevel_state *cur = &tl->current;
+
+	/* Respect apps that force fixed dimensions, tight limits, or transient dialogs. */
+	bool fixed_w = (cur->min_width > 0 && cur->max_width > 0 && cur->min_width == cur->max_width);
+	bool fixed_h = (cur->min_height > 0 && cur->max_height > 0 && cur->min_height == cur->max_height);
+	if (fixed_w || fixed_h || tl->parent != NULL) {
+		return;
+	}
+	if ((cur->max_width > 0 && cur->max_width < 200) ||
+	    (cur->max_height > 0 && cur->max_height < 160)) {
+		return;
+	}
+
+	struct il_output *primary = il_output_primary(view->server);
+	if (!primary) {
+		return;
+	}
+	int vp_w = 0, vp_h = 0;
+	il_output_logical_size(primary, &vp_w, &vp_h);
+	if (vp_w <= 120 || vp_h <= 120) {
+		return;
+	}
+
+	double aspect = (double)vp_w / (double)vp_h;
+	int tw = (int)llround((double)vp_w * 0.82);
+	int th = (int)llround((double)vp_h * 0.82);
+
+	/* Keep exact screen aspect ratio within app min/max bounds; abort if forced incompatible. */
+	if (cur->max_width > 0 && tw > cur->max_width) {
+		tw = cur->max_width;
+		th = (int)llround((double)tw / aspect);
+	}
+	if (cur->max_height > 0 && th > cur->max_height) {
+		th = cur->max_height;
+		tw = (int)llround((double)th * aspect);
+	}
+	if (cur->min_width > 0 && tw < cur->min_width) {
+		tw = cur->min_width;
+		th = (int)llround((double)tw / aspect);
+	}
+	if (cur->min_height > 0 && th < cur->min_height) {
+		th = cur->min_height;
+		tw = (int)llround((double)th * aspect);
+	}
+
+	bool invalid_min = (cur->min_width > 0 && tw < cur->min_width) ||
+	                   (cur->min_height > 0 && th < cur->min_height);
+	bool invalid_max = (cur->max_width > 0 && tw > cur->max_width) ||
+	                   (cur->max_height > 0 && th > cur->max_height);
+	if (invalid_min || invalid_max || tw < 160 || th < 120) {
+		return;
+	}
+
+	*out_w = tw;
+	*out_h = th;
+}
+
 static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 {
 	(void)data;
@@ -501,7 +568,13 @@ static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 	struct wlr_surface *surface = xdg_surface->surface;
 
 	if (xdg_surface->initial_commit) {
-		wlr_xdg_toplevel_set_size(view->xdg_toplevel, 0, 0);
+		int init_w = 0, init_h = 0;
+		compute_initial_toplevel_size(view, &init_w, &init_h);
+		wlr_xdg_toplevel_set_size(view->xdg_toplevel, init_w, init_h);
+		if (view->decoration) {
+			wlr_xdg_toplevel_decoration_v1_set_mode(view->decoration,
+					WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+		}
 		if (xdg_surface->client && xdg_surface->client->shell &&
 		    xdg_surface->client->shell->version >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
 			wlr_xdg_toplevel_set_wm_capabilities(view->xdg_toplevel,
@@ -544,6 +617,9 @@ static void on_xdg_toplevel_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&view->request_fullscreen.link);
 	wl_list_remove(&view->link);
 
+	if (view->xdg_toplevel && view->xdg_toplevel->base) {
+		view->xdg_toplevel->base->data = NULL;
+	}
 	il_outputs_damage_all(view->server);
 	free(view);
 }
@@ -639,6 +715,7 @@ static void on_new_xdg_toplevel(struct wl_listener *listener, void *data)
 	view->server = server;
 	view->type = IL_VIEW_XDG;
 	view->xdg_toplevel = xdg_toplevel;
+	xdg_toplevel->base->data = view;
 	view->wx = server->canvas.cam_x - 320.0;
 	view->wy = server->canvas.cam_y - 240.0;
 
@@ -714,14 +791,78 @@ static void on_new_xdg_popup(struct wl_listener *listener, void *data)
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
 
+struct il_xdg_decoration {
+	struct wlr_xdg_toplevel_decoration_v1 *wlr_decoration;
+	struct wl_listener request_mode;
+	struct wl_listener destroy;
+};
+
+static void on_xdg_decoration_request_mode(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_xdg_decoration *dec = wl_container_of(listener, dec, request_mode);
+	if (dec->wlr_decoration->toplevel->base->initialized) {
+		wlr_xdg_toplevel_decoration_v1_set_mode(dec->wlr_decoration,
+				WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
+}
+
+static void on_xdg_decoration_destroy(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_xdg_decoration *dec = wl_container_of(listener, dec, destroy);
+	if (dec->wlr_decoration->toplevel &&
+	    dec->wlr_decoration->toplevel->base &&
+	    dec->wlr_decoration->toplevel->base->data) {
+		struct il_view *view = dec->wlr_decoration->toplevel->base->data;
+		if (view->decoration == dec->wlr_decoration) {
+			view->decoration = NULL;
+		}
+	}
+	wl_list_remove(&dec->request_mode.link);
+	wl_list_remove(&dec->destroy.link);
+	free(dec);
+}
+
+static void on_new_xdg_toplevel_decoration(struct wl_listener *listener, void *data)
+{
+	(void)listener;
+	struct wlr_xdg_toplevel_decoration_v1 *wlr_dec = data;
+	struct il_xdg_decoration *dec = calloc(1, sizeof(*dec));
+	if (!dec) {
+		return;
+	}
+	dec->wlr_decoration = wlr_dec;
+
+	if (wlr_dec->toplevel && wlr_dec->toplevel->base && wlr_dec->toplevel->base->data) {
+		struct il_view *view = wlr_dec->toplevel->base->data;
+		view->decoration = wlr_dec;
+	}
+
+	dec->request_mode.notify = on_xdg_decoration_request_mode;
+	wl_signal_add(&wlr_dec->events.request_mode, &dec->request_mode);
+
+	dec->destroy.notify = on_xdg_decoration_destroy;
+	wl_signal_add(&wlr_dec->events.destroy, &dec->destroy);
+
+	if (wlr_dec->toplevel->base->initialized) {
+		wlr_xdg_toplevel_decoration_v1_set_mode(wlr_dec,
+				WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
+}
+
 void il_xdg_shell_init(struct il_server *server)
 {
 	server->xdg_shell = wlr_xdg_shell_create(server->wl_display, 5);
-	wlr_xdg_decoration_manager_v1_create(server->wl_display);
+	server->xdg_decoration_mgr = wlr_xdg_decoration_manager_v1_create(server->wl_display);
 
 	server->new_xdg_toplevel.notify = on_new_xdg_toplevel;
 	wl_signal_add(&server->xdg_shell->events.new_toplevel, &server->new_xdg_toplevel);
 
 	server->new_xdg_popup.notify = on_new_xdg_popup;
 	wl_signal_add(&server->xdg_shell->events.new_popup, &server->new_xdg_popup);
+
+	server->new_xdg_toplevel_decoration.notify = on_new_xdg_toplevel_decoration;
+	wl_signal_add(&server->xdg_decoration_mgr->events.new_toplevel_decoration,
+			&server->new_xdg_toplevel_decoration);
 }

@@ -191,6 +191,10 @@ bool il_server_init(struct il_server *server)
 	}
 
 	setenv("WAYLAND_DISPLAY", server->socket, true);
+	/* Prefer server-side Infiniland chrome over duplicate GNOME/Qt CSD titlebars */
+	setenv("GTK_CSD", "0", false);
+	setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", false);
+	setenv("MOZ_GTK_TITLEBAR_DECORATION", "none", false);
 	wlr_log(WLR_INFO, "Infiniland running on WAYLAND_DISPLAY=%s", server->socket);
 	server->running = true;
 	return true;
@@ -226,6 +230,7 @@ void il_server_fini(struct il_server *server)
 		wl_list_remove(&server->new_output.link);
 		wl_list_remove(&server->new_xdg_toplevel.link);
 		wl_list_remove(&server->new_xdg_popup.link);
+		wl_list_remove(&server->new_xdg_toplevel_decoration.link);
 		wl_list_remove(&server->new_layer_surface.link);
 		wl_list_remove(&server->request_activate.link);
 		wl_list_remove(&server->new_surface.link);

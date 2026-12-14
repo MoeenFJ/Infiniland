@@ -13,6 +13,7 @@
 struct il_server;
 struct wlr_surface;
 struct wlr_xdg_toplevel;
+struct wlr_xdg_toplevel_decoration_v1;
 
 /*
  * Modular view kind so XWayland views can be integrated cleanly later without
@@ -40,6 +41,7 @@ struct il_view {
 	enum il_view_type type;
 
 	struct wlr_xdg_toplevel *xdg_toplevel;
+	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 
 	/* World-space top-left position and logical size */
 	double wx;
