@@ -596,6 +596,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 			wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
 				.texture = e->icon_tex,
 				.dst_box = launcher_to_buf(output->wlr_output, ix, iy, icon_draw, icon_draw),
+				.transform = output->wlr_output->transform,
 				.filter_mode = WLR_SCALE_FILTER_BILINEAR,
 			});
 		} else {

@@ -7,7 +7,7 @@
 
 #define IL_CANVAS_MIN_ZOOM 0.12
 #define IL_CANVAS_MAX_ZOOM 4.00
-#define IL_ZOOM_INTERACT_MIN 0.94
+#define IL_ZOOM_INTERACT_MIN 0.80
 #define IL_CANVAS_MAX_BOOKMARKS 16
 
 struct il_bookmark {

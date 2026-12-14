@@ -320,16 +320,20 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 	double zoom = view->server->canvas.zoom;
 	bool zoomed_out = (zoom < IL_ZOOM_INTERACT_MIN);
 
+	double tb_h = zoomed_out ? fmax(IL_VIEW_TITLEBAR_H, 28.0 / zoom) : IL_VIEW_TITLEBAR_H;
+	double btn_w = zoomed_out ? fmax(IL_VIEW_BTN_W, 28.0 / zoom) : IL_VIEW_BTN_W;
+
 	if (zoomed_out) {
-		/* Large square grips at all 4 corners (constant screen size) */
+		/* Large square grips at outer corners (TL & TR sit above the titlebar) */
 		double cs = IL_VIEW_CORNER_PX / zoom;
 		double pad = 8.0 / zoom;
+		double top_y = vy - tb_h;
 		if (wx >= vx - pad && wx <= vx + cs &&
-		    wy >= vy - pad && wy <= vy + cs) {
+		    wy >= top_y - cs && wy <= top_y + pad) {
 			return IL_CHROME_RESIZE_TL;
 		}
 		if (wx >= vx + vw - cs && wx <= vx + vw + pad &&
-		    wy >= vy - pad && wy <= vy + cs) {
+		    wy >= top_y - cs && wy <= top_y + pad) {
 			return IL_CHROME_RESIZE_TR;
 		}
 		if (wx >= vx - pad && wx <= vx + cs &&
@@ -347,9 +351,6 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 			return IL_CHROME_RESIZE_BR;
 		}
 	}
-
-	double tb_h = zoomed_out ? fmax(IL_VIEW_TITLEBAR_H, 28.0 / zoom) : IL_VIEW_TITLEBAR_H;
-	double btn_w = zoomed_out ? fmax(IL_VIEW_BTN_W, 28.0 / zoom) : IL_VIEW_BTN_W;
 
 	/* Titlebar above the window */
 	if (wx >= vx && wx <= vx + vw &&
@@ -451,6 +452,7 @@ static void on_xdg_toplevel_map(struct wl_listener *listener, void *data)
 
 	struct il_output *primary = il_output_primary(view->server);
 	if (primary) {
+		wlr_surface_send_enter(surface, primary->wlr_output);
 		wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
 
 		int vp_w, vp_h;

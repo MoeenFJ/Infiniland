@@ -282,6 +282,7 @@ static void render_surface_cb(struct wlr_surface *surface, int sx, int sy, void 
 		.filter_mode = filter,
 	});
 
+	wlr_surface_send_enter(surface, ctx->output);
 	wlr_surface_send_frame_done(surface, ctx->now);
 }
 
@@ -413,16 +414,17 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 		pixman_region32_fini(&clip_reg);
 
 		if (zoomed_out) {
-			/* Large square resize handles on all 4 corners when zoomed out */
+			/* Large square resize handles: TL/TR sit above the titlebar, BL/BR at bottom */
 			double cs = 18.0;
+			double top_y = sy - tb_h;
 			struct wlr_render_color sq_fill = is_active
 				? (struct wlr_render_color){0.24f, 0.56f, 0.98f, 0.92f}
 				: (struct wlr_render_color){0.34f, 0.42f, 0.56f, 0.88f};
 			struct wlr_render_color sq_edge = {0.92f, 0.96f, 1.0f, 0.95f};
 			double corners[4][2] = {
-				{ sx - 2.0,          sy - 2.0 },
-				{ sx + sw - cs + 2.0, sy - 2.0 },
-				{ sx - 2.0,          sy + sh - cs + 2.0 },
+				{ sx - 2.0,           top_y - cs + 2.0 },
+				{ sx + sw - cs + 2.0, top_y - cs + 2.0 },
+				{ sx - 2.0,           sy + sh - cs + 2.0 },
 				{ sx + sw - cs + 2.0, sy + sh - cs + 2.0 },
 			};
 			for (int k = 0; k < 4; k++) {
@@ -750,15 +752,15 @@ void il_render_output(struct il_output *output)
 	render_views(pass, output, vp_w, vp_h, &now);
 	render_snap_guides(pass, output, vp_w, vp_h);
 
-	/* Only show controls and minimap when zoomed out (or when a panel is open) */
+	/* Only show HUD controls, minimap, and battery when zoomed out (or panel open) */
 	bool show_controls = (server->canvas.zoom < IL_ZOOM_INTERACT_MIN) ||
 	                     server->launcher.open || server->power_panel.open;
 	if (show_controls) {
 		render_minimap_hud(pass, output, vp_w, vp_h);
 		render_hud_buttons(pass, output, vp_w, vp_h);
+		render_battery_hud(pass, output, vp_w);
 	}
 
-	render_battery_hud(pass, output, vp_w);
 	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
 	il_osk_render(pass, output, vp_w, vp_h);
