@@ -9,10 +9,11 @@ struct il_server;
 
 enum il_hud_action {
 	IL_HUD_NONE = 0,
-	IL_HUD_NEW_TERM,
+	IL_HUD_LAUNCHER,
 	IL_HUD_HOME,
 	IL_HUD_LOCK_TOGGLE,
 	IL_HUD_ROTATE,
+	IL_HUD_OSK,
 };
 
 /* Compute screen-space bounding box of the corner minimap HUD. */

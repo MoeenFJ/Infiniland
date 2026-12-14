@@ -24,11 +24,14 @@ enum il_cursor_mode {
 
 enum il_touch_mode {
 	IL_TOUCH_IDLE = 0,
-	IL_TOUCH_CLIENT,       /* 1 finger passed directly to focused Wayland surface */
-	IL_TOUCH_CANVAS_PAN,   /* 1 finger dragging empty canvas */
-	IL_TOUCH_CANVAS_PINCH, /* 2 fingers panning + pinching to zoom */
-	IL_TOUCH_VIEW_MOVE,    /* 3 fingers dragging a view across the canvas */
-	IL_TOUCH_MINIMAP,      /* Dragging inside the minimap HUD */
+	IL_TOUCH_CLIENT,          /* 1 finger passed directly to focused Wayland surface */
+	IL_TOUCH_CANVAS_PAN,      /* 1 finger dragging empty canvas */
+	IL_TOUCH_CANVAS_PINCH,    /* 2 fingers panning + pinching to zoom */
+	IL_TOUCH_VIEW_MOVE,       /* 1 finger titlebar drag or 3 fingers dragging a view */
+	IL_TOUCH_VIEW_RESIZE,     /* 1 finger bottom-right corner resize grip */
+	IL_TOUCH_MINIMAP,         /* Dragging inside the minimap HUD */
+	IL_TOUCH_LAUNCHER,        /* Tapping or scrolling inside app launcher */
+	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */
 };
 
 struct il_touch_slot {
@@ -81,6 +84,7 @@ struct il_input {
 	struct wl_listener new_input;
 	struct wl_listener request_cursor;
 	struct wl_listener request_set_selection;
+	struct wl_listener request_set_primary_selection;
 
 	struct wl_listener cursor_motion;
 	struct wl_listener cursor_motion_absolute;

@@ -3,10 +3,13 @@
 #include "infiniland/input.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
+#include "infiniland/text_input.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -78,36 +81,125 @@ void il_view_focus(struct il_view *view)
 		wlr_seat_keyboard_notify_enter(seat, surface, NULL, 0, NULL);
 	}
 
+	il_text_input_focus_surface(server, surface);
 	il_outputs_damage_all(server);
 }
 
-struct il_view *il_view_at(struct il_server *server, double wx, double wy,
-		struct wlr_surface **out_surface, double *sx, double *sy)
+void il_view_toggle_maximize(struct il_view *view)
+{
+	if (!view || !view->mapped || !view->xdg_toplevel->base->initialized) {
+		return;
+	}
+	struct il_server *server = view->server;
+	struct il_output *output = il_output_primary(server);
+	if (!output) {
+		return;
+	}
+
+	if (!view->maximized) {
+		int vp_w, vp_h;
+		il_output_logical_size(output, &vp_w, &vp_h);
+
+		view->saved_wx = view->wx;
+		view->saved_wy = view->wy;
+		view->saved_w = view->width;
+		view->saved_h = view->height;
+		view->maximized = true;
+
+		const double pad = 16.0;
+		const double top_reserve = IL_VIEW_TITLEBAR_H + pad;
+		const double bot_reserve = 72.0; /* Leave room for HUD bar */
+		int target_w = (int)fmax(240.0, ((double)vp_w - pad * 2.0) / server->canvas.zoom);
+		int target_h = (int)fmax(180.0, ((double)vp_h - top_reserve - bot_reserve) / server->canvas.zoom);
+
+		struct wlr_box geo = view->xdg_toplevel->base->geometry;
+		view->wx = server->canvas.cam_x - ((double)target_w * 0.5) - (double)geo.x;
+		view->wy = server->canvas.cam_y - (((double)vp_h * 0.5 - top_reserve) / server->canvas.zoom) - (double)geo.y;
+
+		wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, true);
+		wlr_xdg_toplevel_set_size(view->xdg_toplevel, target_w, target_h);
+	} else {
+		view->maximized = false;
+		view->wx = view->saved_wx;
+		view->wy = view->saved_wy;
+		wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, false);
+		wlr_xdg_toplevel_set_size(view->xdg_toplevel,
+				view->saved_w > 0 ? view->saved_w : 640,
+				view->saved_h > 0 ? view->saved_h : 480);
+	}
+	il_outputs_damage_all(server);
+}
+
+enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
+		double wx, double wy)
+{
+	if (!view || !view->mapped) {
+		return IL_CHROME_NONE;
+	}
+	double vx, vy, vw, vh;
+	il_view_get_world_box(view, &vx, &vy, &vw, &vh);
+
+	/* Corner resize grip (bottom-right) */
+	if (wx >= vx + vw - IL_VIEW_RESIZE_GRIP && wx <= vx + vw + 10.0 &&
+	    wy >= vy + vh - IL_VIEW_RESIZE_GRIP && wy <= vy + vh + 10.0) {
+		return IL_CHROME_RESIZE_BR;
+	}
+
+	/* Titlebar above the window */
+	if (wx >= vx && wx <= vx + vw &&
+	    wy >= vy - IL_VIEW_TITLEBAR_H && wy <= vy) {
+		if (wx >= vx + vw - IL_VIEW_BTN_W) {
+			return IL_CHROME_CLOSE;
+		}
+		if (vw >= IL_VIEW_BTN_W * 2.5 &&
+		    wx >= vx + vw - IL_VIEW_BTN_W * 2.0) {
+			return IL_CHROME_MAXIMIZE;
+		}
+		return IL_CHROME_DRAG;
+	}
+
+	return IL_CHROME_NONE;
+}
+
+struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
+		enum il_chrome_hit *out_hit, struct wlr_surface **out_surface,
+		double *sx, double *sy)
 {
 	struct il_view *view;
 	wl_list_for_each(view, &server->views, link) {
 		if (!view->mapped) {
 			continue;
 		}
+		enum il_chrome_hit chrome = il_view_chrome_hit_test(view, wx, wy);
+		if (chrome != IL_CHROME_NONE) {
+			if (out_hit) *out_hit = chrome;
+			if (out_surface) *out_surface = NULL;
+			return view;
+		}
+
 		double lx = wx - view->wx;
 		double ly = wy - view->wy;
 		double sub_x = 0.0, sub_y = 0.0;
 		struct wlr_surface *found = wlr_xdg_surface_surface_at(
 				view->xdg_toplevel->base, lx, ly, &sub_x, &sub_y);
 		if (found) {
-			if (out_surface) {
-				*out_surface = found;
-			}
-			if (sx) {
-				*sx = sub_x;
-			}
-			if (sy) {
-				*sy = sub_y;
-			}
+			if (out_hit) *out_hit = IL_CHROME_SURFACE;
+			if (out_surface) *out_surface = found;
+			if (sx) *sx = sub_x;
+			if (sy) *sy = sub_y;
 			return view;
 		}
 	}
+	if (out_hit) *out_hit = IL_CHROME_NONE;
 	return NULL;
+}
+
+struct il_view *il_view_at(struct il_server *server, double wx, double wy,
+		struct wlr_surface **out_surface, double *sx, double *sy)
+{
+	enum il_chrome_hit hit = IL_CHROME_NONE;
+	struct il_view *v = il_view_hit_test(server, wx, wy, &hit, out_surface, sx, sy);
+	return (hit == IL_CHROME_SURFACE) ? v : NULL;
 }
 
 static void place_new_view(struct il_view *view)
@@ -140,6 +232,11 @@ static void on_xdg_toplevel_map(struct wl_listener *listener, void *data)
 	view->height = geo.height > 0 ? geo.height : surface->current.height;
 	view->mapped = true;
 
+	struct il_output *primary = il_output_primary(view->server);
+	if (primary) {
+		wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
+	}
+
 	place_new_view(view);
 	il_view_focus(view);
 }
@@ -157,6 +254,9 @@ static void on_xdg_toplevel_unmap(struct wl_listener *listener, void *data)
 	if (view->server->input.touch_grabbed_view == view) {
 		view->server->input.touch_grabbed_view = NULL;
 		view->server->input.touch_mode = IL_TOUCH_IDLE;
+	}
+	if (view->server->seat->keyboard_state.focused_surface == il_view_surface(view)) {
+		il_text_input_focus_surface(view->server, NULL);
 	}
 
 	il_outputs_damage_all(view->server);

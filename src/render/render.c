@@ -1,11 +1,15 @@
 #include "infiniland/render.h"
 #include "infiniland/canvas.h"
+#include "infiniland/font.h"
+#include "infiniland/launcher.h"
 #include "infiniland/layer.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
+#include "infiniland/text_input.h"
 #include "infiniland/view.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <time.h>
 #include <wlr/render/pass.h>
 #include <wlr/types/wlr_compositor.h>
@@ -85,13 +89,14 @@ static struct wlr_box hud_button_box(int vp_h, int index)
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy)
 {
 	(void)vp_w;
-	const enum il_hud_action actions[4] = {
-		IL_HUD_NEW_TERM,
+	const enum il_hud_action actions[5] = {
+		IL_HUD_LAUNCHER,
 		IL_HUD_HOME,
 		IL_HUD_LOCK_TOGGLE,
 		IL_HUD_ROTATE,
+		IL_HUD_OSK,
 	};
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		if (sx >= b.x && sx <= b.x + b.width &&
 		    sy >= b.y && sy <= b.y + b.height) {
@@ -301,11 +306,67 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			: (struct wlr_render_color){0.18f, 0.22f, 0.29f, 0.75f};
 		double bw = is_active ? 2.0 : 1.0;
 
-		/* Subtle border around window frame */
-		add_logical_rect(pass, output->wlr_output, sx - bw, sy - bw, sw + 2 * bw, bw, border_col);
+		double tb_h = IL_VIEW_TITLEBAR_H * canvas->zoom;
+		double btn_w = IL_VIEW_BTN_W * canvas->zoom;
+
+		/* Touch-friendly titlebar above window */
+		struct wlr_render_color tb_bg = is_active
+			? (struct wlr_render_color){0.13f, 0.17f, 0.25f, 0.96f}
+			: (struct wlr_render_color){0.10f, 0.12f, 0.17f, 0.92f};
+		add_logical_rect(pass, output->wlr_output, sx, sy - tb_h, sw, tb_h, tb_bg);
+
+		double text_pad = 10.0 * canvas->zoom;
+		double reserve_btns = (sw >= btn_w * 2.5) ? (btn_w * 2.0) : btn_w;
+		if (tb_h >= 12.0 && sw > reserve_btns + text_pad * 2.0) {
+			const char *title = view->xdg_toplevel->title;
+			if (!title || title[0] == '\0') {
+				title = view->xdg_toplevel->app_id;
+			}
+			if (!title || title[0] == '\0') {
+				title = "Window";
+			}
+			double font_px = fmax(1.0, 2.0 * canvas->zoom);
+			double text_y = sy - tb_h * 0.5 - 3.5 * font_px;
+			il_font_draw(pass, output->wlr_output, title,
+					sx + text_pad, text_y, font_px,
+					sw - reserve_btns - text_pad * 2.0,
+					is_active
+						? (struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f}
+						: (struct wlr_render_color){0.66f, 0.72f, 0.82f, 0.95f});
+		}
+
+		/* Fit/Maximize button [square] */
+		if (sw >= btn_w * 2.5) {
+			double mx = sx + sw - btn_w * 1.5;
+			double my = sy - tb_h * 0.5;
+			double r = fmax(3.0, 5.5 * canvas->zoom);
+			struct wlr_render_color mcol = view->maximized
+				? (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f}
+				: (struct wlr_render_color){0.74f, 0.80f, 0.90f, 0.90f};
+			add_logical_rect(pass, output->wlr_output, mx - r, my - r, r * 2.0, 1.5, mcol);
+			add_logical_rect(pass, output->wlr_output, mx - r, my + r - 1.5, r * 2.0, 1.5, mcol);
+			add_logical_rect(pass, output->wlr_output, mx - r, my - r, 1.5, r * 2.0, mcol);
+			add_logical_rect(pass, output->wlr_output, mx + r - 1.5, my - r, 1.5, r * 2.0, mcol);
+		}
+
+		/* Close button [x] */
+		if (sw >= btn_w * 1.2) {
+			double cx = sx + sw - btn_w * 0.5;
+			double cy = sy - tb_h * 0.5;
+			double hr = fmax(2.0, 5.0 * canvas->zoom);
+			struct wlr_render_color ccol = {0.92f, 0.42f, 0.46f, 0.95f};
+			for (int k = -3; k <= 3; k++) {
+				double off = ((double)k / 3.0) * hr;
+				add_logical_rect(pass, output->wlr_output, cx + off - 1.0, cy + off - 1.0, 2.2, 2.2, ccol);
+				add_logical_rect(pass, output->wlr_output, cx + off - 1.0, cy - off - 1.0, 2.2, 2.2, ccol);
+			}
+		}
+
+		/* Subtle border enclosing titlebar + window frame */
+		add_logical_rect(pass, output->wlr_output, sx - bw, sy - tb_h - bw, sw + 2 * bw, bw, border_col);
 		add_logical_rect(pass, output->wlr_output, sx - bw, sy + sh, sw + 2 * bw, bw, border_col);
-		add_logical_rect(pass, output->wlr_output, sx - bw, sy, bw, sh, border_col);
-		add_logical_rect(pass, output->wlr_output, sx + sw, sy, bw, sh, border_col);
+		add_logical_rect(pass, output->wlr_output, sx - bw, sy - tb_h, bw, sh + tb_h, border_col);
+		add_logical_rect(pass, output->wlr_output, sx + sw, sy - tb_h, bw, sh + tb_h, border_col);
 
 		struct surface_render_ctx ctx = {
 			.pass = pass,
@@ -320,6 +381,16 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 		};
 		wlr_xdg_surface_for_each_surface(view->xdg_toplevel->base,
 				render_surface_cb, &ctx);
+
+		/* Bottom-right corner resize grip indicator */
+		double grip = fmax(6.0, 14.0 * canvas->zoom);
+		struct wlr_render_color gcol = is_active
+			? (struct wlr_render_color){0.42f, 0.72f, 1.0f, 0.95f}
+			: (struct wlr_render_color){0.42f, 0.48f, 0.60f, 0.70f};
+		add_logical_rect(pass, output->wlr_output,
+				sx + sw - grip, sy + sh - 1.0, grip + 2.0, 3.0, gcol);
+		add_logical_rect(pass, output->wlr_output,
+				sx + sw - 1.0, sy + sh - grip, 3.0, grip + 2.0, gcol);
 	}
 }
 
@@ -416,7 +487,7 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	add_logical_rect(pass, output->wlr_output, vpx, vpy, 1.5, vph, cam_col);
 	add_logical_rect(pass, output->wlr_output, vpx + vpw - 1.5, vpy, 1.5, vph, cam_col);
 
-	/* Bottom zoom meter bar inside minimap */
+	/* Bottom zoom meter bar + percentage inside minimap */
 	double z_norm = (log2(c->zoom) - log2(IL_CANVAS_MIN_ZOOM)) /
 	                (log2(IL_CANVAS_MAX_ZOOM) - log2(IL_CANVAS_MIN_ZOOM));
 	if (z_norm < 0.0) z_norm = 0.0;
@@ -427,24 +498,37 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	add_logical_rect(pass, output->wlr_output,
 			mm.x + 6 + z_norm * (double)(mm.width - 18), mm.y + mm.height - 7, 6.0, 4.0,
 			(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+
+	char zlabel[16];
+	snprintf(zlabel, sizeof(zlabel), "%d%%", (int)llround(c->zoom * 100.0));
+	il_font_draw(pass, output->wlr_output, zlabel,
+			mm.x + 8, mm.y + 6, 1.5, 60.0,
+			(struct wlr_render_color){0.62f, 0.72f, 0.86f, 0.90f});
 }
 
 static void render_hud_buttons(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
-	if (vp_w < 320 || vp_h < 180) {
+	if (vp_w < 340 || vp_h < 180) {
 		return;
 	}
 	const struct il_canvas *c = &output->server->canvas;
+	const bool osk_on = output->server->text_input_relay.osk_visible;
+	const bool launcher_on = output->server->launcher.open;
 	const struct wlr_render_color bg = {0.07f, 0.09f, 0.13f, 0.86f};
 	const struct wlr_render_color border = {0.28f, 0.34f, 0.45f, 0.85f};
 	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
-		struct wlr_render_color bc = (i == 2 && c->locked)
-			? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f}
-			: border;
+		struct wlr_render_color bc = border;
+		if (i == 0 && launcher_on) {
+			bc = (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
+		} else if (i == 2 && c->locked) {
+			bc = (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f};
+		} else if (i == 4 && osk_on) {
+			bc = (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
+		}
 
 		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, bg);
 		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, 1.5, bc);
@@ -455,7 +539,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 		double cx = b.x + b.width * 0.5;
 		double cy = b.y + b.height * 0.5;
 		if (i == 0) {
-			/* "+" icon: launch terminal */
+			/* "+" icon: toggle app launcher */
 			add_logical_rect(pass, output->wlr_output, cx - 9.0, cy - 1.5, 18.0, 3.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx - 1.5, cy - 9.0, 3.0, 18.0, fg);
 		} else if (i == 1) {
@@ -477,14 +561,30 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 				add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 9.0, 2.0, 7.0, lc);
 			}
 			add_logical_rect(pass, output->wlr_output, cx - 7.0, cy - 2.0, 14.0, 10.0, lc);
-		} else {
-			/* Rotate icon: open loop with arrowhead */
+		} else if (i == 3) {
+			/* Rotate icon */
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 8.0, 16.0, 2.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx + 6.0, cy - 8.0, 2.0, 14.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 12.0, 2.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 2.0, 2.0, 8.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 11.0, 5.0, 3.0,
 					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+		} else {
+			/* Keyboard icon: toggle OSK */
+			struct wlr_render_color kc = osk_on
+				? (struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f}
+				: fg;
+			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy - 6.0, 20.0, 12.0,
+					(struct wlr_render_color){0.15f, 0.19f, 0.26f, 1.0f});
+			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy - 6.0, 20.0, 1.5, kc);
+			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy + 4.5, 20.0, 1.5, kc);
+			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy - 6.0, 1.5, 12.0, kc);
+			add_logical_rect(pass, output->wlr_output, cx + 8.5, cy - 6.0, 1.5, 12.0, kc);
+			for (int k = -2; k <= 2; k++) {
+				add_logical_rect(pass, output->wlr_output,
+						cx + (double)k * 3.5 - 1.0, cy - 2.5, 2.0, 2.0, kc);
+			}
+			add_logical_rect(pass, output->wlr_output, cx - 5.0, cy + 1.5, 10.0, 1.5, kc);
 		}
 	}
 }
@@ -516,6 +616,7 @@ void il_render_output(struct il_output *output)
 	render_views(pass, output, vp_w, vp_h, &now);
 	render_minimap_hud(pass, output, vp_w, vp_h);
 	render_hud_buttons(pass, output, vp_w, vp_h);
+	il_launcher_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 
 	wlr_render_pass_submit(pass);

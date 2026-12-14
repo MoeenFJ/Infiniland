@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <time.h>
 #include <wayland-server-core.h>
+#include <wayland-server-protocol.h>
 
 struct il_server;
 struct wlr_output;
@@ -17,6 +18,8 @@ struct il_output {
 	struct wl_list layers[4];
 
 	bool needs_frame;
+	bool has_pending_transform;
+	enum wl_output_transform pending_transform;
 	struct timespec last_frame;
 
 	struct wl_listener frame;

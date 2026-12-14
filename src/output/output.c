@@ -53,8 +53,11 @@ void il_output_rotate_cw(struct il_output *output)
 	if (!output || !output->wlr_output) {
 		return;
 	}
+	enum wl_output_transform cur = output->has_pending_transform
+		? output->pending_transform
+		: output->wlr_output->transform;
 	enum wl_output_transform next;
-	switch (output->wlr_output->transform) {
+	switch (cur) {
 	case WL_OUTPUT_TRANSFORM_NORMAL:
 		next = WL_OUTPUT_TRANSFORM_270;
 		break;
@@ -70,14 +73,10 @@ void il_output_rotate_cw(struct il_output *output)
 		break;
 	}
 
-	struct wlr_output_state state;
-	wlr_output_state_init(&state);
-	wlr_output_state_set_transform(&state, next);
-	if (wlr_output_commit_state(output->wlr_output, &state)) {
-		il_layer_arrange_output(output);
-		il_output_schedule_frame(output);
-	}
-	wlr_output_state_finish(&state);
+	/* Queue onto next output frame to avoid mid-flip DRM EBUSY atomic errors. */
+	output->pending_transform = next;
+	output->has_pending_transform = true;
+	il_output_schedule_frame(output);
 }
 
 static void on_output_frame(struct wl_listener *listener, void *data)
@@ -85,6 +84,18 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 	(void)data;
 	struct il_output *output = wl_container_of(listener, output, frame);
 	struct il_server *server = output->server;
+
+	if (output->has_pending_transform) {
+		output->has_pending_transform = false;
+		struct wlr_output_state tstate;
+		wlr_output_state_init(&tstate);
+		wlr_output_state_set_transform(&tstate, output->pending_transform);
+		if (wlr_output_commit_state(output->wlr_output, &tstate)) {
+			il_layer_arrange_output(output);
+			output->needs_frame = true;
+		}
+		wlr_output_state_finish(&tstate);
+	}
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);

@@ -5,6 +5,10 @@
 #include <wayland-server-core.h>
 #include <wlr/util/box.h>
 
+#define IL_VIEW_TITLEBAR_H 34.0
+#define IL_VIEW_BTN_W      34.0
+#define IL_VIEW_RESIZE_GRIP 28.0
+
 struct il_server;
 struct wlr_surface;
 struct wlr_xdg_toplevel;
@@ -15,6 +19,15 @@ struct wlr_xdg_toplevel;
  */
 enum il_view_type {
 	IL_VIEW_XDG,
+};
+
+enum il_chrome_hit {
+	IL_CHROME_NONE = 0,
+	IL_CHROME_SURFACE,
+	IL_CHROME_DRAG,
+	IL_CHROME_MAXIMIZE,
+	IL_CHROME_CLOSE,
+	IL_CHROME_RESIZE_BR,
 };
 
 struct il_view {
@@ -31,6 +44,11 @@ struct il_view {
 	int height;
 	bool mapped;
 
+	/* Saved pre-maximize world geometry */
+	bool maximized;
+	double saved_wx, saved_wy;
+	int saved_w, saved_h;
+
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -46,13 +64,21 @@ void il_xdg_shell_init(struct il_server *server);
 struct wlr_surface *il_view_surface(const struct il_view *view);
 void il_view_focus(struct il_view *view);
 void il_view_move_world(struct il_view *view, double wx, double wy);
+void il_view_toggle_maximize(struct il_view *view);
 void il_view_get_world_box(const struct il_view *view,
 		double *wx, double *wy, double *ww, double *wh);
 
+enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
+		double wx, double wy);
+
 /*
  * Hit-test views in top-to-bottom stacking order at world point (wx, wy).
- * Sets out_surface (may be a subsurface/popup) and surface-local (sx, sy).
+ * Checks both compositor touch chrome and client surfaces cleanly.
  */
+struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
+		enum il_chrome_hit *out_hit, struct wlr_surface **out_surface,
+		double *sx, double *sy);
+
 struct il_view *il_view_at(struct il_server *server, double wx, double wy,
 		struct wlr_surface **out_surface, double *sx, double *sy);
 

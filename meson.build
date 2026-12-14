@@ -56,9 +56,12 @@ sources = files(
   'src/canvas/canvas.c',
   'src/shell/view.c',
   'src/shell/layer.c',
+  'src/shell/launcher.c',
   'src/output/output.c',
+  'src/render/font.c',
   'src/render/render.c',
   'src/input/input.c',
+  'src/input/text_input.c',
 )
 
 executable(

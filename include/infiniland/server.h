@@ -6,6 +6,8 @@
 
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
+#include "infiniland/launcher.h"
+#include "infiniland/text_input.h"
 
 struct wlr_allocator;
 struct wlr_backend;
@@ -14,8 +16,12 @@ struct wlr_layer_shell_v1;
 struct wlr_output_layout;
 struct wlr_renderer;
 struct wlr_seat;
+struct wlr_cursor_shape_manager_v1;
+struct wlr_fractional_scale_manager_v1;
+struct wlr_input_method_manager_v2;
 struct wlr_text_input_manager_v3;
 struct wlr_virtual_keyboard_manager_v1;
+struct wlr_xdg_activation_v1;
 struct wlr_xdg_shell;
 
 struct il_server {
@@ -40,14 +46,25 @@ struct il_server {
 	struct wl_listener new_layer_surface;
 
 	struct wlr_text_input_manager_v3 *text_input_mgr;
+	struct wlr_input_method_manager_v2 *input_method_mgr;
 	struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
 	struct wl_listener new_virtual_keyboard;
+
+	struct wlr_xdg_activation_v1 *xdg_activation;
+	struct wl_listener request_activate;
+
+	struct wlr_cursor_shape_manager_v1 *cursor_shape_mgr;
+	struct wl_listener request_set_cursor_shape;
+
+	struct wlr_fractional_scale_manager_v1 *fractional_scale_mgr;
 
 	struct wlr_seat *seat;
 	struct wl_list views; /* il_view.link, front = topmost */
 
 	struct il_canvas canvas;
 	struct il_input input;
+	struct il_text_input_relay text_input_relay;
+	struct il_launcher launcher;
 
 	/* Future extension hooks:
 	 * - struct wlr_tablet_manager_v2 *tablet_mgr;

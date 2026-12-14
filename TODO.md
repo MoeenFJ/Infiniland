@@ -1,0 +1,32 @@
+# Infiniland Roadmap & To-Do List
+
+## Completed
+- [x] Core Wayland compositor (`wlroots 0.20`, `xdg-shell`, `wlr-layer-shell-v1`, `virtual-keyboard-v1`)
+- [x] 64-bit infinite 2D canvas with adaptive grid, pinch-to-zoom, 1-finger pan + inertia, and minimap HUD
+- [x] `aarch64` cross-compilation pipeline and Arch Linux `PKGBUILD`
+- [x] Auto HiDPI scaling (`2.0x` on high-DPI panels), default landscape orientation for portrait panels, and HUD rotate button
+
+## In Progress (Current Milestone)
+- [x] Quick polish: async frame-queued output rotation (`Device or resource busy` fix), `primary-selection-v1`, `xdg-activation-v1`, `cursor-shape-v1`, `fractional-scale-v1`
+- [x] Touch window chrome: 1-finger titlebar drag, close (`x`), fit-to-viewport, and corner resize grip
+- [x] On-Screen Keyboard (OSK): `text-input-v3` <-> `input-method-v2` relay, bottom-edge swipe / HUD toggle, and smart canvas auto-pan
+- [x] Built-in touch App Launcher overlay (`.desktop` scanner + touch grid)
+
+## Upcoming Features
+- [ ] **Spatial Islands & Bookmarks UI**
+  - Surface `il_canvas` bookmarks as tappable chips in a collapsible drawer / radial switcher
+  - Overview zoom-out mode showing named islands
+- [ ] **Semantic Zoom (Level of Detail)**
+  - Below ~35% zoom, render windows as crisp titled summary cards instead of unreadable miniature UI
+- [ ] **Stylus Support (`NVTCapacitivePen` via `wlr_tablet_v2`)**
+  - Forward pressure/tilt/proximity/buttons in world-to-surface coordinates
+  - Automatic palm rejection for touch while stylus is in proximity
+- [ ] **Infinite Whiteboard Annotations**
+  - Lightweight vector ink strokes, arrows, and sticky notes directly on the infinite canvas
+- [ ] **Edge Swipes & Ergonomics**
+  - Left/right thumb-zone edge swipes for quick launcher / minimap focus
+  - Configurable gestures and `~/.config/infiniland/` settings + autostart
+- [ ] **Persistent Canvas Layout**
+  - Save and restore window world coordinates, islands, and camera position across sessions
+- [ ] **XWayland Support**
+  - Plug `IL_VIEW_XWAYLAND` into the `il_view` abstraction for legacy X11 apps

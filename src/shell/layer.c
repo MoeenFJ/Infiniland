@@ -1,11 +1,51 @@
 #include "infiniland/layer.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
+#include "infiniland/text_input.h"
 
+#include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
+
+static bool ci_contains(const char *haystack, const char *needle)
+{
+	if (!haystack || !needle) {
+		return false;
+	}
+	size_t nlen = strlen(needle);
+	for (const char *p = haystack; *p; p++) {
+		size_t i = 0;
+		while (i < nlen && p[i] &&
+		       tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+			i++;
+		}
+		if (i == nlen) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool is_osk_layer_surface(const struct il_layer_surface *ls)
+{
+	if (!ls || !ls->layer_surface) {
+		return false;
+	}
+	const struct wlr_layer_surface_v1_state *st = &ls->layer_surface->current;
+	if ((st->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) == 0) {
+		return false;
+	}
+	const char *ns = ls->layer_surface->namespace;
+	if (ns && (ci_contains(ns, "osk") || ci_contains(ns, "keyboard") ||
+	           ci_contains(ns, "squeekboard") || ci_contains(ns, "wvkbd") ||
+	           ci_contains(ns, "onscreen"))) {
+		return true;
+	}
+	return (st->layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP && ls->geo.height >= 120);
+}
 
 static void arrange_layer(struct il_output *output, struct wl_list *list,
 		struct wlr_box *usable_area, bool exclusive)
@@ -126,6 +166,9 @@ static void on_layer_map(struct wl_listener *listener, void *data)
 	struct il_layer_surface *ls = wl_container_of(listener, ls, map);
 	ls->mapped = true;
 	il_layer_arrange_output(ls->output);
+	if (is_osk_layer_surface(ls)) {
+		il_osk_notify_visibility(ls->server, true, ls->geo.height);
+	}
 	il_output_schedule_frame(ls->output);
 }
 
@@ -134,6 +177,9 @@ static void on_layer_unmap(struct wl_listener *listener, void *data)
 	(void)data;
 	struct il_layer_surface *ls = wl_container_of(listener, ls, unmap);
 	ls->mapped = false;
+	if (is_osk_layer_surface(ls)) {
+		il_osk_notify_visibility(ls->server, false, 0);
+	}
 	il_layer_arrange_output(ls->output);
 	il_output_schedule_frame(ls->output);
 }
@@ -145,6 +191,9 @@ static void on_layer_commit(struct wl_listener *listener, void *data)
 	if (ls->layer_surface->initial_commit ||
 	    ls->layer_surface->current.committed != 0) {
 		il_layer_arrange_output(ls->output);
+		if (ls->mapped && is_osk_layer_surface(ls)) {
+			il_osk_notify_visibility(ls->server, true, ls->geo.height);
+		}
 	}
 	il_output_schedule_frame(ls->output);
 }

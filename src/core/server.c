@@ -1,6 +1,8 @@
 #include "infiniland/server.h"
+#include "infiniland/launcher.h"
 #include "infiniland/layer.h"
 #include "infiniland/output.h"
+#include "infiniland/text_input.h"
 #include "infiniland/view.h"
 
 #include <stdlib.h>
@@ -10,15 +12,41 @@
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
+
+static void on_xdg_activation_request_activate(struct wl_listener *listener, void *data)
+{
+	struct il_server *server = wl_container_of(listener, server, request_activate);
+	struct wlr_xdg_activation_v1_request_activate_event *ev = data;
+	if (!ev->surface) {
+		return;
+	}
+	struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(ev->surface);
+	if (!tl) {
+		return;
+	}
+	struct il_view *view;
+	wl_list_for_each(view, &server->views, link) {
+		if (view->xdg_toplevel == tl && view->mapped) {
+			il_view_focus(view);
+			break;
+		}
+	}
+}
 
 bool il_server_init(struct il_server *server)
 {
@@ -51,6 +79,8 @@ bool il_server_init(struct il_server *server)
 	server->compositor = wlr_compositor_create(server->wl_display, 5, server->renderer);
 	wlr_subcompositor_create(server->wl_display);
 	wlr_data_device_manager_create(server->wl_display);
+	wlr_primary_selection_v1_device_manager_create(server->wl_display);
+	server->fractional_scale_mgr = wlr_fractional_scale_manager_v1_create(server->wl_display, 1);
 
 	if (wlr_renderer_get_texture_formats(server->renderer, WLR_BUFFER_CAP_DMABUF)) {
 		wlr_linux_dmabuf_v1_create_with_renderer(server->wl_display, 4, server->renderer);
@@ -63,6 +93,7 @@ bool il_server_init(struct il_server *server)
 	wl_list_init(&server->views);
 
 	il_canvas_init(&server->canvas);
+	il_launcher_init(&server->launcher);
 
 	server->seat = wlr_seat_create(server->wl_display, "seat0");
 	if (!server->seat) {
@@ -71,11 +102,19 @@ bool il_server_init(struct il_server *server)
 	}
 
 	server->text_input_mgr = wlr_text_input_manager_v3_create(server->wl_display);
+	server->input_method_mgr = wlr_input_method_manager_v2_create(server->wl_display);
 	server->virtual_keyboard_mgr = wlr_virtual_keyboard_manager_v1_create(server->wl_display);
+
+	server->xdg_activation = wlr_xdg_activation_v1_create(server->wl_display);
+	server->request_activate.notify = on_xdg_activation_request_activate;
+	wl_signal_add(&server->xdg_activation->events.request_activate, &server->request_activate);
+
+	server->cursor_shape_mgr = wlr_cursor_shape_manager_v1_create(server->wl_display, 1);
 
 	il_output_init(server);
 	il_xdg_shell_init(server);
 	il_layer_shell_init(server);
+	il_text_input_init(server);
 	il_input_init(server);
 
 	server->socket = wl_display_add_socket_auto(server->wl_display);
