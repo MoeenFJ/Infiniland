@@ -190,8 +190,8 @@ bool il_server_init(struct il_server *server)
 
 	il_canvas_init(&server->canvas);
 	il_whiteboard_init(&server->whiteboard);
-	il_persistence_load(server);
 	il_launcher_init(&server->launcher);
+	il_persistence_load(server);
 	il_osk_init(&server->osk);
 	il_network_panel_init(&server->network_panel, server);
 	il_power_panel_init(&server->power_panel, server);

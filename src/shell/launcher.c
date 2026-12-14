@@ -523,6 +523,7 @@ static void toggle_pin_entry(struct il_server *server, const struct il_app_entry
 	}
 	l->pins_loaded = true;
 	il_persistence_mark_dirty(server);
+	il_persistence_save(server);
 	il_outputs_damage_all(server);
 }
 
@@ -558,6 +559,9 @@ static void ensure_default_pins(struct il_server *server)
 	/* Fallback: if none matched cleanly, pin first up to 5 installed apps */
 	for (size_t i = 0; i < l->count && l->pinned_count < 5 && l->pinned_count == 0; i++) {
 		il_launcher_pin_id(l, entry_pin_key(&l->entries[i]));
+	}
+	if (l->pinned_count > 0) {
+		il_persistence_mark_dirty(server);
 	}
 }
 
