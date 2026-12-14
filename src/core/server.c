@@ -2,6 +2,7 @@
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
 #include "infiniland/output.h"
+#include "infiniland/power_panel.h"
 #include "infiniland/text_input.h"
 #include "infiniland/view.h"
 
@@ -94,6 +95,7 @@ bool il_server_init(struct il_server *server)
 
 	il_canvas_init(&server->canvas);
 	il_launcher_init(&server->launcher);
+	il_power_panel_init(&server->power_panel, server);
 
 	server->seat = wlr_seat_create(server->wl_display, "seat0");
 	if (!server->seat) {
@@ -150,6 +152,7 @@ void il_server_run(struct il_server *server, const char *startup_cmd)
 void il_server_fini(struct il_server *server)
 {
 	server->running = false;
+	il_power_panel_fini(&server->power_panel);
 	il_input_fini(server);
 	if (server->wl_display) {
 		wl_display_destroy_clients(server->wl_display);

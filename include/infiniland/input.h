@@ -31,6 +31,7 @@ enum il_touch_mode {
 	IL_TOUCH_VIEW_RESIZE,     /* 1 finger bottom-right corner resize grip */
 	IL_TOUCH_MINIMAP,         /* Dragging inside the minimap HUD */
 	IL_TOUCH_LAUNCHER,        /* Tapping or scrolling inside app launcher */
+	IL_TOUCH_POWER_PANEL,     /* Tapping inside session/power control panel */
 	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */
 };
 

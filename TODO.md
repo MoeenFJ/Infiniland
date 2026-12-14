@@ -11,6 +11,7 @@
 - [x] Touch window chrome: 1-finger titlebar drag, close (`x`), fit-to-viewport, and corner resize grip
 - [x] On-Screen Keyboard (OSK): `text-input-v3` <-> `input-method-v2` relay, bottom-edge swipe / HUD toggle, and smart canvas auto-pan
 - [x] Built-in touch App Launcher overlay (`.desktop` scanner + touch grid)
+- [x] Bottom Session & Power control panel (`Logout`, `Restart`, `Reboot`, `Shutdown` with two-tap arming guard)
 
 ## Upcoming Features
 - [ ] **Spatial Islands & Bookmarks UI**

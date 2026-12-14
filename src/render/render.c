@@ -4,6 +4,7 @@
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
 #include "infiniland/output.h"
+#include "infiniland/power_panel.h"
 #include "infiniland/server.h"
 #include "infiniland/text_input.h"
 #include "infiniland/view.h"
@@ -89,14 +90,15 @@ static struct wlr_box hud_button_box(int vp_h, int index)
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy)
 {
 	(void)vp_w;
-	const enum il_hud_action actions[5] = {
+	const enum il_hud_action actions[6] = {
 		IL_HUD_LAUNCHER,
 		IL_HUD_HOME,
 		IL_HUD_LOCK_TOGGLE,
 		IL_HUD_ROTATE,
 		IL_HUD_OSK,
+		IL_HUD_POWER,
 	};
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < 6; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		if (sx >= b.x && sx <= b.x + b.width &&
 		    sy >= b.y && sy <= b.y + b.height) {
@@ -515,11 +517,12 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 	const struct il_canvas *c = &output->server->canvas;
 	const bool osk_on = output->server->text_input_relay.osk_visible;
 	const bool launcher_on = output->server->launcher.open;
+	const bool power_on = output->server->power_panel.open;
 	const struct wlr_render_color bg = {0.07f, 0.09f, 0.13f, 0.86f};
 	const struct wlr_render_color border = {0.28f, 0.34f, 0.45f, 0.85f};
 	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
 
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < 6; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		struct wlr_render_color bc = border;
 		if (i == 0 && launcher_on) {
@@ -528,6 +531,8 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			bc = (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f};
 		} else if (i == 4 && osk_on) {
 			bc = (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
+		} else if (i == 5 && power_on) {
+			bc = (struct wlr_render_color){0.94f, 0.42f, 0.46f, 0.95f};
 		}
 
 		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, bg);
@@ -569,7 +574,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 2.0, 2.0, 8.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 11.0, 5.0, 3.0,
 					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
-		} else {
+		} else if (i == 4) {
 			/* Keyboard icon: toggle OSK */
 			struct wlr_render_color kc = osk_on
 				? (struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f}
@@ -585,6 +590,17 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 						cx + (double)k * 3.5 - 1.0, cy - 2.5, 2.0, 2.0, kc);
 			}
 			add_logical_rect(pass, output->wlr_output, cx - 5.0, cy + 1.5, 10.0, 1.5, kc);
+		} else {
+			/* Power icon: open ring + top vertical stem */
+			struct wlr_render_color pc = power_on
+				? (struct wlr_render_color){0.94f, 0.42f, 0.46f, 1.0f}
+				: fg;
+			add_logical_rect(pass, output->wlr_output, cx - 7.0, cy + 6.0, 14.0, 2.0, pc);
+			add_logical_rect(pass, output->wlr_output, cx - 7.0, cy - 4.0, 2.0, 10.0, pc);
+			add_logical_rect(pass, output->wlr_output, cx + 5.0, cy - 4.0, 2.0, 10.0, pc);
+			add_logical_rect(pass, output->wlr_output, cx - 7.0, cy - 6.0, 4.0, 2.0, pc);
+			add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 6.0, 4.0, 2.0, pc);
+			add_logical_rect(pass, output->wlr_output, cx - 1.0, cy - 9.0, 2.0, 9.0, pc);
 		}
 	}
 }
@@ -616,6 +632,7 @@ void il_render_output(struct il_output *output)
 	render_views(pass, output, vp_w, vp_h, &now);
 	render_minimap_hud(pass, output, vp_w, vp_h);
 	render_hud_buttons(pass, output, vp_w, vp_h);
+	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 

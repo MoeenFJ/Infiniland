@@ -3,6 +3,7 @@
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
 #include "infiniland/output.h"
+#include "infiniland/power_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
 #include "infiniland/text_input.h"
@@ -42,6 +43,7 @@ static bool trigger_hud_action(struct il_server *server, enum il_hud_action acti
 {
 	switch (action) {
 	case IL_HUD_LAUNCHER:
+		il_power_panel_close(server);
 		il_launcher_toggle(server);
 		return true;
 	case IL_HUD_HOME:
@@ -57,6 +59,10 @@ static bool trigger_hud_action(struct il_server *server, enum il_hud_action acti
 		return true;
 	case IL_HUD_OSK:
 		il_osk_toggle(server);
+		return true;
+	case IL_HUD_POWER:
+		il_launcher_close(server);
+		il_power_panel_toggle(server);
 		return true;
 	default:
 		return false;
@@ -198,6 +204,11 @@ static bool handle_compositor_keybind(struct il_server *server, xkb_keysym_t sym
 	case XKB_KEY_K:
 		il_osk_toggle(server);
 		return true;
+	case XKB_KEY_p:
+	case XKB_KEY_P:
+		il_launcher_close(server);
+		il_power_panel_toggle(server);
+		return true;
 	case XKB_KEY_equal:
 	case XKB_KEY_plus: {
 		int vp_w = 1280, vp_h = 800;
@@ -241,10 +252,11 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 	bool handled = false;
 	uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		if (server->launcher.open) {
+		if (server->launcher.open || server->power_panel.open) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
 					il_launcher_close(server);
+					il_power_panel_close(server);
 					handled = true;
 					break;
 				}
@@ -419,6 +431,10 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	}
 	if (ev->button == BTN_LEFT && server->launcher.open &&
 	    il_launcher_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
+	if (ev->button == BTN_LEFT && server->power_panel.open &&
+	    il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
 	if (ev->button == BTN_LEFT &&
@@ -601,6 +617,11 @@ static void on_touch_down(struct wl_listener *listener, void *data)
 		input->tap_candidate = true;
 		return;
 	}
+	if (server->power_panel.open) {
+		input->touch_mode = IL_TOUCH_POWER_PANEL;
+		input->tap_candidate = true;
+		return;
+	}
 	double jump_wx, jump_wy;
 	if (il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
 		input->touch_mode = IL_TOUCH_MINIMAP;
@@ -750,6 +771,13 @@ static void on_touch_motion(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	if (input->touch_mode == IL_TOUCH_POWER_PANEL) {
+		if (hypot(slot->cur_sx - slot->start_sx, slot->cur_sy - slot->start_sy) > 18.0) {
+			input->tap_candidate = false;
+		}
+		return;
+	}
+
 	if (input->touch_mode == IL_TOUCH_BOTTOM_EDGE) {
 		return;
 	}
@@ -865,6 +893,10 @@ static void on_touch_up(struct wl_listener *listener, void *data)
 			int vp_w = 1280, vp_h = 800;
 			primary_viewport(server, &vp_w, &vp_h);
 			il_launcher_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
+		} else if (input->touch_mode == IL_TOUCH_POWER_PANEL && input->tap_candidate) {
+			int vp_w = 1280, vp_h = 800;
+			primary_viewport(server, &vp_w, &vp_h);
+			il_power_panel_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
 		} else if (input->touch_mode == IL_TOUCH_BOTTOM_EDGE && slot &&
 		           (slot->start_sy - up_sy) > 42.0) {
 			il_osk_toggle(server);

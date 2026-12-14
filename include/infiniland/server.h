@@ -7,6 +7,7 @@
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
+#include "infiniland/power_panel.h"
 #include "infiniland/text_input.h"
 
 struct wlr_allocator;
@@ -65,12 +66,14 @@ struct il_server {
 	struct il_input input;
 	struct il_text_input_relay text_input_relay;
 	struct il_launcher launcher;
+	struct il_power_panel power_panel;
 
 	/* Future extension hooks:
 	 * - struct wlr_tablet_manager_v2 *tablet_mgr;
 	 * - struct wlr_xwayland *xwayland;
 	 */
 	bool running;
+	bool restart_requested;
 };
 
 bool il_server_init(struct il_server *server);

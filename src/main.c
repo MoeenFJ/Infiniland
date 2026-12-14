@@ -3,6 +3,7 @@
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <wlr/util/log.h>
 
 static void print_usage(const char *argv0)
@@ -45,6 +46,15 @@ int main(int argc, char *argv[])
 	}
 
 	il_server_run(&server, startup_cmd);
+	bool do_restart = server.restart_requested;
 	il_server_fini(&server);
+
+	if (do_restart) {
+		wlr_log(WLR_INFO, "Restarting Infiniland...");
+		unsetenv("WAYLAND_DISPLAY");
+		execvp(argv[0], argv);
+		wlr_log(WLR_ERROR, "Failed to execvp %s on restart", argv[0]);
+		return EXIT_FAILURE;
+	}
 	return EXIT_SUCCESS;
 }

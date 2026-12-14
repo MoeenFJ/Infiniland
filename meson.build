@@ -57,6 +57,7 @@ sources = files(
   'src/shell/view.c',
   'src/shell/layer.c',
   'src/shell/launcher.c',
+  'src/shell/power_panel.c',
   'src/output/output.c',
   'src/render/font.c',
   'src/render/render.c',

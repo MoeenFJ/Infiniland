@@ -14,6 +14,7 @@ enum il_hud_action {
 	IL_HUD_LOCK_TOGGLE,
 	IL_HUD_ROTATE,
 	IL_HUD_OSK,
+	IL_HUD_POWER,
 };
 
 /* Compute screen-space bounding box of the corner minimap HUD. */
