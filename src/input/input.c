@@ -124,11 +124,9 @@ static bool handle_compositor_keybind(struct il_server *server, xkb_keysym_t sym
 	case XKB_KEY_q:
 	case XKB_KEY_Q: {
 		struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
-		if (focused) {
-			struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(focused);
-			if (tl) {
-				wlr_xdg_toplevel_send_close(tl);
-			}
+		struct il_view *fv = focused ? il_view_from_wlr_surface(server, focused) : NULL;
+		if (fv) {
+			il_view_send_close(fv);
 		}
 		return true;
 	}
@@ -487,7 +485,7 @@ void il_input_apply_view_resize(struct il_input *input, struct il_view *view,
 	int new_h = input->resize_aspect_broken ? (int)llround(raw_h) : (int)llround(locked_h);
 	if (new_w < 180) new_w = 180;
 	if (new_h < 120) new_h = 120;
-	wlr_xdg_toplevel_set_size(view->xdg_toplevel, new_w, new_h);
+	il_view_set_size(view, new_w, new_h);
 }
 
 void il_input_end_view_resize(struct il_view *view)
@@ -495,6 +493,7 @@ void il_input_end_view_resize(struct il_view *view)
 	if (view) {
 		view->pin_right = false;
 		view->pin_bottom = false;
+		il_xwayland_sync_geometry(view);
 	}
 }
 
@@ -596,11 +595,13 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 						(enum il_hud_control)input->active_slider, sx, true);
 				input->active_slider = IL_CTRL_NONE;
 			}
+			struct il_view *rel_view = input->grabbed_view;
 			input->cursor_mode = IL_CURSOR_PASSTHROUGH;
 			input->grabbed_view = NULL;
 			input->edge_pan_mask = 0;
 			if (was_move) {
 				il_view_clear_snap_guides(server);
+				il_xwayland_sync_geometry(rel_view);
 				il_persistence_mark_dirty(server);
 			}
 			if (was_pan) {
@@ -700,7 +701,7 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	if (view) {
 		il_view_focus(view);
 		if (ev->button == BTN_LEFT && hit == IL_CHROME_CLOSE) {
-			wlr_xdg_toplevel_send_close(view->xdg_toplevel);
+			il_view_send_close(view);
 			return;
 		}
 		if (ev->button == BTN_LEFT && hit == IL_CHROME_MAXIMIZE) {

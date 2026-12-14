@@ -203,17 +203,11 @@ static void resolve_surface_coords(struct il_server *server, int vp_w, int vp_h,
 
 	double wx, wy;
 	il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
-	struct wlr_surface *root = wlr_surface_get_root_surface(target);
-	struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(root);
-	if (tl) {
-		struct il_view *owner;
-		wl_list_for_each(owner, &server->views, link) {
-			if (owner->xdg_toplevel == tl) {
-				*sub_x = wx - owner->wx;
-				*sub_y = wy - owner->wy;
-				return;
-			}
-		}
+	struct il_view *owner = il_view_from_wlr_surface(server, target);
+	if (owner) {
+		*sub_x = wx - owner->wx;
+		*sub_y = wy - owner->wy;
+		return;
 	}
 	*sub_x = sx;
 	*sub_y = sy;
@@ -324,6 +318,7 @@ static void finish_tip_down_state(struct il_tablet *tablet, struct il_tablet_too
 	}
 	case IL_STYLUS_VIEW_MOVE:
 		il_view_clear_snap_guides(server);
+		il_xwayland_sync_geometry(input->stylus_grabbed_view);
 		input->stylus_grabbed_view = NULL;
 		input->edge_pan_mask = 0;
 		il_persistence_mark_dirty(server);
@@ -650,7 +645,7 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		if (view) {
 			il_view_focus(view);
 			if (hit == IL_CHROME_CLOSE) {
-				wlr_xdg_toplevel_send_close(view->xdg_toplevel);
+				il_view_send_close(view);
 				tool->mode = IL_STYLUS_UI_SWALLOW;
 				return;
 			}

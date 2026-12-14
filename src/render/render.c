@@ -617,9 +617,9 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 		double text_pad = 10.0 * canvas->zoom;
 		double reserve_btns = (sw >= btn_w * 2.5) ? (btn_w * 2.0) : btn_w;
 		if (tb_h >= 12.0 && sw > reserve_btns + text_pad * 2.0) {
-			const char *title = view->xdg_toplevel->title;
+			const char *title = il_view_title(view);
 			if (!title || title[0] == '\0') {
-				title = view->xdg_toplevel->app_id;
+				title = il_view_app_id(view);
 			}
 			if (!title || title[0] == '\0') {
 				title = "Window";
@@ -683,13 +683,17 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			.clip = &clip_reg,
 			.now = now,
 		};
-		wlr_surface_for_each_surface(view->xdg_toplevel->base->surface,
-				render_surface_cb, &ctx);
+		struct wlr_surface *root_surface = il_view_surface(view);
+		if (root_surface) {
+			wlr_surface_for_each_surface(root_surface, render_surface_cb, &ctx);
+		}
 
 		/* Popups (menus/tooltips) render unclipped above the window */
 		ctx.clip = NULL;
-		wlr_xdg_surface_for_each_popup_surface(view->xdg_toplevel->base,
-				render_surface_cb, &ctx);
+		if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->base) {
+			wlr_xdg_surface_for_each_popup_surface(view->xdg_toplevel->base,
+					render_surface_cb, &ctx);
+		}
 		pixman_region32_fini(&clip_reg);
 
 		if (unfocused) {
@@ -1515,6 +1519,7 @@ void il_render_output(struct il_output *output)
 	render_world_islands(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 0, 1, &now);
 	render_views(pass, output, vp_w, vp_h, &now);
+	il_xwayland_render_or(pass, output, vp_w, vp_h, &now);
 	render_snap_guides(pass, output, vp_w, vp_h);
 
 	/* Only show HUD controls, minimap, islands, ink bar, dock, and top status pills when HUD visible */

@@ -253,19 +253,10 @@ static void handle_client_touch_motion(struct il_input *input,
 
 	double wx, wy;
 	il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
-	struct wlr_surface *root = wlr_surface_get_root_surface(pt->surface);
-	struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(root);
-	if (!tl) {
-		return;
-	}
-
-	struct il_view *owner;
-	wl_list_for_each(owner, &server->views, link) {
-		if (owner->xdg_toplevel == tl) {
-			wlr_seat_touch_notify_motion(server->seat, ev->time_msec,
-					ev->touch_id, wx - owner->wx, wy - owner->wy);
-			break;
-		}
+	struct il_view *owner = il_view_from_wlr_surface(server, pt->surface);
+	if (owner) {
+		wlr_seat_touch_notify_motion(server->seat, ev->time_msec,
+				ev->touch_id, wx - owner->wx, wy - owner->wy);
 	}
 }
 
@@ -494,7 +485,7 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	if (view) {
 		il_view_focus(view);
 		if (hit == IL_CHROME_CLOSE) {
-			wlr_xdg_toplevel_send_close(view->xdg_toplevel);
+			il_view_send_close(view);
 			input->touch_mode = IL_TOUCH_IDLE;
 			return;
 		}
@@ -704,6 +695,7 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			il_osk_handle_touch_up(server, ev->time_msec);
 		} else if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
 			il_view_clear_snap_guides(server);
+			il_xwayland_sync_geometry(input->touch_grabbed_view);
 			input->edge_pan_mask = 0;
 			il_persistence_mark_dirty(server);
 			if (input->tap_candidate && input->touch_grabbed_view) {

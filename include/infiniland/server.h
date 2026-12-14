@@ -30,6 +30,7 @@ struct wlr_text_input_manager_v3;
 struct wlr_virtual_keyboard_manager_v1;
 struct wlr_xdg_activation_v1;
 struct wlr_xdg_decoration_manager_v1;
+struct wlr_xwayland;
 struct wlr_xdg_shell;
 
 struct il_snap_guide {
@@ -92,9 +93,11 @@ struct il_server {
 	struct il_system system;
 	struct il_snap_guide snap_guide;
 
-	/* Future extension hooks:
-	 * - struct wlr_xwayland *xwayland;
-	 */
+	struct wlr_xwayland *xwayland;
+	struct wl_listener xwayland_ready;
+	struct wl_listener xwayland_new_surface;
+	struct wl_list xwayland_or_views; /* il_xwayland_or.link */
+
 	bool running;
 	bool restart_requested;
 };

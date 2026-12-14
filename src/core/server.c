@@ -52,14 +52,13 @@ struct il_surface_tracker {
 static void damage_surface_bounds(struct il_server *server, struct wlr_surface *surface)
 {
 	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
-	struct wlr_xdg_toplevel *tl = root ? wlr_xdg_toplevel_try_from_wlr_surface(root) : NULL;
-	if (!tl || !tl->base || !tl->base->data) {
+	struct il_view *view = root ? il_view_from_wlr_surface(server, root) : NULL;
+	if (!view || !view->mapped) {
 		il_outputs_damage_all(server);
 		return;
 	}
-
-	struct il_view *view = tl->base->data;
-	if (!view->mapped || !wl_list_empty(&tl->base->popups)) {
+	if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->base &&
+	    !wl_list_empty(&view->xdg_toplevel->base->popups)) {
 		il_outputs_damage_all(server);
 		return;
 	}
@@ -135,16 +134,9 @@ static void on_xdg_activation_request_activate(struct wl_listener *listener, voi
 	if (!ev->surface) {
 		return;
 	}
-	struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(ev->surface);
-	if (!tl) {
-		return;
-	}
-	struct il_view *view;
-	wl_list_for_each(view, &server->views, link) {
-		if (view->xdg_toplevel == tl && view->mapped) {
-			il_view_focus(view);
-			break;
-		}
+	struct il_view *view = il_view_from_wlr_surface(server, ev->surface);
+	if (view && view->mapped) {
+		il_view_focus(view);
 	}
 }
 
@@ -228,6 +220,7 @@ bool il_server_init(struct il_server *server)
 	il_layer_shell_init(server);
 	il_text_input_init(server);
 	il_input_init(server);
+	il_xwayland_init(server);
 
 	server->socket = wl_display_add_socket_auto(server->wl_display);
 	if (!server->socket) {
@@ -272,6 +265,7 @@ void il_server_fini(struct il_server *server)
 	il_system_fini(server);
 	il_network_panel_fini(&server->network_panel);
 	il_power_panel_fini(&server->power_panel);
+	il_xwayland_fini(server);
 
 	if (server->wl_display) {
 		wl_display_destroy_clients(server->wl_display);

@@ -62,6 +62,7 @@ sources = files(
   'src/canvas/canvas.c',
   'src/canvas/notes.c',
   'src/shell/view.c',
+  'src/shell/xwayland.c',
   'src/shell/layer.c',
   'src/shell/launcher.c',
   'src/shell/network_panel.c',

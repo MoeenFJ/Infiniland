@@ -15,20 +15,130 @@
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
+#include <wlr/xwayland/xwayland.h>
+#include <xcb/xproto.h>
 
 #include "xdg-shell-protocol.h"
 
 struct wlr_surface *il_view_surface(const struct il_view *view)
 {
-	if (!view || !view->xdg_toplevel || !view->xdg_toplevel->base) {
+	if (!view) {
+		return NULL;
+	}
+	if (view->type == IL_VIEW_XWAYLAND) {
+		return view->xwayland_surface ? view->xwayland_surface->surface : NULL;
+	}
+	if (!view->xdg_toplevel || !view->xdg_toplevel->base) {
 		return NULL;
 	}
 	return view->xdg_toplevel->base->surface;
 }
 
+const char *il_view_title(const struct il_view *view)
+{
+	if (!view) {
+		return NULL;
+	}
+	if (view->type == IL_VIEW_XWAYLAND) {
+		return view->xwayland_surface ? view->xwayland_surface->title : NULL;
+	}
+	return view->xdg_toplevel ? view->xdg_toplevel->title : NULL;
+}
+
+const char *il_view_app_id(const struct il_view *view)
+{
+	if (!view) {
+		return NULL;
+	}
+	if (view->type == IL_VIEW_XWAYLAND) {
+		if (!view->xwayland_surface) {
+			return NULL;
+		}
+		if (view->xwayland_surface->class && view->xwayland_surface->class[0]) {
+			return view->xwayland_surface->class;
+		}
+		return view->xwayland_surface->instance;
+	}
+	return view->xdg_toplevel ? view->xdg_toplevel->app_id : NULL;
+}
+
+struct il_view *il_view_from_wlr_surface(struct il_server *server,
+		struct wlr_surface *surface)
+{
+	if (!server || !surface) {
+		return NULL;
+	}
+	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	if (!root) {
+		root = surface;
+	}
+	struct il_view *view;
+	wl_list_for_each(view, &server->views, link) {
+		if (il_view_surface(view) == root) {
+			return view;
+		}
+	}
+	return NULL;
+}
+
+void il_view_send_close(struct il_view *view)
+{
+	if (!view) {
+		return;
+	}
+	if (view->type == IL_VIEW_XWAYLAND) {
+		if (view->xwayland_surface) {
+			wlr_xwayland_surface_close(view->xwayland_surface);
+		}
+	} else if (view->xdg_toplevel) {
+		wlr_xdg_toplevel_send_close(view->xdg_toplevel);
+	}
+}
+
+void il_view_set_size(struct il_view *view, int width, int height)
+{
+	if (!view) {
+		return;
+	}
+	if (view->type == IL_VIEW_XWAYLAND) {
+		if (view->xwayland_surface) {
+			view->width = width;
+			view->height = height;
+			il_xwayland_sync_geometry(view);
+		}
+	} else if (view->xdg_toplevel) {
+		wlr_xdg_toplevel_set_size(view->xdg_toplevel, width, height);
+	}
+}
+
+void il_view_set_activated(struct il_view *view, bool activated)
+{
+	if (!view) {
+		return;
+	}
+	if (view->type == IL_VIEW_XWAYLAND) {
+		if (view->xwayland_surface) {
+			wlr_xwayland_surface_activate(view->xwayland_surface, activated);
+			if (activated) {
+				wlr_xwayland_surface_restack(view->xwayland_surface,
+						NULL, XCB_STACK_MODE_ABOVE);
+			}
+		}
+	} else if (view->xdg_toplevel) {
+		wlr_xdg_toplevel_set_activated(view->xdg_toplevel, activated);
+	}
+}
+
 void il_view_get_world_box(const struct il_view *view,
 		double *wx, double *wy, double *ww, double *wh)
 {
+	if (view->type == IL_VIEW_XWAYLAND) {
+		*wx = view->wx;
+		*wy = view->wy;
+		*ww = (double)(view->width > 0 ? view->width : 640);
+		*wh = (double)(view->height > 0 ? view->height : 480);
+		return;
+	}
 	struct wlr_box geo = view->xdg_toplevel->base->geometry;
 	*wx = view->wx + (double)geo.x;
 	*wy = view->wy + (double)geo.y;
@@ -55,11 +165,18 @@ void il_view_clear_snap_guides(struct il_server *server)
 void il_view_move_snapped(struct il_view *view, double cand_wx, double cand_wy)
 {
 	struct il_server *server = view->server;
-	struct wlr_box geo = view->xdg_toplevel->base->geometry;
-	double vw = (double)(geo.width > 0 ? geo.width : view->width);
-	double vh = (double)(geo.height > 0 ? geo.height : view->height);
-	double vx = cand_wx + (double)geo.x;
-	double vy = cand_wy + (double)geo.y;
+	int geo_x = 0, geo_y = 0;
+	double vw = (double)(view->width > 0 ? view->width : 640);
+	double vh = (double)(view->height > 0 ? view->height : 480);
+	if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->base) {
+		struct wlr_box geo = view->xdg_toplevel->base->geometry;
+		geo_x = geo.x;
+		geo_y = geo.y;
+		if (geo.width > 0) vw = (double)geo.width;
+		if (geo.height > 0) vh = (double)geo.height;
+	}
+	double vx = cand_wx + (double)geo_x;
+	double vy = cand_wy + (double)geo_y;
 
 	double thresh = 16.0 / server->canvas.zoom;
 	double best_dx = thresh + 1.0;
@@ -148,17 +265,16 @@ void il_view_focus(struct il_view *view)
 	}
 
 	if (prev_surface) {
-		struct wlr_xdg_toplevel *prev_toplevel =
-			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
-		if (prev_toplevel) {
-			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+		struct il_view *prev_view = il_view_from_wlr_surface(server, prev_surface);
+		if (prev_view && prev_view != view) {
+			il_view_set_activated(prev_view, false);
 		}
 	}
 
 	wl_list_remove(&view->link);
 	wl_list_insert(&server->views, &view->link);
 
-	wlr_xdg_toplevel_set_activated(view->xdg_toplevel, true);
+	il_view_set_activated(view, true);
 
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
 	if (kb) {
@@ -174,7 +290,11 @@ void il_view_focus(struct il_view *view)
 
 void il_view_toggle_maximize(struct il_view *view)
 {
-	if (!view || !view->mapped || !view->xdg_toplevel->base->initialized) {
+	if (!view || !view->mapped) {
+		return;
+	}
+	if (view->type == IL_VIEW_XDG &&
+	    (!view->xdg_toplevel || !view->xdg_toplevel->base->initialized)) {
 		return;
 	}
 	struct il_server *server = view->server;
@@ -199,18 +319,31 @@ void il_view_toggle_maximize(struct il_view *view)
 		int target_w = (int)fmax(240.0, ((double)vp_w - pad * 2.0) / server->canvas.zoom);
 		int target_h = (int)fmax(180.0, ((double)vp_h - top_reserve - bot_reserve) / server->canvas.zoom);
 
-		struct wlr_box geo = view->xdg_toplevel->base->geometry;
-		view->wx = server->canvas.cam_x - ((double)target_w * 0.5) - (double)geo.x;
-		view->wy = server->canvas.cam_y - (((double)vp_h * 0.5 - top_reserve) / server->canvas.zoom) - (double)geo.y;
+		int geo_x = 0, geo_y = 0;
+		if (view->type == IL_VIEW_XDG) {
+			struct wlr_box geo = view->xdg_toplevel->base->geometry;
+			geo_x = geo.x;
+			geo_y = geo.y;
+		}
+		view->wx = server->canvas.cam_x - ((double)target_w * 0.5) - (double)geo_x;
+		view->wy = server->canvas.cam_y - (((double)vp_h * 0.5 - top_reserve) / server->canvas.zoom) - (double)geo_y;
 
-		wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, true);
-		wlr_xdg_toplevel_set_size(view->xdg_toplevel, target_w, target_h);
+		if (view->type == IL_VIEW_XDG) {
+			wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, true);
+		} else if (view->xwayland_surface) {
+			wlr_xwayland_surface_set_maximized(view->xwayland_surface, true, true);
+		}
+		il_view_set_size(view, target_w, target_h);
 	} else {
 		view->maximized = false;
 		view->wx = view->saved_wx;
 		view->wy = view->saved_wy;
-		wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, false);
-		wlr_xdg_toplevel_set_size(view->xdg_toplevel,
+		if (view->type == IL_VIEW_XDG) {
+			wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, false);
+		} else if (view->xwayland_surface) {
+			wlr_xwayland_surface_set_maximized(view->xwayland_surface, false, false);
+		}
+		il_view_set_size(view,
 				view->saved_w > 0 ? view->saved_w : 640,
 				view->saved_h > 0 ? view->saved_h : 480);
 	}
@@ -416,6 +549,19 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 		double *sx, double *sy)
 {
 	bool unfocused = il_canvas_is_unfocused(&server->canvas);
+	if (!unfocused) {
+		struct wlr_surface *or_surf = NULL;
+		double or_sx = 0.0, or_sy = 0.0;
+		struct il_view *owner = il_xwayland_or_at(server, wx, wy, &or_surf, &or_sx, &or_sy);
+		if (or_surf) {
+			if (out_hit) *out_hit = IL_CHROME_SURFACE;
+			if (out_surface) *out_surface = or_surf;
+			if (sx) *sx = or_sx;
+			if (sy) *sy = or_sy;
+			return owner;
+		}
+	}
+
 	struct il_view *view;
 	wl_list_for_each(view, &server->views, link) {
 		if (!view->mapped) {
@@ -441,8 +587,13 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 		double lx = wx - view->wx;
 		double ly = wy - view->wy;
 		double sub_x = 0.0, sub_y = 0.0;
-		struct wlr_surface *found = wlr_xdg_surface_surface_at(
-				view->xdg_toplevel->base, lx, ly, &sub_x, &sub_y);
+		struct wlr_surface *found = NULL;
+		if (view->type == IL_VIEW_XDG && view->xdg_toplevel) {
+			found = wlr_xdg_surface_surface_at(
+					view->xdg_toplevel->base, lx, ly, &sub_x, &sub_y);
+		} else if (view->type == IL_VIEW_XWAYLAND && il_view_surface(view)) {
+			found = wlr_surface_surface_at(il_view_surface(view), lx, ly, &sub_x, &sub_y);
+		}
 		if (found) {
 			if (out_hit) *out_hit = IL_CHROME_SURFACE;
 			if (out_surface) *out_surface = found;
@@ -485,19 +636,11 @@ static void place_new_view(struct il_view *view)
 	view->wy = server->canvas.cam_y - h * 0.5 + offset;
 }
 
-static void on_xdg_toplevel_map(struct wl_listener *listener, void *data)
+void il_view_place_initial(struct il_view *view)
 {
-	(void)data;
-	struct il_view *view = wl_container_of(listener, view, map);
-	struct wlr_box geo = view->xdg_toplevel->base->geometry;
-	struct wlr_surface *surface = il_view_surface(view);
-
-	view->width = geo.width > 0 ? geo.width : surface->current.width;
-	view->height = geo.height > 0 ? geo.height : surface->current.height;
-	view->mapped = true;
-
 	struct il_output *primary = il_output_primary(view->server);
-	if (primary) {
+	struct wlr_surface *surface = il_view_surface(view);
+	if (primary && surface) {
 		wlr_surface_send_enter(surface, primary->wlr_output);
 		wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
 
@@ -511,14 +654,52 @@ static void on_xdg_toplevel_map(struct wl_listener *listener, void *data)
 					(double)max_h / (double)view->height);
 			int cw = (int)fmax(160.0, floor((double)view->width * scale_fit));
 			int ch = (int)fmax(120.0, floor((double)view->height * scale_fit));
-			view->width = cw;
-			view->height = ch;
-			wlr_xdg_toplevel_set_size(view->xdg_toplevel, cw, ch);
+			il_view_set_size(view, cw, ch);
 		}
 	}
 
 	place_new_view(view);
+	if (view->type == IL_VIEW_XWAYLAND) {
+		il_xwayland_sync_geometry(view);
+	}
 	il_view_focus(view);
+}
+
+void il_view_clear_focus_refs(struct il_view *view)
+{
+	struct il_server *server = view->server;
+	if (server->input.grabbed_view == view) {
+		server->input.cursor_mode = IL_CURSOR_PASSTHROUGH;
+		server->input.grabbed_view = NULL;
+	}
+	if (server->input.touch_grabbed_view == view) {
+		server->input.touch_grabbed_view = NULL;
+		server->input.touch_mode = IL_TOUCH_IDLE;
+	}
+	if (server->input.stylus_grabbed_view == view) {
+		server->input.stylus_grabbed_view = NULL;
+	}
+	if (server->seat->keyboard_state.focused_surface == il_view_surface(view)) {
+		server->canvas.snap_focused = false;
+		il_text_input_focus_surface(server, NULL);
+	}
+	il_persistence_snapshot_views(server);
+	il_persistence_mark_dirty(server);
+	il_outputs_damage_all(server);
+}
+
+static void on_xdg_toplevel_map(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_view *view = wl_container_of(listener, view, map);
+	struct wlr_box geo = view->xdg_toplevel->base->geometry;
+	struct wlr_surface *surface = il_view_surface(view);
+
+	view->width = geo.width > 0 ? geo.width : surface->current.width;
+	view->height = geo.height > 0 ? geo.height : surface->current.height;
+	view->mapped = true;
+
+	il_view_place_initial(view);
 }
 
 static void on_xdg_toplevel_unmap(struct wl_listener *listener, void *data)
@@ -526,23 +707,7 @@ static void on_xdg_toplevel_unmap(struct wl_listener *listener, void *data)
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, unmap);
 	view->mapped = false;
-
-	if (view->server->input.grabbed_view == view) {
-		view->server->input.cursor_mode = IL_CURSOR_PASSTHROUGH;
-		view->server->input.grabbed_view = NULL;
-	}
-	if (view->server->input.touch_grabbed_view == view) {
-		view->server->input.touch_grabbed_view = NULL;
-		view->server->input.touch_mode = IL_TOUCH_IDLE;
-	}
-	if (view->server->seat->keyboard_state.focused_surface == il_view_surface(view)) {
-		view->server->canvas.snap_focused = false;
-		il_text_input_focus_surface(view->server, NULL);
-	}
-	il_persistence_snapshot_views(view->server);
-	il_persistence_mark_dirty(view->server);
-
-	il_outputs_damage_all(view->server);
+	il_view_clear_focus_refs(view);
 }
 
 static void compute_initial_toplevel_size(const struct il_view *view,
@@ -610,6 +775,24 @@ static void compute_initial_toplevel_size(const struct il_view *view,
 	*out_h = th;
 }
 
+void il_view_apply_resize_commit(struct il_view *view,
+		int new_w, int new_h, int geo_x, int geo_y)
+{
+	view->width = new_w;
+	view->height = new_h;
+
+	if (view->pin_right) {
+		view->wx = view->pinned_right_wx - (double)new_w - (double)geo_x;
+	}
+	if (view->pin_bottom) {
+		view->wy = view->pinned_bottom_wy - (double)new_h - (double)geo_y;
+	}
+
+	if (view->mapped) {
+		il_outputs_damage_all(view->server);
+	}
+}
+
 static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 {
 	(void)data;
@@ -642,19 +825,7 @@ static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 	struct wlr_box geo = xdg_surface->geometry;
 	int new_w = geo.width > 0 ? geo.width : surface->current.width;
 	int new_h = geo.height > 0 ? geo.height : surface->current.height;
-	view->width = new_w;
-	view->height = new_h;
-
-	if (view->pin_right) {
-		view->wx = view->pinned_right_wx - (double)new_w - (double)geo.x;
-	}
-	if (view->pin_bottom) {
-		view->wy = view->pinned_bottom_wy - (double)new_h - (double)geo.y;
-	}
-
-	if (view->mapped) {
-		il_outputs_damage_all(view->server);
-	}
+	il_view_apply_resize_commit(view, new_w, new_h, geo.x, geo.y);
 }
 
 static void on_xdg_toplevel_destroy(struct wl_listener *listener, void *data)

@@ -67,11 +67,10 @@ void il_persistence_snapshot_views(struct il_server *server)
 	/* Refresh active mapped views into view_rules without discarding unclaimed rules */
 	struct il_view *v;
 	wl_list_for_each(v, &server->views, link) {
-		if (!v->mapped || !v->xdg_toplevel || !v->xdg_toplevel->app_id ||
-		    v->xdg_toplevel->app_id[0] == '\0') {
+		const char *app_id = il_view_app_id(v);
+		if (!v->mapped || !app_id || app_id[0] == '\0') {
 			continue;
 		}
-		const char *app_id = v->xdg_toplevel->app_id;
 		double wx, wy, ww, wh;
 		il_view_get_world_box(v, &wx, &wy, &ww, &wh);
 
@@ -125,11 +124,10 @@ bool il_persistence_claim_view_size(struct il_server *server, const char *app_id
 
 bool il_persistence_claim_view_pos(struct il_server *server, struct il_view *view)
 {
-	if (!view || !view->xdg_toplevel || !view->xdg_toplevel->app_id ||
-	    view->xdg_toplevel->app_id[0] == '\0') {
+	const char *app_id = il_view_app_id(view);
+	if (!app_id || app_id[0] == '\0') {
 		return false;
 	}
-	const char *app_id = view->xdg_toplevel->app_id;
 	struct il_persistence *p = &server->persistence;
 	for (int i = 0; i < IL_MAX_SAVED_VIEWS; i++) {
 		struct il_saved_view_rule *r = &p->view_rules[i];

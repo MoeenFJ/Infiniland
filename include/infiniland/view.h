@@ -2,6 +2,7 @@
 #define INFINILAND_VIEW_H
 
 #include <stdbool.h>
+#include <time.h>
 #include <wayland-server-core.h>
 #include <wlr/util/box.h>
 
@@ -10,17 +11,21 @@
 #define IL_VIEW_RESIZE_GRIP 28.0
 #define IL_VIEW_CORNER_PX  24.0
 
+struct il_output;
 struct il_server;
+struct wlr_render_pass;
 struct wlr_surface;
 struct wlr_xdg_toplevel;
 struct wlr_xdg_toplevel_decoration_v1;
+struct wlr_xwayland_surface;
 
 /*
- * Modular view kind so XWayland views can be integrated cleanly later without
- * refactoring canvas, input, or rendering code.
+ * Modular view kind supporting both Wayland xdg-shell and XWayland views
+ * uniformly across canvas, input, persistence, and rendering code.
  */
 enum il_view_type {
-	IL_VIEW_XDG,
+	IL_VIEW_XDG = 0,
+	IL_VIEW_XWAYLAND,
 };
 
 enum il_chrome_hit {
@@ -42,6 +47,7 @@ struct il_view {
 
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	struct wlr_xwayland_surface *xwayland_surface;
 
 	/* World-space top-left position and logical size */
 	double wx;
@@ -70,11 +76,40 @@ struct il_view {
 	struct wl_listener request_resize;
 	struct wl_listener request_maximize;
 	struct wl_listener request_fullscreen;
+
+	/* XWayland-specific listeners */
+	struct wl_listener associate;
+	struct wl_listener dissociate;
+	struct wl_listener request_configure;
+	struct wl_listener request_activate;
+	struct wl_listener set_title;
+	struct wl_listener set_class;
 };
 
 void il_xdg_shell_init(struct il_server *server);
+void il_xwayland_init(struct il_server *server);
+void il_xwayland_fini(struct il_server *server);
+
+struct il_view *il_xwayland_or_at(struct il_server *server,
+		double wx, double wy, struct wlr_surface **out_surface,
+		double *out_sx, double *out_sy);
+void il_xwayland_render_or(struct wlr_render_pass *pass, struct il_output *output,
+		int vp_w, int vp_h, const struct timespec *now);
+void il_xwayland_sync_geometry(struct il_view *view);
 
 struct wlr_surface *il_view_surface(const struct il_view *view);
+struct il_view *il_view_from_wlr_surface(struct il_server *server,
+		struct wlr_surface *surface);
+const char *il_view_title(const struct il_view *view);
+const char *il_view_app_id(const struct il_view *view);
+void il_view_send_close(struct il_view *view);
+void il_view_set_size(struct il_view *view, int width, int height);
+void il_view_set_activated(struct il_view *view, bool activated);
+void il_view_place_initial(struct il_view *view);
+void il_view_apply_resize_commit(struct il_view *view,
+		int new_w, int new_h, int geo_x, int geo_y);
+void il_view_clear_focus_refs(struct il_view *view);
+
 void il_view_focus(struct il_view *view);
 /* Activate view and smoothly zoom/pan camera so the full window fits the screen. */
 bool il_view_focus_frame(struct il_view *view);

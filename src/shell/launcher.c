@@ -828,10 +828,10 @@ static bool app_has_open_view(struct il_server *server, const struct il_app_entr
 {
 	struct il_view *v;
 	wl_list_for_each(v, &server->views, link) {
-		if (!v->mapped || !v->xdg_toplevel || !v->xdg_toplevel->app_id) {
+		const char *aid = il_view_app_id(v);
+		if (!v->mapped || !aid || aid[0] == '\0') {
 			continue;
 		}
-		const char *aid = v->xdg_toplevel->app_id;
 		if (strcasecmp(aid, e->desktop_id) == 0 ||
 		    strcasecmp(aid, e->name) == 0 ||
 		    contains_icase(e->desktop_id, aid)) {

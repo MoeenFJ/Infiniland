@@ -109,19 +109,8 @@ static void apply_osk_auto_pan(struct il_server *server)
 	if (!focused) {
 		return;
 	}
-	struct wlr_xdg_toplevel *tl = wlr_xdg_toplevel_try_from_wlr_surface(focused);
-	if (!tl) {
-		return;
-	}
-
-	struct il_view *view = NULL, *it;
-	wl_list_for_each(it, &server->views, link) {
-		if (it->xdg_toplevel == tl && it->mapped) {
-			view = it;
-			break;
-		}
-	}
-	if (!view) {
+	struct il_view *view = il_view_from_wlr_surface(server, focused);
+	if (!view || !view->mapped) {
 		return;
 	}
 
