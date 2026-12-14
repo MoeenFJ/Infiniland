@@ -97,6 +97,18 @@ static void transform_tilt(struct il_server *server, double raw_tx, double raw_t
 	}
 }
 
+static uint32_t remap_stylus_button(uint32_t stylus_btn)
+{
+	switch (stylus_btn) {
+	case BTN_STYLUS:
+		return BTN_STYLUS2;
+	case BTN_STYLUS2:
+		return BTN_STYLUS;
+	default:
+		return stylus_btn;
+	}
+}
+
 static uint32_t pointer_button_for_stylus(uint32_t stylus_btn)
 {
 	switch (stylus_btn) {
@@ -605,18 +617,20 @@ static void on_tablet_button(struct wl_listener *listener, void *data)
 	}
 	server->input.stylus_last_active_msec = ev->time_msec;
 
+	uint32_t mapped_btn = remap_stylus_button(ev->button);
+
 	if (tool->v2_tool->focused_surface) {
 		enum zwp_tablet_pad_v2_button_state st =
 			(ev->state == WLR_BUTTON_PRESSED)
 			? ZWP_TABLET_PAD_V2_BUTTON_STATE_PRESSED
 			: ZWP_TABLET_PAD_V2_BUTTON_STATE_RELEASED;
-		wlr_send_tablet_v2_tablet_tool_button(tool->v2_tool, ev->button, st);
+		wlr_send_tablet_v2_tablet_tool_button(tool->v2_tool, mapped_btn, st);
 		return;
 	}
 
 	if (server->seat->pointer_state.focused_surface) {
 		wlr_seat_pointer_notify_button(server->seat, ev->time_msec,
-				pointer_button_for_stylus(ev->button),
+				pointer_button_for_stylus(mapped_btn),
 				(enum wl_pointer_button_state)ev->state);
 		wlr_seat_pointer_notify_frame(server->seat);
 	}
