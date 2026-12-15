@@ -257,7 +257,9 @@ bool il_server_init(struct il_server *server)
 				execl("/bin/sh", "/bin/sh", "-c",
 						"command -v dbus-update-activation-environment >/dev/null 2>&1 && "
 						"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1; "
-						"systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1",
+						"systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1; "
+						"systemctl --user stop xdg-desktop-portal-wlr >/dev/null 2>&1; "
+						"systemctl --user restart xdg-desktop-portal >/dev/null 2>&1",
 						(void *)NULL);
 				_exit(127);
 			}
