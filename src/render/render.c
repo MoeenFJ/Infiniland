@@ -19,6 +19,7 @@
 #include <math.h>
 #include <pixman.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <wlr/render/pass.h>
 #include <wlr/types/wlr_compositor.h>
@@ -396,7 +397,7 @@ static void compute_minimap_bounds(struct il_server *server, int vp_w, int vp_h,
 
 	struct il_view *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (!view->mapped) {
+		if (!il_view_is_visible(view)) {
 			continue;
 		}
 		double vx, vy, vw, vh;
@@ -578,7 +579,7 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 
 	struct il_view *view;
 	wl_list_for_each_reverse(view, &server->views, link) {
-		if (!view->mapped) {
+		if (!il_view_is_visible(view)) {
 			continue;
 		}
 
@@ -685,9 +686,21 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			.clip = &clip_reg,
 			.now = now,
 		};
-		struct wlr_surface *root_surface = il_view_surface(view);
+		struct wlr_surface *root_surface = view->mapped ? il_view_surface(view) : NULL;
 		if (root_surface) {
 			wlr_surface_for_each_surface(root_surface, render_surface_cb, &ctx);
+		} else if (view->minimized_on_canvas) {
+			struct wlr_render_color min_bg = {0.08f, 0.10f, 0.14f, 0.90f};
+			add_logical_rect(pass, output->wlr_output, sx, sy, sw, sh, min_bg);
+			if (sw > 140.0 && sh > 44.0) {
+				double fpx = fmax(1.5, fmin(3.0, 2.2 * canvas->zoom));
+				const char *hint = "Minimized - tap to resume";
+				double approx_w = (double)strlen(hint) * 6.0 * fpx;
+				double tx = sx + fmax(12.0, (sw - approx_w) * 0.5);
+				double ty = sy + sh * 0.5 - 3.5 * fpx;
+				il_font_draw(pass, output->wlr_output, hint, tx, ty, fpx,
+						sw - 24.0, (struct wlr_render_color){0.74f, 0.80f, 0.90f, 0.92f});
+			}
 		}
 
 		/* Popups (menus/tooltips) render unclipped above the window */
@@ -822,7 +835,7 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
 	struct il_view *view;
 	wl_list_for_each_reverse(view, &server->views, link) {
-		if (!view->mapped) {
+		if (!il_view_is_visible(view)) {
 			continue;
 		}
 		double wx, wy, ww, wh;

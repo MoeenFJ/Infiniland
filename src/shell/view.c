@@ -206,7 +206,7 @@ void il_view_move_snapped(struct il_view *view, double cand_wx, double cand_wy)
 
 	struct il_view *other;
 	wl_list_for_each(other, &server->views, link) {
-		if (other == view || !other->mapped) {
+		if (other == view || !il_view_is_visible(other)) {
 			continue;
 		}
 		double ox, oy, ow, oh;
@@ -264,7 +264,7 @@ void il_view_move_snapped(struct il_view *view, double cand_wx, double cand_wy)
 
 void il_view_focus(struct il_view *view)
 {
-	if (!view || !view->mapped) {
+	if (!il_view_is_visible(view)) {
 		return;
 	}
 	struct il_server *server = view->server;
@@ -272,7 +272,7 @@ void il_view_focus(struct il_view *view)
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	struct wlr_surface *surface = il_view_surface(view);
 
-	if (prev_surface == surface) {
+	if (view->mapped && surface && prev_surface == surface) {
 		/* Still raise to top of stacking list and re-assert activation/X11 focus */
 		wl_list_remove(&view->link);
 		wl_list_insert(&server->views, &view->link);
@@ -293,15 +293,18 @@ void il_view_focus(struct il_view *view)
 
 	il_view_set_activated(view, true);
 
-	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
-	if (kb) {
-		wlr_seat_keyboard_notify_enter(seat, surface,
-				kb->keycodes, kb->num_keycodes, &kb->modifiers);
+	if (view->mapped && surface) {
+		struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
+		if (kb) {
+			wlr_seat_keyboard_notify_enter(seat, surface,
+					kb->keycodes, kb->num_keycodes, &kb->modifiers);
+		} else {
+			wlr_seat_keyboard_notify_enter(seat, surface, NULL, 0, NULL);
+		}
+		il_text_input_focus_surface(server, surface);
 	} else {
-		wlr_seat_keyboard_notify_enter(seat, surface, NULL, 0, NULL);
+		wlr_seat_keyboard_notify_clear_focus(seat);
 	}
-
-	il_text_input_focus_surface(server, surface);
 	il_outputs_damage_all(server);
 }
 
@@ -370,7 +373,7 @@ void il_view_toggle_maximize(struct il_view *view)
 static bool compute_view_fit(const struct il_view *view, int vp_w, int vp_h,
 		double *out_cx, double *out_cy, double *out_zoom)
 {
-	if (!view || !view->mapped || vp_w <= 0 || vp_h <= 0) {
+	if (!il_view_is_visible(view) || vp_w <= 0 || vp_h <= 0) {
 		return false;
 	}
 	double wx, wy, ww, wh;
@@ -389,7 +392,7 @@ static bool compute_view_fit(const struct il_view *view, int vp_w, int vp_h,
 
 bool il_view_focus_frame(struct il_view *view)
 {
-	if (!view || !view->mapped) {
+	if (!il_view_is_visible(view)) {
 		return false;
 	}
 	struct il_server *server = view->server;
@@ -505,7 +508,7 @@ bool il_view_snap_magnetic(struct il_server *server)
 enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 		double wx, double wy)
 {
-	if (!view || !view->mapped) {
+	if (!il_view_is_visible(view)) {
 		return IL_CHROME_NONE;
 	}
 	double vx, vy, vw, vh;
@@ -581,7 +584,7 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 
 	struct il_view *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (!view->mapped) {
+		if (!il_view_is_visible(view)) {
 			continue;
 		}
 		enum il_chrome_hit chrome = il_view_chrome_hit_test(view, wx, wy);
@@ -591,7 +594,7 @@ struct il_view *il_view_hit_test(struct il_server *server, double wx, double wy,
 			return view;
 		}
 
-		if (unfocused) {
+		if (unfocused || !view->mapped) {
 			double vx, vy, vw, vh;
 			il_view_get_world_box(view, &vx, &vy, &vw, &vh);
 			if (wx >= vx && wx <= vx + vw && wy >= vy && wy <= vy + vh) {
@@ -649,7 +652,7 @@ static void place_new_view(struct il_view *view)
 	if (il_view_parent(view) == NULL) {
 		struct il_view *other;
 		wl_list_for_each(other, &server->views, link) {
-			if (other != view && other->mapped) {
+			if (other != view && il_view_is_visible(other)) {
 				count++;
 			}
 		}

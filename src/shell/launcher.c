@@ -833,7 +833,7 @@ static bool app_has_open_view(struct il_server *server, const struct il_app_entr
 	struct il_view *v;
 	wl_list_for_each(v, &server->views, link) {
 		const char *aid = il_view_app_id(v);
-		if (!v->mapped || !aid || aid[0] == '\0') {
+		if (!il_view_is_visible(v) || !aid || aid[0] == '\0') {
 			continue;
 		}
 		if (strcasecmp(aid, e->desktop_id) == 0 ||

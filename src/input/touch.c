@@ -53,7 +53,7 @@ static void cycle_spatial_app(struct il_server *server, int dir)
 	int count = 0;
 	struct il_view *v;
 	wl_list_for_each(v, &server->views, link) {
-		if (!v->mapped || count >= 64) {
+		if (!il_view_is_visible(v) || count >= 64) {
 			continue;
 		}
 		double wx, wy, ww, wh;

@@ -55,6 +55,8 @@ struct il_view {
 	int width;
 	int height;
 	bool mapped;
+	/* Keep minimized XWayland fullscreen/game windows as clickable canvas cards */
+	bool minimized_on_canvas;
 
 	/* Saved pre-maximize world geometry */
 	bool maximized;
@@ -99,6 +101,10 @@ void il_xwayland_sync_geometry(struct il_view *view);
 void il_xwayland_set_activated(struct il_view *view, bool activated);
 
 struct wlr_surface *il_view_surface(const struct il_view *view);
+static inline bool il_view_is_visible(const struct il_view *view)
+{
+	return view && (view->mapped || view->minimized_on_canvas);
+}
 struct il_view *il_view_parent(const struct il_view *view);
 struct il_view *il_view_from_wlr_surface(struct il_server *server,
 		struct wlr_surface *surface);

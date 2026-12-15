@@ -59,10 +59,11 @@ void il_xwayland_set_activated(struct il_view *view, bool activated)
 
 	enum wlr_xwayland_icccm_input_model im =
 		wlr_xwayland_surface_icccm_input_model(xs);
-	wlr_log(WLR_INFO, "XWayland activate=%d win=0x%x title=%s or=%d fs=%d im=%d",
+	wlr_log(WLR_INFO, "XWayland activate=%d win=0x%x title=%s or=%d fs=%d im=%d mapped=%d min=%d",
 			activated ? 1 : 0, xs->window_id,
 			xs->title ? xs->title : "(null)",
-			xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0, (int)im);
+			xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0, (int)im,
+			view->mapped ? 1 : 0, xs->minimized ? 1 : 0);
 
 	xcb_connection_t *conn = view->server->xwayland
 		? wlr_xwayland_get_xwm_connection(view->server->xwayland)
@@ -75,7 +76,7 @@ void il_xwayland_set_activated(struct il_view *view, bool activated)
 		 * and then skips xwm_set_focused_window() inside activate().
 		 */
 		wlr_xwayland_surface_activate(xs, activated);
-		if (activated) {
+		if (activated && view->mapped) {
 			wlr_xwayland_surface_restack(xs, NULL, XCB_STACK_MODE_ABOVE);
 			if (conn && xs->window_id != XCB_WINDOW_NONE) {
 				uint32_t stack_mode = XCB_STACK_MODE_ABOVE;
@@ -100,7 +101,7 @@ void il_xwayland_set_activated(struct il_view *view, bool activated)
 	if (!conn || xs->window_id == XCB_WINDOW_NONE) {
 		return;
 	}
-	if (activated) {
+	if (activated && view->mapped) {
 		uint32_t stack_mode = XCB_STACK_MODE_ABOVE;
 		xcb_configure_window(conn, xs->window_id,
 				XCB_CONFIG_WINDOW_STACK_MODE, &stack_mode);
@@ -425,16 +426,34 @@ static void on_xs_map(struct wl_listener *listener, void *data)
 	struct il_view *view = wl_container_of(listener, view, map);
 	struct wlr_xwayland_surface *xs = view->xwayland_surface;
 	struct wlr_surface *surface = il_view_surface(view);
+	bool restored_minimized = view->minimized_on_canvas;
 
+	view->minimized_on_canvas = false;
 	view->width = xs->width > 0 ? xs->width : (surface ? surface->current.width : 640);
 	view->height = xs->height > 0 ? xs->height : (surface ? surface->current.height : 480);
 	if (view->width <= 0) view->width = 640;
 	if (view->height <= 0) view->height = 480;
 	view->mapped = true;
-	wlr_log(WLR_INFO, "XWayland map win=0x%x title=%s %dx%d or=%d fs=%d",
+	wlr_log(WLR_INFO, "XWayland map win=0x%x title=%s %dx%d or=%d fs=%d restored=%d",
 			xs->window_id, xs->title ? xs->title : "(null)",
 			view->width, view->height,
-			xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0);
+			xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0,
+			restored_minimized ? 1 : 0);
+
+	if (restored_minimized) {
+		/* Preserve the window's infinite-canvas position across minimize/restore. */
+		struct il_output *primary = il_output_primary(view->server);
+		if (primary && surface) {
+			wlr_surface_send_enter(surface, primary->wlr_output);
+			wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
+		}
+		il_xwayland_sync_geometry(view);
+		if (xs->fullscreen) {
+			wlr_xwayland_surface_set_fullscreen(xs, true);
+		}
+		il_view_focus(view);
+		return;
+	}
 
 	apply_initial_xwayland_size(view);
 	il_view_place_initial(view);
@@ -447,7 +466,9 @@ static void on_xs_unmap(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, unmap);
+	struct wlr_xwayland_surface *xs = view->xwayland_surface;
 	view->mapped = false;
+	view->minimized_on_canvas = (xs && xs->minimized);
 	il_view_clear_focus_refs(view);
 }
 
@@ -484,10 +505,12 @@ static void on_xs_dissociate(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, dissociate);
+	struct wlr_xwayland_surface *xs = view->xwayland_surface;
 	if (view->mapped) {
 		view->mapped = false;
 		il_view_clear_focus_refs(view);
 	}
+	view->minimized_on_canvas = (xs && xs->minimized);
 	if (view->map.notify) {
 		wl_list_remove(&view->map.link);
 		wl_list_remove(&view->unmap.link);
@@ -582,14 +605,22 @@ static void on_xs_request_minimize(struct wl_listener *listener, void *data)
 {
 	struct il_view *view = wl_container_of(listener, view, request_minimize);
 	const struct wlr_xwayland_minimize_event *ev = data;
-	if (!view->xwayland_surface) {
+	struct wlr_xwayland_surface *xs = view->xwayland_surface;
+	if (!xs) {
 		return;
 	}
 	wlr_log(WLR_INFO, "XWayland request_minimize=%d win=0x%x",
-			ev->minimize ? 1 : 0, view->xwayland_surface->window_id);
-	/* Keep views un-minimized on the infinite canvas so Wine/games resume on refocus. */
-	wlr_xwayland_surface_set_minimized(view->xwayland_surface, false);
-	if (!ev->minimize && view->mapped) {
+			ev->minimize ? 1 : 0, xs->window_id);
+	/*
+	 * Honor WM_CHANGE_STATE / _NET_WM_STATE_HIDDEN so Wine finishes its
+	 * WM_STATE transition instead of ping-ponging focus, while preserving a
+	 * clickable canvas placeholder card to unminimize on refocus.
+	 */
+	wlr_xwayland_surface_set_minimized(xs, ev->minimize);
+	if (ev->minimize) {
+		view->minimized_on_canvas = true;
+		il_outputs_damage_all(view->server);
+	} else if (il_view_is_visible(view)) {
 		il_view_focus(view);
 	}
 }
@@ -598,7 +629,7 @@ static void on_xs_request_activate(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, request_activate);
-	if (view->mapped) {
+	if (il_view_is_visible(view)) {
 		il_view_focus(view);
 	}
 }
@@ -607,7 +638,7 @@ static void on_xs_meta_changed(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, set_title);
-	if (view->mapped) {
+	if (il_view_is_visible(view)) {
 		il_outputs_damage_all(view->server);
 	}
 }
