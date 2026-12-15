@@ -7,6 +7,7 @@
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/bluetooth_panel.h"
 #include "infiniland/network_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
@@ -401,13 +402,28 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	if (il_network_panel_button_hit_test(server, vp_w, sx, sy)) {
 		il_launcher_close(server);
 		il_power_panel_close(server);
+		il_bluetooth_panel_close(server);
 		il_network_panel_toggle(server);
+		input->touch_mode = IL_TOUCH_IDLE;
+		input->tap_candidate = false;
+		return;
+	}
+	if (il_bluetooth_panel_button_hit_test(server, vp_w, sx, sy)) {
+		il_launcher_close(server);
+		il_power_panel_close(server);
+		il_network_panel_close(server);
+		il_bluetooth_panel_toggle(server);
 		input->touch_mode = IL_TOUCH_IDLE;
 		input->tap_candidate = false;
 		return;
 	}
 	if (server->network_panel.open) {
 		input->touch_mode = IL_TOUCH_NET_PANEL;
+		input->tap_candidate = true;
+		return;
+	}
+	if (server->bluetooth_panel.open) {
+		input->touch_mode = IL_TOUCH_BT_PANEL;
 		input->tap_candidate = true;
 		return;
 	}
@@ -594,6 +610,14 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 		il_network_panel_scroll(server, vp_w, vp_h, slot->cur_sx, dy);
 		return;
 	}
+	case IL_TOUCH_BT_PANEL: {
+		double dy = slot->cur_sy - slot->prev_sy;
+		if (hypot(slot->cur_sx - slot->start_sx, slot->cur_sy - slot->start_sy) > 12.0) {
+			input->tap_candidate = false;
+		}
+		il_bluetooth_panel_scroll(server, dy);
+		return;
+	}
 	case IL_TOUCH_MINIMAP: {
 		double jump_wx, jump_wy;
 		if (il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
@@ -756,6 +780,10 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			int vp_w = 1280, vp_h = 800;
 			il_input_primary_viewport(server, &vp_w, &vp_h);
 			il_network_panel_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
+		} else if (input->touch_mode == IL_TOUCH_BT_PANEL && input->tap_candidate) {
+			int vp_w = 1280, vp_h = 800;
+			il_input_primary_viewport(server, &vp_w, &vp_h);
+			il_bluetooth_panel_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
 		} else if (input->touch_mode == IL_TOUCH_POWER_PANEL && input->tap_candidate) {
 			int vp_w = 1280, vp_h = 800;
 			il_input_primary_viewport(server, &vp_w, &vp_h);

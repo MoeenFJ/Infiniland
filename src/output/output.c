@@ -151,7 +151,13 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
-	if (output->needs_frame || moved || edge_panning || launcher_active) {
+	if (output->wlr_output->needs_frame && !output->needs_frame &&
+	    !moved && !edge_panning && !launcher_active) {
+		wlr_damage_ring_add_whole(&output->damage_ring);
+	}
+
+	if (output->needs_frame || output->wlr_output->needs_frame ||
+	    moved || edge_panning || launcher_active) {
 		output->needs_frame = false;
 		il_render_output(output);
 	}
@@ -171,12 +177,31 @@ static void on_output_request_state(struct wl_listener *listener, void *data)
 	il_output_schedule_frame(output);
 }
 
+static void on_output_damage(struct wl_listener *listener, void *data)
+{
+	struct il_output *output = wl_container_of(listener, output, damage);
+	const struct wlr_output_event_damage *ev = data;
+	wlr_damage_ring_add(&output->damage_ring, ev->damage);
+	output->needs_frame = true;
+	wlr_output_schedule_frame(output->wlr_output);
+}
+
+static void on_output_needs_frame(struct wl_listener *listener, void *data)
+{
+	(void)data;
+	struct il_output *output = wl_container_of(listener, output, wlr_needs_frame);
+	output->needs_frame = true;
+	wlr_output_schedule_frame(output->wlr_output);
+}
+
 static void on_output_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_output *output = wl_container_of(listener, output, destroy);
 	wlr_damage_ring_finish(&output->damage_ring);
 	wl_list_remove(&output->frame.link);
+	wl_list_remove(&output->damage.link);
+	wl_list_remove(&output->wlr_needs_frame.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
@@ -231,6 +256,12 @@ static void on_new_output(struct wl_listener *listener, void *data)
 
 	output->frame.notify = on_output_frame;
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
+
+	output->damage.notify = on_output_damage;
+	wl_signal_add(&wlr_output->events.damage, &output->damage);
+
+	output->wlr_needs_frame.notify = on_output_needs_frame;
+	wl_signal_add(&wlr_output->events.needs_frame, &output->wlr_needs_frame);
 
 	output->request_state.notify = on_output_request_state;
 	wl_signal_add(&wlr_output->events.request_state, &output->request_state);

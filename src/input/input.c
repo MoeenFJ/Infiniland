@@ -1,5 +1,6 @@
 #include "input_internal.h"
 #include "infiniland/input.h"
+#include "infiniland/bluetooth_panel.h"
 #include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
@@ -51,6 +52,7 @@ bool il_input_trigger_hud_action(struct il_server *server, enum il_hud_action ac
 	case IL_HUD_LAUNCHER:
 		il_power_panel_close(server);
 		il_network_panel_close(server);
+		il_bluetooth_panel_close(server);
 		il_launcher_toggle(server);
 		return true;
 	case IL_HUD_HOME:
@@ -71,12 +73,14 @@ bool il_input_trigger_hud_action(struct il_server *server, enum il_hud_action ac
 		il_launcher_close(server);
 		il_power_panel_close(server);
 		il_network_panel_close(server);
+		il_bluetooth_panel_close(server);
 		server->whiteboard.ink_mode = !server->whiteboard.ink_mode;
 		il_outputs_damage_all(server);
 		return true;
 	case IL_HUD_POWER:
 		il_launcher_close(server);
 		il_network_panel_close(server);
+		il_bluetooth_panel_close(server);
 		il_power_panel_toggle(server);
 		return true;
 	default:
@@ -314,12 +318,13 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 			}
 		}
 		if (!handled && (server->launcher.open || server->power_panel.open ||
-		    server->network_panel.open || server->osk.open)) {
+		    server->network_panel.open || server->bluetooth_panel.open || server->osk.open)) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
 					il_launcher_close(server);
 					il_power_panel_close(server);
 					il_network_panel_close(server);
+					il_bluetooth_panel_close(server);
 					il_osk_builtin_close(server);
 					handled = true;
 					break;
@@ -549,7 +554,9 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 		wlr_seat_pointer_notify_enter(server->seat, surface, sub_x, sub_y);
 		wlr_seat_pointer_notify_motion(server->seat, time_msec, sub_x, sub_y);
 	} else {
-		wlr_cursor_set_xcursor(input->cursor, input->cursor_mgr, "default");
+		if (server->seat->pointer_state.focused_surface != NULL) {
+			wlr_cursor_set_xcursor(input->cursor, input->cursor_mgr, "default");
+		}
 		wlr_seat_pointer_clear_focus(server->seat);
 	}
 }
@@ -656,11 +663,24 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	    il_network_panel_button_hit_test(server, vp_w, sx, sy)) {
 		il_launcher_close(server);
 		il_power_panel_close(server);
+		il_bluetooth_panel_close(server);
 		il_network_panel_toggle(server);
+		return;
+	}
+	if (ev->button == BTN_LEFT &&
+	    il_bluetooth_panel_button_hit_test(server, vp_w, sx, sy)) {
+		il_launcher_close(server);
+		il_power_panel_close(server);
+		il_network_panel_close(server);
+		il_bluetooth_panel_toggle(server);
 		return;
 	}
 	if (ev->button == BTN_LEFT && server->network_panel.open &&
 	    il_network_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
+	if (ev->button == BTN_LEFT && server->bluetooth_panel.open &&
+	    il_bluetooth_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
 	if (ev->button == BTN_RIGHT && server->launcher.open &&
@@ -744,6 +764,10 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 
 	if (server->network_panel.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 		il_network_panel_scroll(server, vp_w, vp_h, input->cursor->x, -ev->delta * 2.5);
+		return;
+	}
+	if (server->bluetooth_panel.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		il_bluetooth_panel_scroll(server, -ev->delta * 2.5);
 		return;
 	}
 	if (server->launcher.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
@@ -1091,6 +1115,7 @@ void il_input_init(struct il_server *server)
 	input->cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(input->cursor, server->output_layout);
 	input->cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+	wlr_cursor_set_xcursor(input->cursor, input->cursor_mgr, "default");
 
 	input->cursor_motion.notify = on_cursor_motion;
 	wl_signal_add(&input->cursor->events.motion, &input->cursor_motion);

@@ -25,6 +25,8 @@ struct il_output {
 	struct timespec last_frame;
 
 	struct wl_listener frame;
+	struct wl_listener damage;
+	struct wl_listener wlr_needs_frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
 };

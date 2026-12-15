@@ -48,9 +48,11 @@ A lightweight, touch-first Wayland compositor built in C11 on **`wlroots 0.20`**
   - Top bar: CPU usage %, RAM usage, centered date/weekday/time clock, and Battery % with live charge/discharge wattage (`+W` / `-W` from `/sys/class/power_supply`).
   - Top-right quick sliders: interactive touch/pointer/stylus **Volume** (`wpctl`) and **Backlight Brightness** (`systemd-logind` `SetBrightness` D-Bus + sysfs fallback) sliders with speaker mute toggle.
   - **Physical Hardware Keys:** Intercepts hardware `KEY_POWER` (suspend via `logind` with `handle-power-key` inhibit) plus `KEY_VOLUMEUP`, `KEY_VOLUMEDOWN`, `KEY_MUTE`, `KEY_BRIGHTNESSUP`, `KEY_BRIGHTNESSDOWN` with key-repeat and timed top OSD pill (`render_osd_hud`).
-- **Async Network & VPN Manager (`src/shell/network_panel.c`):**
-  - Non-blocking `nmcli` + `tailscale` worker wired into the Wayland event loop via pipes (`wl_event_loop_add_fd`).
-  - Wi-Fi radio toggle, scan, saved/open one-tap connect/disconnect, inline passphrase prompt driven by the built-in OSK or hardware keyboard, plus NetworkManager VPN/WireGuard (`vpn`, `wireguard`) and `Tailscale` toggles.
+- **Async Network, VPN & Bluetooth Panels (`src/shell/network_panel.c`, `src/shell/bluetooth_panel.c`):**
+  - Non-blocking `nmcli` + `tailscale` worker wired into the Wayland event loop via pipes (`wl_event_loop_add_fd`), supporting Wi-Fi radio toggle, scan, saved/open one-tap connect/disconnect, inline passphrase prompt driven by the built-in OSK or hardware keyboard, plus NetworkManager VPN/WireGuard and `Tailscale` toggles.
+  - Non-blocking Bluetooth panel (`busctl` over `org.bluez`) with adapter power toggle, nearby device discovery scan, one-tap pair/trust/connect/disconnect, and forget/remove actions.
+- **PipeWire Screen Recording & Portals (`src/core/server.c`, `packaging/arch/infiniland-portals.conf`):**
+  - Exposes `wlr_screencopy_v1`, `wlr_export_dmabuf_v1`, `ext_image_copy_capture_v1`, and `ext_output_image_capture_source_v1` along with software cursor compositing (`wlr_output_add_software_cursors_to_render_pass`) and `xdg-desktop-portal-wlr` integration for OBS Studio, `wf-recorder`, and `grim`.
 - **Built-In On-Screen Keyboard (`src/input/osk.c`, `src/input/text_input.c`):**
   - Integrated touch keyboard with terminal navigation keys, symbols view, `text-input-v3` / `input-method-v2` visibility relay, smart canvas auto-pan to keep active windows above the keyboard, and bottom-edge swipe-up toggle.
 - **Session & Power Panel (`src/shell/power_panel.c`):**
@@ -91,14 +93,12 @@ src/
   main.c               CLI entrypoint (-s startup cmd, -d debug, -v version) and restart execvp
   core/                Server lifecycle, persistence, system stats/power/audio/backlight
   canvas/              Infinite camera math, bookmarks/Islands, vector whiteboard strokes
-  shell/               XDG views, XWayland, layer-shell, app launcher/dock, network & power panels
+  shell/               XDG views, XWayland, layer-shell, app launcher/dock, network/BT/power panels
   output/              Output setup, auto-orientation/1.5x scaling, damage-ring frame loop
   render/              wlroots render-pass compositor pipeline, HUD widgets, bitmap font
   input/               Keyboard, pointer, DnD, multi-touch gestures, stylus tablet-v2, built-in OSK
 protocols/             Wayland protocol XML definitions (wlr-layer-shell-unstable-v1)
-cross/                 Meson cross-compilation configuration template for aarch64
-packaging/arch/        Arch Linux PKGBUILD and Wayland session desktop file
-scripts/               Sysroot sync (prepare-sysroot.sh) and aarch64 package builder
+packaging/arch/        Arch Linux PKGBUILD, portal config, and Wayland session desktop file
 tests/                 Unit tests for canvas math, Islands, focus/unfocused logic, and ink strokes
 ```
 
@@ -107,22 +107,16 @@ tests/                 Unit tests for canvas math, Islands, focus/unfocused logi
 ## Dependencies & Building
 
 ### Runtime Dependencies (see `packaging/arch/PKGBUILD`)
-`wlroots0.20`, `wayland`, `libinput`, `libxkbcommon`, `pixman`, `libdrm`, `systemd-libs`, `cairo`, `librsvg`, `xorg-xwayland` (plus optional CLI integrations: `networkmanager` (`nmcli`), `wireplumber` (`wpctl`), `tailscale`, `foot`).
+`wlroots0.20`, `wayland`, `libinput`, `libxkbcommon`, `pixman`, `libdrm`, `mesa`, `seatd`, `systemd-libs`, `cairo`, `librsvg`, `xorg-xwayland`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `pipewire`, `wireplumber` (plus optional CLI integrations: `networkmanager` (`nmcli`), `bluez`, `tailscale`, `foot`).
 
-### Native Build & Tests
+### Native Build, Package & Tests
 ```bash
 meson setup build
 meson compile -C build
 meson test -C build --print-errorlogs
-```
 
-### Cross-Compiling an `aarch64` Arch Linux ARM Package
-```bash
-# 1. Populate local .sysroot-aarch64 from the target device (defaults to moeen@weiss.local)
-./scripts/prepare-sysroot.sh
-
-# 2. Cross-compile and produce packaging/arch/infiniland-*.pkg.tar.zst
-./scripts/build-aarch64-pkg.sh
+# Or build an Arch Linux package natively:
+cd packaging/arch && makepkg -si
 ```
 
 ---

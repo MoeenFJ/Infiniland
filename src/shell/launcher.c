@@ -850,7 +850,8 @@ bool il_launcher_dock_handle_tap(struct il_server *server, int vp_w, int vp_h,
 {
 	if (!il_server_hud_visible(server) || server->osk.open ||
 	    server->launcher.open || server->power_panel.open ||
-	    server->network_panel.open || server->whiteboard.ink_mode) {
+	    server->network_panel.open || server->bluetooth_panel.open ||
+	    server->whiteboard.ink_mode) {
 		return false;
 	}
 	struct il_app_entry *entries[IL_LAUNCHER_MAX_PINNED];
@@ -882,7 +883,7 @@ void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *out
 	struct il_server *server = output->server;
 	if (server->osk.open || server->launcher.open ||
 	    server->power_panel.open || server->network_panel.open ||
-	    server->whiteboard.ink_mode) {
+	    server->bluetooth_panel.open || server->whiteboard.ink_mode) {
 		return;
 	}
 	struct il_app_entry *entries[IL_LAUNCHER_MAX_PINNED];

@@ -7,6 +7,7 @@
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/bluetooth_panel.h"
 #include "infiniland/network_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
@@ -35,6 +36,7 @@ enum il_stylus_mode {
 	IL_STYLUS_OSK,        /* Pen tap on built-in OSK */
 	IL_STYLUS_LAUNCHER_SCROLL,
 	IL_STYLUS_NET_SCROLL,
+	IL_STYLUS_BT_SCROLL,
 	IL_STYLUS_MINIMAP,
 	IL_STYLUS_SLIDER,
 	IL_STYLUS_VIEW_MOVE,
@@ -307,6 +309,14 @@ static void finish_tip_down_state(struct il_tablet *tablet, struct il_tablet_too
 					input->stylus_sx, input->stylus_sy);
 		}
 		break;
+	case IL_STYLUS_BT_SCROLL:
+		if (tool->tap_candidate) {
+			int vp_w = 1280, vp_h = 800;
+			il_input_primary_viewport(server, &vp_w, &vp_h);
+			il_bluetooth_panel_handle_tap(server, vp_w, vp_h,
+					input->stylus_sx, input->stylus_sy);
+		}
+		break;
 	case IL_STYLUS_SLIDER: {
 		int vp_w = 1280, vp_h = 800;
 		il_input_primary_viewport(server, &vp_w, &vp_h);
@@ -432,6 +442,13 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 			tool->tap_candidate = false;
 		}
 		il_network_panel_scroll(server, vp_w, vp_h, sx, sy - tool->prev_sy);
+		full_damage = true;
+		break;
+	case IL_STYLUS_BT_SCROLL:
+		if (hypot(sx - tool->start_sx, sy - tool->start_sy) > 10.0) {
+			tool->tap_candidate = false;
+		}
+		il_bluetooth_panel_scroll(server, sy - tool->prev_sy);
 		full_damage = true;
 		break;
 	case IL_STYLUS_SLIDER:
@@ -590,12 +607,26 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	if (il_network_panel_button_hit_test(server, vp_w, sx, sy)) {
 		il_launcher_close(server);
 		il_power_panel_close(server);
+		il_bluetooth_panel_close(server);
 		il_network_panel_toggle(server);
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
+	if (il_bluetooth_panel_button_hit_test(server, vp_w, sx, sy)) {
+		il_launcher_close(server);
+		il_power_panel_close(server);
+		il_network_panel_close(server);
+		il_bluetooth_panel_toggle(server);
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
 	if (server->network_panel.open) {
 		tool->mode = IL_STYLUS_NET_SCROLL;
+		tool->tap_candidate = true;
+		return;
+	}
+	if (server->bluetooth_panel.open) {
+		tool->mode = IL_STYLUS_BT_SCROLL;
 		tool->tap_candidate = true;
 		return;
 	}

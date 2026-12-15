@@ -5,7 +5,9 @@
 *.so
 *.so.*
 
-# Cross-compile sysroot and Arch package artifacts
+# Local cross-compile sysroot/scripts and Arch package artifacts
+/cross/
+/scripts/
 /.sysroot-aarch64/
 /packaging/arch/src/
 /packaging/arch/pkg/

@@ -3,7 +3,7 @@
 ## Completed
 - [x] Core Wayland compositor (`wlroots 0.20`, `xdg-shell`, `wlr-layer-shell-v1`, `virtual-keyboard-v1`)
 - [x] 64-bit infinite 2D canvas with adaptive grid, pinch-to-zoom, 1-finger pan + inertia, and minimap HUD
-- [x] `aarch64` cross-compilation pipeline and Arch Linux `PKGBUILD`
+- [x] Arch Linux `PKGBUILD` & portal packaging
 - [x] Auto HiDPI scaling (`1.5x` GNOME-style DPI zoom on high-DPI panels), default landscape orientation for portrait panels, and HUD rotate button
 
 ## In Progress (Current Milestone)

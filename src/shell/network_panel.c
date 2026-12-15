@@ -1,4 +1,5 @@
 #include "infiniland/network_panel.h"
+#include "infiniland/bluetooth_panel.h"
 #include "infiniland/font.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
@@ -36,6 +37,7 @@ static bool hud_button_visible(const struct il_server *server, int vp_w)
 	       !server->whiteboard.ink_mode &&
 	       !server->launcher.open &&
 	       !server->power_panel.open &&
+	       !server->bluetooth_panel.open &&
 	       vp_w >= 460;
 }
 
@@ -423,6 +425,7 @@ void il_network_panel_toggle(struct il_server *server)
 	p->password_len = 0;
 	p->password[0] = '\0';
 	if (p->open) {
+		il_bluetooth_panel_close(server);
 		il_network_panel_refresh(server, true);
 	}
 	il_outputs_damage_all(server);

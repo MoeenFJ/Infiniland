@@ -1,4 +1,5 @@
 #include "infiniland/render.h"
+#include "infiniland/bluetooth_panel.h"
 #include "infiniland/canvas.h"
 #include "infiniland/font.h"
 #include "infiniland/input.h"
@@ -174,6 +175,7 @@ static bool controls_visible(const struct il_server *server, int vp_w)
 	       !server->launcher.open &&
 	       !server->power_panel.open &&
 	       !server->network_panel.open &&
+	       !server->bluetooth_panel.open &&
 	       vp_w >= 460;
 }
 
@@ -1250,7 +1252,7 @@ bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx,
 {
 	if (!il_server_hud_visible(server) || server->whiteboard.ink_mode ||
 	    server->launcher.open || server->power_panel.open ||
-	    server->network_panel.open || vp_w < 320) {
+	    server->network_panel.open || server->bluetooth_panel.open || vp_w < 320) {
 		return false;
 	}
 	const double py = 44.0, ph = 24.0;
@@ -1304,7 +1306,8 @@ static void render_islands_bar(struct wlr_render_pass *pass,
 {
 	struct il_server *server = output->server;
 	if (server->whiteboard.ink_mode || server->launcher.open ||
-	    server->power_panel.open || server->network_panel.open || vp_w < 320) {
+	    server->power_panel.open || server->network_panel.open ||
+	    server->bluetooth_panel.open || vp_w < 320) {
 		return;
 	}
 	const double py = 44.0, ph = 24.0;
@@ -1532,6 +1535,7 @@ void il_render_output(struct il_output *output)
 		render_battery_hud(pass, output, vp_w);
 		render_controls_hud(pass, output, vp_w, vp_h);
 		il_network_panel_render_hud_button(pass, output, vp_w);
+		il_bluetooth_panel_render_hud_button(pass, output, vp_w);
 		render_islands_bar(pass, output, vp_w);
 		render_ink_toolbar(pass, output, vp_w);
 	}
@@ -1539,6 +1543,7 @@ void il_render_output(struct il_output *output)
 	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
 	il_network_panel_render(pass, output, vp_w, vp_h);
+	il_bluetooth_panel_render(pass, output, vp_w, vp_h);
 	il_osk_render(pass, output, vp_w, vp_h);
 	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 	render_osd_hud(pass, output, vp_w);
@@ -1578,6 +1583,7 @@ void il_render_output(struct il_output *output)
 	}
 
 	g_render_clip = NULL;
+	wlr_output_add_software_cursors_to_render_pass(wlr_output, pass, &frame_damage);
 	wlr_render_pass_submit(pass);
 	wlr_output_state_set_damage(&state, &output->damage_ring.current);
 	wlr_output_commit_state(wlr_output, &state);

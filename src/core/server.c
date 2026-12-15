@@ -1,4 +1,5 @@
 #include "infiniland/server.h"
+#include "infiniland/bluetooth_panel.h"
 #include "infiniland/canvas.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
@@ -14,6 +15,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
@@ -22,6 +24,9 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_export_dmabuf_v1.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
@@ -29,6 +34,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -184,6 +190,10 @@ bool il_server_init(struct il_server *server)
 
 	server->output_layout = wlr_output_layout_create(server->wl_display);
 	wlr_xdg_output_manager_v1_create(server->wl_display, server->output_layout);
+	wlr_screencopy_manager_v1_create(server->wl_display);
+	wlr_export_dmabuf_manager_v1_create(server->wl_display);
+	wlr_ext_image_copy_capture_manager_v1_create(server->wl_display, 1);
+	wlr_ext_output_image_capture_source_manager_v1_create(server->wl_display, 1);
 
 	wl_list_init(&server->outputs);
 	wl_list_init(&server->views);
@@ -193,6 +203,7 @@ bool il_server_init(struct il_server *server)
 	il_launcher_init(&server->launcher);
 	il_persistence_load(server);
 	il_osk_init(&server->osk);
+	il_bluetooth_panel_init(&server->bluetooth_panel, server);
 	il_network_panel_init(&server->network_panel, server);
 	il_power_panel_init(&server->power_panel, server);
 	il_system_init(server);
@@ -234,10 +245,27 @@ bool il_server_init(struct il_server *server)
 	}
 
 	setenv("WAYLAND_DISPLAY", server->socket, true);
+	setenv("XDG_CURRENT_DESKTOP", "Infiniland", false);
 	/* Prefer server-side Infiniland chrome over duplicate GNOME/Qt CSD titlebars */
 	setenv("GTK_CSD", "0", false);
 	setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", false);
 	setenv("MOZ_GTK_TITLEBAR_DECORATION", "none", false);
+	{
+		pid_t p = fork();
+		if (p == 0) {
+			if (fork() == 0) {
+				execl("/bin/sh", "/bin/sh", "-c",
+						"command -v dbus-update-activation-environment >/dev/null 2>&1 && "
+						"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1; "
+						"systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1",
+						(void *)NULL);
+				_exit(127);
+			}
+			_exit(0);
+		} else if (p > 0) {
+			waitpid(p, NULL, 0);
+		}
+	}
 	wlr_log(WLR_INFO, "Infiniland running on WAYLAND_DISPLAY=%s", server->socket);
 	server->running = true;
 	return true;
@@ -263,6 +291,7 @@ void il_server_fini(struct il_server *server)
 	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
 	il_system_fini(server);
+	il_bluetooth_panel_fini(&server->bluetooth_panel);
 	il_network_panel_fini(&server->network_panel);
 	il_power_panel_fini(&server->power_panel);
 	il_xwayland_fini(server);

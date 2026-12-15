@@ -407,7 +407,7 @@ bool il_view_snap_magnetic(struct il_server *server)
 {
 	if (!server || server->canvas.locked ||
 	    server->launcher.open || server->power_panel.open ||
-	    server->network_panel.open) {
+	    server->network_panel.open || server->bluetooth_panel.open) {
 		return false;
 	}
 	struct il_output *output = il_output_primary(server);
