@@ -68,7 +68,7 @@ void il_persistence_snapshot_views(struct il_server *server)
 	struct il_view *v;
 	wl_list_for_each(v, &server->views, link) {
 		const char *app_id = il_view_app_id(v);
-		if (!v->mapped || !app_id || app_id[0] == '\0') {
+		if (!v->mapped || !app_id || app_id[0] == '\0' || il_view_parent(v) != NULL) {
 			continue;
 		}
 		double wx, wy, ww, wh;

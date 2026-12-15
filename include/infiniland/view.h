@@ -98,6 +98,7 @@ void il_xwayland_render_or(struct wlr_render_pass *pass, struct il_output *outpu
 void il_xwayland_sync_geometry(struct il_view *view);
 
 struct wlr_surface *il_view_surface(const struct il_view *view);
+struct il_view *il_view_parent(const struct il_view *view);
 struct il_view *il_view_from_wlr_surface(struct il_server *server,
 		struct wlr_surface *surface);
 const char *il_view_title(const struct il_view *view);

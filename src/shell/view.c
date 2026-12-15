@@ -34,6 +34,28 @@ struct wlr_surface *il_view_surface(const struct il_view *view)
 	return view->xdg_toplevel->base->surface;
 }
 
+struct il_view *il_view_parent(const struct il_view *view)
+{
+	if (!view || !view->server) {
+		return NULL;
+	}
+	if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->parent &&
+	    view->xdg_toplevel->parent->base) {
+		return view->xdg_toplevel->parent->base->data;
+	}
+	if (view->type == IL_VIEW_XWAYLAND && view->xwayland_surface &&
+	    view->xwayland_surface->parent) {
+		struct il_view *v;
+		wl_list_for_each(v, &view->server->views, link) {
+			if (v->type == IL_VIEW_XWAYLAND &&
+			    v->xwayland_surface == view->xwayland_surface->parent) {
+				return v;
+			}
+		}
+	}
+	return NULL;
+}
+
 const char *il_view_title(const struct il_view *view)
 {
 	if (!view) {
@@ -625,6 +647,25 @@ struct il_view *il_view_at(struct il_server *server, double wx, double wy,
 static void place_new_view(struct il_view *view)
 {
 	struct il_server *server = view->server;
+	struct il_view *parent = il_view_parent(view);
+	if (parent && parent->mapped) {
+		double px, py, pw, ph;
+		il_view_get_world_box(parent, &px, &py, &pw, &ph);
+		double vw = (double)(view->width > 0 ? view->width : 480);
+		double vh = (double)(view->height > 0 ? view->height : 320);
+		int vgeo_x = 0, vgeo_y = 0;
+		if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->base) {
+			struct wlr_box geo = view->xdg_toplevel->base->geometry;
+			vgeo_x = geo.x;
+			vgeo_y = geo.y;
+			if (geo.width > 0) vw = (double)geo.width;
+			if (geo.height > 0) vh = (double)geo.height;
+		}
+		view->wx = px + (pw - vw) * 0.5 - (double)vgeo_x;
+		view->wy = py + (ph - vh) * 0.5 - (double)vgeo_y;
+		return;
+	}
+
 	if (il_persistence_claim_view_pos(server, view)) {
 		return;
 	}
@@ -994,6 +1035,31 @@ static void on_popup_commit(struct wl_listener *listener, void *data)
 	(void)data;
 	struct il_popup *popup = wl_container_of(listener, popup, commit);
 	if (popup->xdg_popup->base->initial_commit) {
+		struct wlr_xdg_surface *root = popup->xdg_popup->base;
+		while (root && root->role == WLR_XDG_SURFACE_ROLE_POPUP && root->popup) {
+			struct wlr_surface *p = root->popup->parent;
+			root = p ? wlr_xdg_surface_try_from_wlr_surface(p) : NULL;
+		}
+		struct il_view *owner = (root && root->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL)
+			? root->data
+			: NULL;
+		struct il_output *primary = il_output_primary(popup->server);
+		if (owner && primary) {
+			int vp_w = 0, vp_h = 0;
+			il_output_logical_size(primary, &vp_w, &vp_h);
+			double x0, y0, x1, y1;
+			il_canvas_screen_to_world(&popup->server->canvas, vp_w, vp_h,
+					0.0, 0.0, &x0, &y0);
+			il_canvas_screen_to_world(&popup->server->canvas, vp_w, vp_h,
+					(double)vp_w, (double)vp_h, &x1, &y1);
+			struct wlr_box toplevel_box = {
+				.x = (int)floor(x0 - owner->wx),
+				.y = (int)floor(y0 - owner->wy),
+				.width = (int)ceil(x1 - x0),
+				.height = (int)ceil(y1 - y0),
+			};
+			wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &toplevel_box);
+		}
 		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
 	} else {
 		il_outputs_damage_all(popup->server);
