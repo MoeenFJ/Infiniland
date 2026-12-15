@@ -27,7 +27,6 @@
 #include <wlr/types/wlr_export_dmabuf_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_input_method_v2.h>
-#include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
@@ -146,6 +145,10 @@ static void on_xdg_activation_request_activate(struct wl_listener *listener, voi
 
 bool il_server_init(struct il_server *server)
 {
+	/* Disable vendor EGL DMA-BUF modifiers (e.g. QCOM UBWC) so PipeWire screencast
+	 * negotiates linear/compatible DMA-BUFs on Adreno/Freedreno. */
+	setenv("WLR_EGL_NO_MODIFIERS", "1", false);
+
 	server->wl_display = wl_display_create();
 	if (!server->wl_display) {
 		wlr_log(WLR_ERROR, "Failed to create wl_display");
@@ -181,10 +184,6 @@ bool il_server_init(struct il_server *server)
 	wlr_viewporter_create(server->wl_display);
 	wlr_single_pixel_buffer_manager_v1_create(server->wl_display);
 	server->fractional_scale_mgr = wlr_fractional_scale_manager_v1_create(server->wl_display, 1);
-
-	if (wlr_renderer_get_texture_formats(server->renderer, WLR_BUFFER_CAP_DMABUF)) {
-		wlr_linux_dmabuf_v1_create_with_renderer(server->wl_display, 4, server->renderer);
-	}
 
 	server->output_layout = wlr_output_layout_create(server->wl_display);
 	wlr_xdg_output_manager_v1_create(server->wl_display, server->output_layout);
