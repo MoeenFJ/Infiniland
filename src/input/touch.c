@@ -524,12 +524,12 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 			il_input_begin_view_resize(input, view, hit, wx, wy);
 			return;
 		}
-		if (surface) {
-			input->touch_mode = IL_TOUCH_CLIENT;
-			wlr_seat_touch_notify_down(server->seat, surface, ev->time_msec,
-					ev->touch_id, sub_x, sub_y);
-			return;
-		}
+	}
+	if (surface) {
+		input->touch_mode = IL_TOUCH_CLIENT;
+		wlr_seat_touch_notify_down(server->seat, surface, ev->time_msec,
+				ev->touch_id, sub_x, sub_y);
+		return;
 	}
 
 	/* Empty canvas: single-finger pan + double-tap reset candidate */

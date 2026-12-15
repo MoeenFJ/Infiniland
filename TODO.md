@@ -44,3 +44,5 @@
   - Configurable gestures and `~/.config/infiniland/` settings + autostart
 - [ ] **XWayland Support**
   - Plug `IL_VIEW_XWAYLAND` into the `il_view` abstraction for legacy X11 apps
+- [ ] **PipeWire Screen Recording (OBS continuous frames)**
+  - `xdg-desktop-portal-wlr` + `wlr_screencopy` captures frame #1 (and `ext_image_copy_capture_v1` re-arms frames), finish continuous multi-frame live streaming in OBS Studio on Adreno/Freedreno SM8250

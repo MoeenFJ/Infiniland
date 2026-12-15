@@ -49,17 +49,81 @@ void il_xwayland_sync_geometry(struct il_view *view)
 
 /* ---------------- Override-redirect popups / menus / tooltips ---------------- */
 
+static struct il_view *manage_xwayland_surface(struct il_server *server,
+		struct wlr_xwayland_surface *xs, bool map_immediately);
+
+static bool is_popup_or_type(const struct wlr_xwayland_surface *xs)
+{
+	static const enum wlr_xwayland_net_wm_window_type popup_types[] = {
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DOCK,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_MENU,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NOTIFICATION,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO,
+		WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND,
+	};
+	for (size_t i = 0; i < sizeof(popup_types) / sizeof(popup_types[0]); i++) {
+		if (wlr_xwayland_surface_has_window_type(xs, popup_types[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool should_promote_or_to_view(const struct wlr_xwayland_surface *xs, int w, int h)
+{
+	if (!xs || xs->parent != NULL || is_popup_or_type(xs)) {
+		return false;
+	}
+	if (xs->fullscreen ||
+	    wlr_xwayland_surface_has_window_type(xs, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NORMAL)) {
+		return true;
+	}
+	return (w >= 600 && h >= 400);
+}
+
+static void on_or_dissociate(struct wl_listener *listener, void *data);
+
+static void destroy_or_wrapper(struct il_xwayland_or *orv)
+{
+	if (orv->associated) {
+		on_or_dissociate(&orv->dissociate, NULL);
+	}
+	wl_list_remove(&orv->associate.link);
+	wl_list_remove(&orv->dissociate.link);
+	wl_list_remove(&orv->destroy.link);
+	wl_list_remove(&orv->link);
+	il_outputs_damage_all(orv->server);
+	free(orv);
+}
+
 static void on_or_map(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_xwayland_or *orv = wl_container_of(listener, orv, map);
+	struct wlr_xwayland_surface *xs = orv->xs;
+	struct wlr_surface *surface = xs ? xs->surface : NULL;
+	int w = xs->width > 0 ? xs->width : (surface ? surface->current.width : 0);
+	int h = xs->height > 0 ? xs->height : (surface ? surface->current.height : 0);
+
+	if (should_promote_or_to_view(xs, w, h)) {
+		struct il_server *server = orv->server;
+		destroy_or_wrapper(orv);
+		manage_xwayland_surface(server, xs, true);
+		return;
+	}
+
 	orv->mapped = true;
 	wl_list_remove(&orv->link);
 	wl_list_insert(&orv->server->xwayland_or_views, &orv->link);
 
 	struct il_output *primary = il_output_primary(orv->server);
-	if (primary && orv->xs->surface) {
-		wlr_surface_send_enter(orv->xs->surface, primary->wlr_output);
+	if (primary && surface) {
+		wlr_surface_send_enter(surface, primary->wlr_output);
 	}
 	il_outputs_damage_all(orv->server);
 }
@@ -116,32 +180,33 @@ static void on_or_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_xwayland_or *orv = wl_container_of(listener, orv, destroy);
-	if (orv->associated) {
-		on_or_dissociate(&orv->dissociate, NULL);
-	}
-	wl_list_remove(&orv->associate.link);
-	wl_list_remove(&orv->dissociate.link);
-	wl_list_remove(&orv->destroy.link);
-	wl_list_remove(&orv->link);
-	il_outputs_damage_all(orv->server);
-	free(orv);
+	destroy_or_wrapper(orv);
 }
 
 static struct il_view *find_or_owner(struct il_server *server,
 		const struct wlr_xwayland_surface *or_xs)
 {
-	struct il_view *fallback = NULL;
+	if (!or_xs) {
+		return NULL;
+	}
 	struct il_view *v;
-	wl_list_for_each(v, &server->views, link) {
-		if (v->type != IL_VIEW_XWAYLAND || !v->mapped) {
-			continue;
-		}
-		if (!fallback) fallback = v;
-		if (or_xs && or_xs->parent && v->xwayland_surface == or_xs->parent) {
-			return v;
+	if (or_xs->parent) {
+		wl_list_for_each(v, &server->views, link) {
+			if (v->type == IL_VIEW_XWAYLAND && v->mapped &&
+			    v->xwayland_surface == or_xs->parent) {
+				return v;
+			}
 		}
 	}
-	return fallback;
+	if (or_xs->pid > 0) {
+		wl_list_for_each(v, &server->views, link) {
+			if (v->type == IL_VIEW_XWAYLAND && v->mapped &&
+			    v->xwayland_surface && v->xwayland_surface->pid == or_xs->pid) {
+				return v;
+			}
+		}
+	}
+	return NULL;
 }
 
 static void or_world_origin(struct il_server *server,
@@ -152,8 +217,13 @@ static void or_world_origin(struct il_server *server,
 		*out_wx = owner->wx + (double)(orv->xs->x - owner->xwayland_surface->x);
 		*out_wy = owner->wy + (double)(orv->xs->y - owner->xwayland_surface->y);
 	} else {
-		*out_wx = (double)orv->xs->x;
-		*out_wy = (double)orv->xs->y;
+		int vp_w = 1280, vp_h = 800;
+		struct il_output *primary = il_output_primary(server);
+		if (primary) {
+			il_output_logical_size(primary, &vp_w, &vp_h);
+		}
+		*out_wx = server->canvas.cam_x - (double)vp_w * 0.5 + (double)orv->xs->x;
+		*out_wy = server->canvas.cam_y - (double)vp_h * 0.5 + (double)orv->xs->y;
 	}
 }
 
@@ -249,7 +319,7 @@ void il_xwayland_render_or(struct wlr_render_pass *pass, struct il_output *outpu
 static void apply_initial_xwayland_size(struct il_view *view)
 {
 	struct wlr_xwayland_surface *xs = view->xwayland_surface;
-	if (!xs || xs->parent != NULL || xs->modal) {
+	if (!xs || xs->parent != NULL || xs->modal || xs->override_redirect || xs->fullscreen) {
 		return;
 	}
 	if (xs->size_hints) {
@@ -484,35 +554,12 @@ static void on_xs_destroy(struct wl_listener *listener, void *data)
 	free(view);
 }
 
-static void on_xwayland_new_surface(struct wl_listener *listener, void *data)
+static struct il_view *manage_xwayland_surface(struct il_server *server,
+		struct wlr_xwayland_surface *xs, bool map_immediately)
 {
-	struct il_server *server = wl_container_of(listener, server, xwayland_new_surface);
-	struct wlr_xwayland_surface *xs = data;
-
-	if (xs->override_redirect) {
-		struct il_xwayland_or *orv = calloc(1, sizeof(*orv));
-		if (!orv) {
-			return;
-		}
-		orv->server = server;
-		orv->xs = xs;
-		wl_list_insert(&server->xwayland_or_views, &orv->link);
-
-		orv->associate.notify = on_or_associate;
-		wl_signal_add(&xs->events.associate, &orv->associate);
-		orv->dissociate.notify = on_or_dissociate;
-		wl_signal_add(&xs->events.dissociate, &orv->dissociate);
-		orv->destroy.notify = on_or_destroy;
-		wl_signal_add(&xs->events.destroy, &orv->destroy);
-		if (xs->surface) {
-			on_or_associate(&orv->associate, NULL);
-		}
-		return;
-	}
-
 	struct il_view *view = calloc(1, sizeof(*view));
 	if (!view) {
-		return;
+		return NULL;
 	}
 	view->server = server;
 	view->type = IL_VIEW_XWAYLAND;
@@ -546,7 +593,40 @@ static void on_xwayland_new_surface(struct wl_listener *listener, void *data)
 
 	if (xs->surface) {
 		on_xs_associate(&view->associate, NULL);
+		if (map_immediately) {
+			on_xs_map(&view->map, NULL);
+		}
 	}
+	return view;
+}
+
+static void on_xwayland_new_surface(struct wl_listener *listener, void *data)
+{
+	struct il_server *server = wl_container_of(listener, server, xwayland_new_surface);
+	struct wlr_xwayland_surface *xs = data;
+
+	if (xs->override_redirect) {
+		struct il_xwayland_or *orv = calloc(1, sizeof(*orv));
+		if (!orv) {
+			return;
+		}
+		orv->server = server;
+		orv->xs = xs;
+		wl_list_insert(&server->xwayland_or_views, &orv->link);
+
+		orv->associate.notify = on_or_associate;
+		wl_signal_add(&xs->events.associate, &orv->associate);
+		orv->dissociate.notify = on_or_dissociate;
+		wl_signal_add(&xs->events.dissociate, &orv->dissociate);
+		orv->destroy.notify = on_or_destroy;
+		wl_signal_add(&xs->events.destroy, &orv->destroy);
+		if (xs->surface) {
+			on_or_associate(&orv->associate, NULL);
+		}
+		return;
+	}
+
+	manage_xwayland_surface(server, xs, false);
 }
 
 static void on_xwayland_ready(struct wl_listener *listener, void *data)
