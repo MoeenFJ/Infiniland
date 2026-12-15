@@ -3,16 +3,13 @@
 #include "infiniland/launcher.h"
 #include "infiniland/notes.h"
 #include "infiniland/server.h"
-#include "infiniland/view.h"
 
 #include <errno.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 
 static bool get_state_path(char *buf, size_t sz, bool create_dir)
@@ -61,87 +58,6 @@ void il_persistence_mark_dirty(struct il_server *server)
 	server->persistence.dirty = true;
 }
 
-void il_persistence_snapshot_views(struct il_server *server)
-{
-	struct il_persistence *p = &server->persistence;
-	/* Refresh active mapped views into view_rules without discarding unclaimed rules */
-	struct il_view *v;
-	wl_list_for_each(v, &server->views, link) {
-		const char *app_id = il_view_app_id(v);
-		if (!v->mapped || !app_id || app_id[0] == '\0' || il_view_parent(v) != NULL) {
-			continue;
-		}
-		double wx, wy, ww, wh;
-		il_view_get_world_box(v, &wx, &wy, &ww, &wh);
-
-		if (v->saved_rule_idx >= 0 && v->saved_rule_idx < IL_MAX_SAVED_VIEWS) {
-			struct il_saved_view_rule *r = &p->view_rules[v->saved_rule_idx];
-			r->used = true;
-			r->claimed = true;
-			snprintf(r->app_id, sizeof(r->app_id), "%s", app_id);
-			r->wx = wx;
-			r->wy = wy;
-			r->width = (int)llround(ww);
-			r->height = (int)llround(wh);
-			continue;
-		}
-
-		for (int i = 0; i < IL_MAX_SAVED_VIEWS; i++) {
-			if (!p->view_rules[i].used) {
-				struct il_saved_view_rule *r = &p->view_rules[i];
-				r->used = true;
-				r->claimed = true;
-				snprintf(r->app_id, sizeof(r->app_id), "%s", app_id);
-				r->wx = wx;
-				r->wy = wy;
-				r->width = (int)llround(ww);
-				r->height = (int)llround(wh);
-				v->saved_rule_idx = i;
-				break;
-			}
-		}
-	}
-}
-
-bool il_persistence_claim_view_size(struct il_server *server, const char *app_id,
-		int *out_w, int *out_h)
-{
-	if (!app_id || app_id[0] == '\0') {
-		return false;
-	}
-	struct il_persistence *p = &server->persistence;
-	for (int i = 0; i < IL_MAX_SAVED_VIEWS; i++) {
-		struct il_saved_view_rule *r = &p->view_rules[i];
-		if (r->used && !r->claimed && strcmp(r->app_id, app_id) == 0 &&
-		    r->width >= 160 && r->height >= 120) {
-			*out_w = r->width;
-			*out_h = r->height;
-			return true;
-		}
-	}
-	return false;
-}
-
-bool il_persistence_claim_view_pos(struct il_server *server, struct il_view *view)
-{
-	const char *app_id = il_view_app_id(view);
-	if (!app_id || app_id[0] == '\0') {
-		return false;
-	}
-	struct il_persistence *p = &server->persistence;
-	for (int i = 0; i < IL_MAX_SAVED_VIEWS; i++) {
-		struct il_saved_view_rule *r = &p->view_rules[i];
-		if (r->used && !r->claimed && strcmp(r->app_id, app_id) == 0) {
-			r->claimed = true;
-			view->saved_rule_idx = i;
-			view->wx = r->wx;
-			view->wy = r->wy;
-			return true;
-		}
-	}
-	return false;
-}
-
 bool il_persistence_save(struct il_server *server)
 {
 	char path[544];
@@ -155,8 +71,6 @@ bool il_persistence_save(struct il_server *server)
 	if (!fp) {
 		return false;
 	}
-
-	il_persistence_snapshot_views(server);
 
 	const struct il_canvas *c = &server->canvas;
 	fprintf(fp, "INFINILAND_LAYOUT 1\n");
@@ -179,16 +93,6 @@ bool il_persistence_save(struct il_server *server)
 		for (size_t i = 0; i < l->pinned_count; i++) {
 			fprintf(fp, "PINNED %s\n", l->pinned_ids[i]);
 		}
-	}
-
-	const struct il_persistence *p = &server->persistence;
-	for (int i = 0; i < IL_MAX_SAVED_VIEWS; i++) {
-		const struct il_saved_view_rule *r = &p->view_rules[i];
-		if (!r->used || r->app_id[0] == '\0') {
-			continue;
-		}
-		fprintf(fp, "VIEW %.6f %.6f %d %d %s\n",
-				r->wx, r->wy, r->width, r->height, r->app_id);
 	}
 
 	const struct il_whiteboard *wb = &server->whiteboard;
@@ -233,7 +137,6 @@ bool il_persistence_load(struct il_server *server)
 	struct il_canvas *c = &server->canvas;
 	struct il_persistence *p = &server->persistence;
 	memset(p, 0, sizeof(*p));
-	int rule_count = 0;
 
 	struct il_ink_point *pt_buf = NULL;
 	size_t pt_cap = 0, pt_expected = 0, pt_got = 0;
@@ -273,21 +176,6 @@ bool il_persistence_load(struct il_server *server)
 		} else if (strncmp(line, "PINNED ", 7) == 0) {
 			server->launcher.pins_loaded = true;
 			il_launcher_pin_id(&server->launcher, line + 7);
-		} else if (strncmp(line, "VIEW ", 5) == 0) {
-			if (rule_count < IL_MAX_SAVED_VIEWS) {
-				double x = 0.0, y = 0.0;
-				int w = 0, h = 0, off = 0;
-				if (sscanf(line + 5, "%lf %lf %d %d %n", &x, &y, &w, &h, &off) >= 4 && off > 0) {
-					struct il_saved_view_rule *r = &p->view_rules[rule_count++];
-					r->used = true;
-					r->claimed = false;
-					r->wx = x;
-					r->wy = y;
-					r->width = w;
-					r->height = h;
-					snprintf(r->app_id, sizeof(r->app_id), "%.95s", line + 5 + off);
-				}
-			}
 		} else if (strncmp(line, "STROKE ", 7) == 0) {
 			size_t npts = 0;
 			if (sscanf(line + 7, "%f %f %f %f %zu", &sr, &sg, &sb, &sw, &npts) == 5 &&
@@ -323,7 +211,7 @@ bool il_persistence_load(struct il_server *server)
 
 	free(pt_buf);
 	fclose(fp);
-	wlr_log(WLR_INFO, "Loaded layout (%zu strokes, %d saved window rules)",
-			server->whiteboard.stroke_count, rule_count);
+	wlr_log(WLR_INFO, "Loaded layout (%zu strokes)",
+			server->whiteboard.stroke_count);
 	return true;
 }

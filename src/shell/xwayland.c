@@ -275,7 +275,6 @@ static void apply_initial_xwayland_size(struct il_view *view)
 
 	int tw = (int)llround((double)vp_w * 0.82);
 	int th = (int)llround((double)vp_h * 0.82);
-	il_persistence_claim_view_size(view->server, il_view_app_id(view), &tw, &th);
 	if (tw >= 160 && th >= 120) {
 		view->width = tw;
 		view->height = th;
@@ -518,7 +517,6 @@ static void on_xwayland_new_surface(struct wl_listener *listener, void *data)
 	view->server = server;
 	view->type = IL_VIEW_XWAYLAND;
 	view->xwayland_surface = xs;
-	view->saved_rule_idx = -1;
 	view->wx = server->canvas.cam_x - 320.0;
 	view->wy = server->canvas.cam_y - 240.0;
 	wl_list_insert(&server->views, &view->link);

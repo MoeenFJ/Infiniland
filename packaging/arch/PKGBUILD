@@ -1,7 +1,7 @@
 # Maintainer: Moeen <moeenfarhadi@gmail.com>
 pkgname=infiniland
 pkgver=0.1.0
-pkgrel=30
+pkgrel=31
 pkgdesc='Lightweight, touch-first infinite canvas Wayland compositor'
 arch=('aarch64' 'x86_64')
 url='https://github.com/MoeenFJ/Infiniland'

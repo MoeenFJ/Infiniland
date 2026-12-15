@@ -647,42 +647,30 @@ struct il_view *il_view_at(struct il_server *server, double wx, double wy,
 static void place_new_view(struct il_view *view)
 {
 	struct il_server *server = view->server;
-	struct il_view *parent = il_view_parent(view);
-	if (parent && parent->mapped) {
-		double px, py, pw, ph;
-		il_view_get_world_box(parent, &px, &py, &pw, &ph);
-		double vw = (double)(view->width > 0 ? view->width : 480);
-		double vh = (double)(view->height > 0 ? view->height : 320);
-		int vgeo_x = 0, vgeo_y = 0;
-		if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->base) {
-			struct wlr_box geo = view->xdg_toplevel->base->geometry;
-			vgeo_x = geo.x;
-			vgeo_y = geo.y;
-			if (geo.width > 0) vw = (double)geo.width;
-			if (geo.height > 0) vh = (double)geo.height;
-		}
-		view->wx = px + (pw - vw) * 0.5 - (double)vgeo_x;
-		view->wy = py + (ph - vh) * 0.5 - (double)vgeo_y;
-		return;
+	double vw = (double)(view->width > 0 ? view->width : 640);
+	double vh = (double)(view->height > 0 ? view->height : 480);
+	int vgeo_x = 0, vgeo_y = 0;
+	if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->base) {
+		struct wlr_box geo = view->xdg_toplevel->base->geometry;
+		vgeo_x = geo.x;
+		vgeo_y = geo.y;
+		if (geo.width > 0) vw = (double)geo.width;
+		if (geo.height > 0) vh = (double)geo.height;
 	}
-
-	if (il_persistence_claim_view_pos(server, view)) {
-		return;
-	}
-	double w = (double)(view->width > 0 ? view->width : 640);
-	double h = (double)(view->height > 0 ? view->height : 480);
 
 	int count = 0;
-	struct il_view *other;
-	wl_list_for_each(other, &server->views, link) {
-		if (other != view && other->mapped) {
-			count++;
+	if (il_view_parent(view) == NULL) {
+		struct il_view *other;
+		wl_list_for_each(other, &server->views, link) {
+			if (other != view && other->mapped) {
+				count++;
+			}
 		}
 	}
 
 	double offset = (double)(count % 6) * 36.0;
-	view->wx = server->canvas.cam_x - w * 0.5 + offset;
-	view->wy = server->canvas.cam_y - h * 0.5 + offset;
+	view->wx = server->canvas.cam_x - vw * 0.5 - (double)vgeo_x + offset;
+	view->wy = server->canvas.cam_y - vh * 0.5 - (double)vgeo_y + offset;
 }
 
 void il_view_place_initial(struct il_view *view)
@@ -732,7 +720,6 @@ void il_view_clear_focus_refs(struct il_view *view)
 		server->canvas.snap_focused = false;
 		il_text_input_focus_surface(server, NULL);
 	}
-	il_persistence_snapshot_views(server);
 	il_persistence_mark_dirty(server);
 	il_outputs_damage_all(server);
 }
@@ -792,7 +779,6 @@ static void compute_initial_toplevel_size(const struct il_view *view,
 	double aspect = (double)vp_w / (double)vp_h;
 	int tw = (int)llround((double)vp_w * 0.82);
 	int th = (int)llround((double)vp_h * 0.82);
-	il_persistence_claim_view_size(view->server, tl->app_id, &tw, &th);
 
 	/* Keep exact screen aspect ratio within app min/max bounds; abort if forced incompatible. */
 	if (cur->max_width > 0 && tw > cur->max_width) {
@@ -990,7 +976,6 @@ static void on_new_xdg_toplevel(struct wl_listener *listener, void *data)
 	view->server = server;
 	view->type = IL_VIEW_XDG;
 	view->xdg_toplevel = xdg_toplevel;
-	view->saved_rule_idx = -1;
 	xdg_toplevel->base->data = view;
 	view->wx = server->canvas.cam_x - 320.0;
 	view->wy = server->canvas.cam_y - 240.0;

@@ -58,7 +58,7 @@ A lightweight, touch-first Wayland compositor built in C11 on **`wlroots 0.20`**
 - **Session & Power Panel (`src/shell/power_panel.c`):**
   - Two-tap timed arming guard (`LOGOUT`, `RESTART`, `REBOOT`, `SHUTDOWN`).
 - **Workspace Persistence (`src/core/persistence.c`):**
-  - Saves and restores camera coordinates/zoom, lock state, Spatial Islands, pinned dock apps, per-app window geometry, and whiteboard ink strokes in `$XDG_STATE_HOME/infiniland/layout.dat`.
+  - Saves and restores camera coordinates/zoom, lock state, Spatial Islands, pinned dock apps, and whiteboard ink strokes in `$XDG_STATE_HOME/infiniland/layout.dat`.
 
 ### Wayland & XWayland Support
 - Core Wayland protocols: `xdg-shell`, `xdg-decoration-v1`, `wlr-layer-shell-v1`, `primary-selection-v1`, `xdg-activation-v1`, `cursor-shape-v1`, `fractional-scale-v1`, `viewporter`, `pointer-gestures-v1`, `text-input-v3`, `input-method-v2`, `virtual-keyboard-v1`, `wlr-tablet-v2`.

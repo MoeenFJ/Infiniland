@@ -60,7 +60,6 @@ struct il_view {
 	bool maximized;
 	double saved_wx, saved_wy;
 	int saved_w, saved_h;
-	int saved_rule_idx;
 
 	/* Corner resize anchor (keeps opposite edge pinned on commit) */
 	bool pin_right;
