@@ -139,21 +139,7 @@ void il_view_set_activated(struct il_view *view, bool activated)
 		return;
 	}
 	if (view->type == IL_VIEW_XWAYLAND) {
-		if (view->xwayland_surface) {
-			if (activated) {
-				enum wlr_xwayland_icccm_input_model im =
-					wlr_xwayland_surface_icccm_input_model(view->xwayland_surface);
-				if (im == WLR_ICCCM_INPUT_MODEL_LOCAL ||
-				    im == WLR_ICCCM_INPUT_MODEL_GLOBAL) {
-					wlr_xwayland_surface_offer_focus(view->xwayland_surface);
-				}
-			}
-			wlr_xwayland_surface_activate(view->xwayland_surface, activated);
-			if (activated) {
-				wlr_xwayland_surface_restack(view->xwayland_surface,
-						NULL, XCB_STACK_MODE_ABOVE);
-			}
-		}
+		il_xwayland_set_activated(view, activated);
 	} else if (view->xdg_toplevel) {
 		wlr_xdg_toplevel_set_activated(view->xdg_toplevel, activated);
 	}
@@ -287,9 +273,10 @@ void il_view_focus(struct il_view *view)
 	struct wlr_surface *surface = il_view_surface(view);
 
 	if (prev_surface == surface) {
-		/* Still raise to top of stacking list */
+		/* Still raise to top of stacking list and re-assert activation/X11 focus */
 		wl_list_remove(&view->link);
 		wl_list_insert(&server->views, &view->link);
+		il_view_set_activated(view, true);
 		il_outputs_damage_all(server);
 		return;
 	}

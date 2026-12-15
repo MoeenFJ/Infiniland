@@ -31,6 +31,7 @@ libdrm_dep = dependency('libdrm')
 systemd_dep = dependency('libsystemd')
 cairo_dep = dependency('cairo')
 rsvg_dep = dependency('librsvg-2.0')
+xcb_dep = dependency('xcb')
 math_dep = cc.find_library('m', required: false)
 
 wayland_scanner = find_program('wayland-scanner')
@@ -92,6 +93,7 @@ executable(
     systemd_dep,
     cairo_dep,
     rsvg_dep,
+    xcb_dep,
     math_dep,
   ],
   install: true,

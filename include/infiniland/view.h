@@ -80,6 +80,7 @@ struct il_view {
 	struct wl_listener associate;
 	struct wl_listener dissociate;
 	struct wl_listener request_configure;
+	struct wl_listener request_minimize;
 	struct wl_listener request_activate;
 	struct wl_listener set_title;
 	struct wl_listener set_class;
@@ -95,6 +96,7 @@ struct il_view *il_xwayland_or_at(struct il_server *server,
 void il_xwayland_render_or(struct wlr_render_pass *pass, struct il_output *output,
 		int vp_w, int vp_h, const struct timespec *now);
 void il_xwayland_sync_geometry(struct il_view *view);
+void il_xwayland_set_activated(struct il_view *view, bool activated);
 
 struct wlr_surface *il_view_surface(const struct il_view *view);
 struct il_view *il_view_parent(const struct il_view *view);
