@@ -145,10 +145,6 @@ static void on_xdg_activation_request_activate(struct wl_listener *listener, voi
 
 bool il_server_init(struct il_server *server)
 {
-	/* Disable vendor EGL DMA-BUF modifiers (e.g. QCOM UBWC) so PipeWire screencast
-	 * negotiates linear/compatible DMA-BUFs on Adreno/Freedreno. */
-	setenv("WLR_EGL_NO_MODIFIERS", "1", false);
-
 	server->wl_display = wl_display_create();
 	if (!server->wl_display) {
 		wlr_log(WLR_ERROR, "Failed to create wl_display");
