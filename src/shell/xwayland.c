@@ -57,18 +57,36 @@ void il_xwayland_set_activated(struct il_view *view, bool activated)
 		wlr_xwayland_surface_set_minimized(xs, false);
 	}
 
+	enum wlr_xwayland_icccm_input_model im =
+		wlr_xwayland_surface_icccm_input_model(xs);
+	wlr_log(WLR_INFO, "XWayland activate=%d win=0x%x title=%s or=%d fs=%d im=%d",
+			activated ? 1 : 0, xs->window_id,
+			xs->title ? xs->title : "(null)",
+			xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0, (int)im);
+
+	xcb_connection_t *conn = view->server->xwayland
+		? wlr_xwayland_get_xwm_connection(view->server->xwayland)
+		: NULL;
+
 	if (!xs->override_redirect) {
-		if (activated) {
-			enum wlr_xwayland_icccm_input_model im =
-				wlr_xwayland_surface_icccm_input_model(xs);
-			if (im == WLR_ICCCM_INPUT_MODEL_LOCAL ||
-			    im == WLR_ICCCM_INPUT_MODEL_GLOBAL) {
-				wlr_xwayland_surface_offer_focus(xs);
-			}
-		}
+		/*
+		 * Do not pre-call wlr_xwayland_surface_offer_focus() before
+		 * wlr_xwayland_surface_activate(): wlroots sets xwm->offered_focus
+		 * and then skips xwm_set_focused_window() inside activate().
+		 */
 		wlr_xwayland_surface_activate(xs, activated);
 		if (activated) {
 			wlr_xwayland_surface_restack(xs, NULL, XCB_STACK_MODE_ABOVE);
+			if (conn && xs->window_id != XCB_WINDOW_NONE) {
+				uint32_t stack_mode = XCB_STACK_MODE_ABOVE;
+				xcb_configure_window(conn, xs->window_id,
+						XCB_CONFIG_WINDOW_STACK_MODE, &stack_mode);
+				if (im == WLR_ICCCM_INPUT_MODEL_GLOBAL) {
+					xcb_set_input_focus(conn, XCB_INPUT_FOCUS_POINTER_ROOT,
+							xs->window_id, XCB_CURRENT_TIME);
+				}
+				xcb_flush(conn);
+			}
 		}
 		return;
 	}
@@ -79,9 +97,6 @@ void il_xwayland_set_activated(struct il_view *view, bool activated)
 	 * Drive X11 input focus and stacking directly via XWM's XCB connection so
 	 * FocusOut/FocusIn transitions resume the game cleanly on refocus.
 	 */
-	xcb_connection_t *conn = view->server->xwayland
-		? wlr_xwayland_get_xwm_connection(view->server->xwayland)
-		: NULL;
 	if (!conn || xs->window_id == XCB_WINDOW_NONE) {
 		return;
 	}
@@ -128,7 +143,7 @@ static bool is_popup_or_type(const struct wlr_xwayland_surface *xs)
 
 static bool should_promote_or_to_view(const struct wlr_xwayland_surface *xs, int w, int h)
 {
-	if (!xs || xs->parent != NULL || is_popup_or_type(xs)) {
+	if (!xs || !xs->surface || xs->parent != NULL || is_popup_or_type(xs)) {
 		return false;
 	}
 	if (xs->fullscreen ||
@@ -416,9 +431,16 @@ static void on_xs_map(struct wl_listener *listener, void *data)
 	if (view->width <= 0) view->width = 640;
 	if (view->height <= 0) view->height = 480;
 	view->mapped = true;
+	wlr_log(WLR_INFO, "XWayland map win=0x%x title=%s %dx%d or=%d fs=%d",
+			xs->window_id, xs->title ? xs->title : "(null)",
+			view->width, view->height,
+			xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0);
 
 	apply_initial_xwayland_size(view);
 	il_view_place_initial(view);
+	if (xs->fullscreen) {
+		wlr_xwayland_surface_set_fullscreen(xs, true);
+	}
 }
 
 static void on_xs_unmap(struct wl_listener *listener, void *data)
@@ -563,6 +585,8 @@ static void on_xs_request_minimize(struct wl_listener *listener, void *data)
 	if (!view->xwayland_surface) {
 		return;
 	}
+	wlr_log(WLR_INFO, "XWayland request_minimize=%d win=0x%x",
+			ev->minimize ? 1 : 0, view->xwayland_surface->window_id);
 	/* Keep views un-minimized on the infinite canvas so Wine/games resume on refocus. */
 	wlr_xwayland_surface_set_minimized(view->xwayland_surface, false);
 	if (!ev->minimize && view->mapped) {

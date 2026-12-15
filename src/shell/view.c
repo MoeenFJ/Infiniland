@@ -664,6 +664,10 @@ void il_view_place_initial(struct il_view *view)
 {
 	struct il_output *primary = il_output_primary(view->server);
 	struct wlr_surface *surface = il_view_surface(view);
+	bool preserve_size = (view->type == IL_VIEW_XWAYLAND && view->xwayland_surface &&
+		(view->xwayland_surface->fullscreen || view->xwayland_surface->override_redirect));
+	bool frame_fit = false;
+
 	if (primary && surface) {
 		wlr_surface_send_enter(surface, primary->wlr_output);
 		wlr_fractional_scale_v1_notify_scale(surface, primary->wlr_output->scale);
@@ -674,11 +678,15 @@ void il_view_place_initial(struct il_view *view)
 		int max_h = (vp_h > 140) ? (vp_h - 96) : vp_h;
 		if ((view->width > max_w || view->height > max_h) &&
 		    view->width > 0 && view->height > 0) {
-			double scale_fit = fmin((double)max_w / (double)view->width,
-					(double)max_h / (double)view->height);
-			int cw = (int)fmax(160.0, floor((double)view->width * scale_fit));
-			int ch = (int)fmax(120.0, floor((double)view->height * scale_fit));
-			il_view_set_size(view, cw, ch);
+			if (preserve_size) {
+				frame_fit = true;
+			} else {
+				double scale_fit = fmin((double)max_w / (double)view->width,
+						(double)max_h / (double)view->height);
+				int cw = (int)fmax(160.0, floor((double)view->width * scale_fit));
+				int ch = (int)fmax(120.0, floor((double)view->height * scale_fit));
+				il_view_set_size(view, cw, ch);
+			}
 		}
 	}
 
@@ -686,7 +694,11 @@ void il_view_place_initial(struct il_view *view)
 	if (view->type == IL_VIEW_XWAYLAND) {
 		il_xwayland_sync_geometry(view);
 	}
-	il_view_focus(view);
+	if (frame_fit) {
+		il_view_focus_frame(view);
+	} else {
+		il_view_focus(view);
+	}
 }
 
 void il_view_clear_focus_refs(struct il_view *view)
