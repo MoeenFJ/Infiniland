@@ -1,7 +1,7 @@
 # Maintainer: Moeen <moeenfarhadi@gmail.com>
 pkgname=infiniland
 pkgver=0.1.0
-pkgrel=28
+pkgrel=29
 pkgdesc='Lightweight, touch-first infinite canvas Wayland compositor'
 arch=('aarch64' 'x86_64')
 url='https://github.com/MoeenFJ/Infiniland'
@@ -76,6 +76,8 @@ package() {
         "$pkgdir/usr/share/wayland-sessions/infiniland.desktop"
     install -Dm644 "$srcdir_root/packaging/arch/infiniland-portals.conf" \
         "$pkgdir/usr/share/xdg-desktop-portal/infiniland-portals.conf"
+    install -Dm644 "$srcdir_root/packaging/arch/xdg-desktop-portal-wlr.conf" \
+        "$pkgdir/etc/xdg/xdg-desktop-portal-wlr/Infiniland"
     install -Dm644 "$srcdir_root/LICENSE" \
         "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
