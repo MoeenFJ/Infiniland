@@ -25,8 +25,6 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_export_dmabuf_v1.h>
-#include <wlr/types/wlr_ext_image_capture_source_v1.h>
-#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
@@ -192,8 +190,6 @@ bool il_server_init(struct il_server *server)
 	wlr_xdg_output_manager_v1_create(server->wl_display, server->output_layout);
 	wlr_screencopy_manager_v1_create(server->wl_display);
 	wlr_export_dmabuf_manager_v1_create(server->wl_display);
-	wlr_ext_image_copy_capture_manager_v1_create(server->wl_display, 1);
-	wlr_ext_output_image_capture_source_manager_v1_create(server->wl_display, 1);
 
 	wl_list_init(&server->outputs);
 	wl_list_init(&server->views);
