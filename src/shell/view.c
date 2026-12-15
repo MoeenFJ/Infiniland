@@ -284,7 +284,21 @@ void il_view_focus(struct il_view *view)
 	if (prev_surface) {
 		struct il_view *prev_view = il_view_from_wlr_surface(server, prev_surface);
 		if (prev_view && prev_view != view) {
-			il_view_set_activated(prev_view, false);
+			/*
+			 * Fullscreen XWayland clients (such as Wine/Proton DirectDraw
+			 * games) reset their virtual display mode on X11 FocusOut and
+			 * fail DDERR_WRONGMODE on refocus. Moving Wayland seat focus to
+			 * a native Wayland view already routes all compositor input to
+			 * the new view without deactivating X11 _NET_ACTIVE_WINDOW.
+			 */
+			bool keep_xw_fullscreen_active =
+				prev_view->type == IL_VIEW_XWAYLAND &&
+				prev_view->xwayland_surface &&
+				prev_view->xwayland_surface->fullscreen &&
+				view->type != IL_VIEW_XWAYLAND;
+			if (!keep_xw_fullscreen_active) {
+				il_view_set_activated(prev_view, false);
+			}
 		}
 	}
 
