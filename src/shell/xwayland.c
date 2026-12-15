@@ -47,21 +47,16 @@ void il_xwayland_sync_geometry(struct il_view *view)
 			0, 0, (uint16_t)w, (uint16_t)h);
 }
 
-void il_xwayland_set_activated(struct il_view *view, bool activated)
+static void activate_xwayland_now(struct il_view *view)
 {
-	if (!view || view->type != IL_VIEW_XWAYLAND || !view->xwayland_surface) {
+	struct wlr_xwayland_surface *xs = view->xwayland_surface;
+	if (!xs) {
 		return;
 	}
-	struct wlr_xwayland_surface *xs = view->xwayland_surface;
-	if (activated && xs->minimized) {
-		wlr_xwayland_surface_set_minimized(xs, false);
-	}
-
 	enum wlr_xwayland_icccm_input_model im =
 		wlr_xwayland_surface_icccm_input_model(xs);
-	wlr_log(WLR_INFO, "XWayland activate=%d win=0x%x title=%s or=%d fs=%d im=%d mapped=%d min=%d",
-			activated ? 1 : 0, xs->window_id,
-			xs->title ? xs->title : "(null)",
+	wlr_log(WLR_INFO, "XWayland activate=1 win=0x%x title=%s or=%d fs=%d im=%d mapped=%d min=%d",
+			xs->window_id, xs->title ? xs->title : "(null)",
 			xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0, (int)im,
 			view->mapped ? 1 : 0, xs->minimized ? 1 : 0);
 
@@ -74,45 +69,105 @@ void il_xwayland_set_activated(struct il_view *view, bool activated)
 		 * Do not pre-call wlr_xwayland_surface_offer_focus() before
 		 * wlr_xwayland_surface_activate(): wlroots sets xwm->offered_focus
 		 * and then skips xwm_set_focused_window() inside activate().
+		 * wlroots already sends WM_TAKE_FOCUS for GLOBAL input-model clients
+		 * without violating ICCCM by calling XSetInputFocus itself.
 		 */
-		wlr_xwayland_surface_activate(xs, activated);
-		if (activated && view->mapped) {
+		wlr_xwayland_surface_activate(xs, true);
+		if (view->mapped) {
 			wlr_xwayland_surface_restack(xs, NULL, XCB_STACK_MODE_ABOVE);
 			if (conn && xs->window_id != XCB_WINDOW_NONE) {
 				uint32_t stack_mode = XCB_STACK_MODE_ABOVE;
 				xcb_configure_window(conn, xs->window_id,
 						XCB_CONFIG_WINDOW_STACK_MODE, &stack_mode);
-				if (im == WLR_ICCCM_INPUT_MODEL_GLOBAL) {
-					xcb_set_input_focus(conn, XCB_INPUT_FOCUS_POINTER_ROOT,
-							xs->window_id, XCB_CURRENT_TIME);
-				}
 				xcb_flush(conn);
 			}
 		}
 		return;
 	}
 
-	/*
-	 * Promoted override_redirect windows (e.g. fullscreen Wine games) are
-	 * skipped by wlr_xwayland_surface_activate/offer_focus/restack in wlroots.
-	 * Drive X11 input focus and stacking directly via XWM's XCB connection so
-	 * FocusOut/FocusIn transitions resume the game cleanly on refocus.
-	 */
-	if (!conn || xs->window_id == XCB_WINDOW_NONE) {
+	if (!conn || xs->window_id == XCB_WINDOW_NONE || !view->mapped) {
 		return;
 	}
-	if (activated && view->mapped) {
-		uint32_t stack_mode = XCB_STACK_MODE_ABOVE;
-		xcb_configure_window(conn, xs->window_id,
-				XCB_CONFIG_WINDOW_STACK_MODE, &stack_mode);
-		xcb_set_input_focus(conn, XCB_INPUT_FOCUS_POINTER_ROOT,
-				xs->window_id, XCB_CURRENT_TIME);
-	} else {
-		wlr_xwayland_surface_activate(xs, false);
-		xcb_set_input_focus(conn, XCB_INPUT_FOCUS_POINTER_ROOT,
-				XCB_INPUT_FOCUS_NONE, XCB_CURRENT_TIME);
-	}
+	uint32_t stack_mode = XCB_STACK_MODE_ABOVE;
+	xcb_configure_window(conn, xs->window_id,
+			XCB_CONFIG_WINDOW_STACK_MODE, &stack_mode);
+	xcb_set_input_focus(conn, XCB_INPUT_FOCUS_POINTER_ROOT,
+			xs->window_id, XCB_CURRENT_TIME);
 	xcb_flush(conn);
+}
+
+static int restore_activate_timer_cb(void *data)
+{
+	struct il_view *view = data;
+	if (view->restore_activate_timer) {
+		wl_event_source_remove(view->restore_activate_timer);
+		view->restore_activate_timer = NULL;
+	}
+	if (!il_view_is_visible(view) || !view->xwayland_surface ||
+	    view->server->views.next != &view->link) {
+		return 0;
+	}
+	activate_xwayland_now(view);
+	return 0;
+}
+
+void il_xwayland_set_activated(struct il_view *view, bool activated)
+{
+	if (!view || view->type != IL_VIEW_XWAYLAND || !view->xwayland_surface) {
+		return;
+	}
+	struct wlr_xwayland_surface *xs = view->xwayland_surface;
+	if (!activated) {
+		if (view->restore_activate_timer) {
+			wl_event_source_remove(view->restore_activate_timer);
+			view->restore_activate_timer = NULL;
+		}
+		enum wlr_xwayland_icccm_input_model im =
+			wlr_xwayland_surface_icccm_input_model(xs);
+		wlr_log(WLR_INFO, "XWayland activate=0 win=0x%x title=%s or=%d fs=%d im=%d mapped=%d min=%d",
+				xs->window_id, xs->title ? xs->title : "(null)",
+				xs->override_redirect ? 1 : 0, xs->fullscreen ? 1 : 0, (int)im,
+				view->mapped ? 1 : 0, xs->minimized ? 1 : 0);
+		wlr_xwayland_surface_activate(xs, false);
+		if (xs->override_redirect) {
+			xcb_connection_t *conn = view->server->xwayland
+				? wlr_xwayland_get_xwm_connection(view->server->xwayland)
+				: NULL;
+			if (conn && xs->window_id != XCB_WINDOW_NONE) {
+				xcb_set_input_focus(conn, XCB_INPUT_FOCUS_POINTER_ROOT,
+						XCB_INPUT_FOCUS_NONE, XCB_CURRENT_TIME);
+				xcb_flush(conn);
+			}
+		}
+		return;
+	}
+
+	if (view->restore_activate_timer) {
+		return;
+	}
+
+	if (xs->minimized) {
+		/*
+		 * Unminimize first and defer activation briefly so Wine processes
+		 * NormalState / SC_RESTORE and clears WS_MINIMIZE before receiving
+		 * WM_TAKE_FOCUS + WM_ACTIVATEAPP(TRUE).
+		 */
+		wlr_log(WLR_INFO, "XWayland unminimize win=0x%x title=%s (deferring activate)",
+				xs->window_id, xs->title ? xs->title : "(null)");
+		wlr_xwayland_surface_set_minimized(xs, false);
+		view->minimized_on_canvas = false;
+		if (!view->restore_activate_timer) {
+			view->restore_activate_timer = wl_event_loop_add_timer(
+					view->server->wl_event_loop,
+					restore_activate_timer_cb, view);
+		}
+		if (view->restore_activate_timer) {
+			wl_event_source_timer_update(view->restore_activate_timer, 80);
+			return;
+		}
+	}
+
+	activate_xwayland_now(view);
 }
 
 /* ---------------- Override-redirect popups / menus / tooltips ---------------- */
@@ -656,6 +711,10 @@ static void on_xs_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, destroy);
+	if (view->restore_activate_timer) {
+		wl_event_source_remove(view->restore_activate_timer);
+		view->restore_activate_timer = NULL;
+	}
 	on_xs_dissociate(&view->dissociate, NULL);
 
 	wl_list_remove(&view->associate.link);

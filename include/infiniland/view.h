@@ -86,6 +86,7 @@ struct il_view {
 	struct wl_listener request_activate;
 	struct wl_listener set_title;
 	struct wl_listener set_class;
+	struct wl_event_source *restore_activate_timer;
 };
 
 void il_xdg_shell_init(struct il_server *server);
