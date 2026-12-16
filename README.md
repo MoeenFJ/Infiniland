@@ -7,6 +7,8 @@
 
 A lightweight, touch-first Wayland compositor built in C11 on **`wlroots 0.20`** around an **infinite 2D zoomable desktop canvas**.
 
+![Infiniland Showcase](showcase.gif)
+
 ---
 
 ## Core Concepts
