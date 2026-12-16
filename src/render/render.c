@@ -11,6 +11,7 @@
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/screencast.h"
 #include "infiniland/server.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
@@ -1598,6 +1599,7 @@ void il_render_output(struct il_output *output)
 	g_render_clip = NULL;
 	wlr_output_add_software_cursors_to_render_pass(wlr_output, pass, &frame_damage);
 	wlr_render_pass_submit(pass);
+	il_screencast_on_output_frame(&server->screencast, output, state.buffer);
 	wlr_output_state_set_damage(&state, &output->damage_ring.current);
 	wlr_output_commit_state(wlr_output, &state);
 	pixman_region32_fini(&frame_damage);

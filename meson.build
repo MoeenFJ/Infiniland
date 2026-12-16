@@ -29,6 +29,7 @@ pixman_dep = dependency('pixman-1')
 libinput_dep = dependency('libinput')
 libdrm_dep = dependency('libdrm')
 systemd_dep = dependency('libsystemd')
+pipewire_dep = dependency('libpipewire-0.3')
 cairo_dep = dependency('cairo')
 rsvg_dep = dependency('librsvg-2.0')
 xcb_dep = dependency('xcb')
@@ -58,6 +59,7 @@ inc = include_directories('include')
 sources = files(
   'src/main.c',
   'src/core/server.c',
+  'src/core/screencast.c',
   'src/core/system.c',
   'src/core/persistence.c',
   'src/canvas/canvas.c',
@@ -91,6 +93,7 @@ executable(
     libinput_dep,
     libdrm_dep,
     systemd_dep,
+    pipewire_dep,
     cairo_dep,
     rsvg_dep,
     xcb_dep,

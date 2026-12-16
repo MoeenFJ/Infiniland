@@ -13,6 +13,7 @@
 #include "infiniland/osk.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/screencast.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
 
@@ -93,6 +94,7 @@ struct il_server {
 	struct il_power_panel power_panel;
 	struct il_osk osk;
 	struct il_system system;
+	struct il_screencast screencast;
 	struct il_snap_guide snap_guide;
 
 	struct wlr_xwayland *xwayland;

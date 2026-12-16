@@ -9,6 +9,7 @@
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/screencast.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
 #include "infiniland/view.h"
@@ -24,9 +25,6 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
-#include <wlr/types/wlr_export_dmabuf_v1.h>
-#include <wlr/types/wlr_ext_image_capture_source_v1.h>
-#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_output.h>
@@ -186,9 +184,6 @@ bool il_server_init(struct il_server *server)
 	server->output_layout = wlr_output_layout_create(server->wl_display);
 	wlr_xdg_output_manager_v1_create(server->wl_display, server->output_layout);
 	wlr_screencopy_manager_v1_create(server->wl_display);
-	wlr_export_dmabuf_manager_v1_create(server->wl_display);
-	wlr_ext_image_copy_capture_manager_v1_create(server->wl_display, 1);
-	wlr_ext_output_image_capture_source_manager_v1_create(server->wl_display, 1);
 
 	wl_list_init(&server->outputs);
 	wl_list_init(&server->views);
@@ -245,6 +240,7 @@ bool il_server_init(struct il_server *server)
 	setenv("GTK_CSD", "0", false);
 	setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", false);
 	setenv("MOZ_GTK_TITLEBAR_DECORATION", "none", false);
+	il_screencast_init(&server->screencast, server);
 	{
 		pid_t p = fork();
 		if (p == 0) {
@@ -253,7 +249,6 @@ bool il_server_init(struct il_server *server)
 						"command -v dbus-update-activation-environment >/dev/null 2>&1 && "
 						"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1; "
 						"systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP >/dev/null 2>&1; "
-						"systemctl --user stop xdg-desktop-portal-wlr >/dev/null 2>&1; "
 						"systemctl --user restart xdg-desktop-portal >/dev/null 2>&1",
 						(void *)NULL);
 				_exit(127);
@@ -285,6 +280,7 @@ void il_server_fini(struct il_server *server)
 {
 	server->running = false;
 	il_persistence_save(server);
+	il_screencast_fini(&server->screencast);
 	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
 	il_system_fini(server);

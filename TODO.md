@@ -44,5 +44,6 @@
   - Configurable gestures and `~/.config/infiniland/` settings + autostart
 - [ ] **XWayland Support**
   - Plug `IL_VIEW_XWAYLAND` into the `il_view` abstraction for legacy X11 apps
-- [ ] **PipeWire Screen Recording (OBS continuous frames)**
-  - `xdg-desktop-portal-wlr` + `wlr_screencopy` captures frame #1 (and `ext_image_copy_capture_v1` re-arms frames), finish continuous multi-frame live streaming in OBS Studio on Adreno/Freedreno SM8250
+  - Stronghold HD (Proton / DirectDraw 16-bit) freezes permanently after unfocusing to Firefox and refocusing (`0x77 != 0x74` `DDERR_WRONGMODE` on X11 `FocusOut`/refocus)
+- [ ] **PipeWire Screen Capture**
+  - Native fullscreen `org.freedesktop.impl.portal.ScreenCast` & `Screenshot` backend in `infiniland` streaming upright visible display frames over PipeWire + `zwlr_screencopy_v1`
