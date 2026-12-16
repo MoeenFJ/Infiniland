@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <systemd/sd-bus.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
@@ -310,8 +311,19 @@ static void on_pw_process(void *data)
 	}
 
 	struct spa_buffer *sbuf = pbuf->buffer;
+	if (!sbuf || sbuf->n_datas == 0) {
+		pw_stream_queue_buffer(sc->pw_stream, pbuf);
+		return;
+	}
 	struct spa_data *d = &sbuf->datas[0];
-	if (!d->data) {
+	if (!d->data || d->data == MAP_FAILED || d->maxsize == 0 ||
+	    (d->type != SPA_DATA_MemFd && d->type != SPA_DATA_MemPtr)) {
+		if (d->chunk) {
+			d->chunk->offset = 0;
+			d->chunk->size = 0;
+			d->chunk->stride = 0;
+			d->chunk->flags = SPA_CHUNK_FLAG_CORRUPTED;
+		}
 		pw_stream_queue_buffer(sc->pw_stream, pbuf);
 		return;
 	}
@@ -420,7 +432,6 @@ static bool ensure_stream(struct il_screencast *sc)
 			PW_DIRECTION_OUTPUT,
 			PW_ID_ANY,
 			PW_STREAM_FLAG_DRIVER |
-			PW_STREAM_FLAG_ALLOC_BUFFERS |
 			PW_STREAM_FLAG_MAP_BUFFERS,
 			params, 1);
 	if (r < 0) {
