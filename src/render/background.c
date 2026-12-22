@@ -17,8 +17,9 @@
 
 #define BG_PATTERN_PX 256
 #define BG_CHUNK_PX 128
-#define BG_CHUNK_CACHE_CAP 48
-#define BG_CHUNKS_PER_FRAME 4
+#define BG_CHUNK_WORLD_SPAN 1024.0
+#define BG_CHUNK_CACHE_CAP 512 /* 512 * 128*128*4 = 32 MB max absolute ceiling */
+#define BG_CHUNKS_PER_FRAME 8
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -328,7 +329,7 @@ static void write_px(uint32_t *row, int x, float r, float g, float b)
 	row[x] = (0xFFu << 24) | (rr << 16) | (gg << 8) | bb;
 }
 
-static struct wlr_texture *build_chunk_tex(int style, int seed, int tier,
+static struct wlr_texture *build_chunk_tex(int style, int seed,
 		int cx, int cy, const struct il_theme *th, double strength)
 {
 	const int S = BG_CHUNK_PX;
@@ -337,7 +338,7 @@ static struct wlr_texture *build_chunk_tex(int style, int seed, int tier,
 	struct il_color bg = th->bg;
 	struct il_color gr = th->grid;
 	struct il_color ac = th->accent;
-	double world_span = 512.0 * (double)(1 << tier);
+	double world_span = BG_CHUNK_WORLD_SPAN;
 	double wx0 = (double)cx * world_span;
 	double wy0 = (double)cy * world_span;
 	uint32_t useed = (uint32_t)(seed * 2654435761u);
@@ -363,7 +364,7 @@ static struct wlr_texture *build_chunk_tex(int style, int seed, int tier,
 				float g = bg.g + tint;
 				float b = bg.b + tint;
 				double dist = fabs(frac - 0.5);
-				double edge = 0.075 + 0.025 * tier;
+				double edge = 0.085;
 				if (dist > 0.5 - edge) {
 					bool major = ((band % 5) == 0);
 					float line_t = (major ? 0.55f : 0.30f) * s;
@@ -503,12 +504,12 @@ static struct wlr_texture *build_chunk_tex(int style, int seed, int tier,
 	return tex;
 }
 
-static struct bg_chunk_entry *lookup_chunk(int style, int seed, int tier, int cx, int cy)
+static struct bg_chunk_entry *lookup_chunk(int style, int seed, int cx, int cy)
 {
 	for (size_t i = 0; i < BG_CHUNK_CACHE_CAP; i++) {
 		struct bg_chunk_entry *e = &g_chunks[i];
 		if (e->used && e->style == style && e->seed == seed &&
-		    e->tier == tier && e->cx == cx && e->cy == cy) {
+		    e->cx == cx && e->cy == cy) {
 			e->last_use = ++g_use_seq;
 			return e;
 		}
@@ -606,13 +607,8 @@ bool il_background_render(struct wlr_render_pass *pass, struct il_output *output
 		g_chunk_strength = cfg->bg_strength;
 	}
 
-	/* Adaptive chunk world-size tier keeps visible count <= ~15 even at 12% zoom */
-	int tier = 0;
-	if (canvas->zoom < 0.14) tier = 4;
-	else if (canvas->zoom < 0.24) tier = 3;
-	else if (canvas->zoom < 0.42) tier = 2;
-	else if (canvas->zoom < 0.72) tier = 1;
-	double world_span = 512.0 * (double)(1 << tier);
+	/* Single canonical chunk size generated once and zoomed natively with nearest filtering */
+	double world_span = BG_CHUNK_WORLD_SPAN;
 
 	double wl, wt, wr, wb;
 	il_canvas_screen_to_world(canvas, vp_w, vp_h, 0.0, 0.0, &wl, &wt);
@@ -625,27 +621,24 @@ bool il_background_render(struct wlr_render_pass *pass, struct il_output *output
 
 	int built = 0;
 	bool pending = false;
-	enum wlr_scale_filter_mode filt = (style == IL_BG_TERRAIN)
-		? WLR_SCALE_FILTER_NEAREST
-		: WLR_SCALE_FILTER_BILINEAR;
 
 	for (int cy = cy0; cy <= cy1; cy++) {
 		for (int cx = cx0; cx <= cx1; cx++) {
-			struct bg_chunk_entry *e = lookup_chunk(style, cfg->bg_seed, tier, cx, cy);
+			struct bg_chunk_entry *e = lookup_chunk(style, cfg->bg_seed, cx, cy);
 			if (!e) {
 				if (built >= BG_CHUNKS_PER_FRAME) {
 					pending = true;
 					continue;
 				}
 				e = alloc_chunk_slot();
-				e->tex = build_chunk_tex(style, cfg->bg_seed, tier, cx, cy, th, cfg->bg_strength);
+				e->tex = build_chunk_tex(style, cfg->bg_seed, cx, cy, th, cfg->bg_strength);
 				if (!e->tex) {
 					continue;
 				}
 				e->used = true;
 				e->style = style;
 				e->seed = cfg->bg_seed;
-				e->tier = tier;
+				e->tier = 0;
 				e->cx = cx;
 				e->cy = cy;
 				e->last_use = ++g_use_seq;
@@ -665,7 +658,7 @@ bool il_background_render(struct wlr_render_pass *pass, struct il_output *output
 				.dst_box = dst,
 				.clip = il_render_current_clip(),
 				.transform = output->wlr_output->transform,
-				.filter_mode = filt,
+				.filter_mode = WLR_SCALE_FILTER_NEAREST,
 			});
 		}
 	}

@@ -138,8 +138,16 @@ struct rrect_cache_entry {
 	struct wlr_texture *tex;
 };
 
+#define SHADOW_CACHE_CAP 6
+
+struct shadow_cache_entry {
+	bool used;
+	int r_bucket;
+	struct wlr_texture *tex;
+};
+
 static struct rrect_cache_entry g_rrect_cache[RRECT_CACHE_CAP];
-static struct wlr_texture *g_shadow_tex = NULL;
+static struct shadow_cache_entry g_shadow_cache[SHADOW_CACHE_CAP];
 static uint64_t g_rrect_seq = 0;
 
 void il_render_clear_fx_cache(void)
@@ -151,9 +159,12 @@ void il_render_clear_fx_cache(void)
 		}
 		g_rrect_cache[i].used = false;
 	}
-	if (g_shadow_tex) {
-		wlr_texture_destroy(g_shadow_tex);
-		g_shadow_tex = NULL;
+	for (size_t i = 0; i < SHADOW_CACHE_CAP; i++) {
+		if (g_shadow_cache[i].tex) {
+			wlr_texture_destroy(g_shadow_cache[i].tex);
+			g_shadow_cache[i].tex = NULL;
+		}
+		g_shadow_cache[i].used = false;
 	}
 }
 
@@ -239,41 +250,78 @@ static struct wlr_texture *get_rrect_disc(struct wlr_renderer *renderer,
 	return tex;
 }
 
-static struct wlr_texture *get_shadow_tex(struct wlr_renderer *renderer)
+/*
+ * Pre-bake a rounded-box SDF shadow texture matching a specific corner radius bucket.
+ * Texture layout: pad = 16 px soft blur skirt around a (2 * (r + 1)) px rounded core.
+ */
+static struct wlr_texture *get_shadow_tex(struct wlr_renderer *renderer, int r_bucket,
+		int *out_pad, int *out_core)
 {
-	if (g_shadow_tex) {
-		return g_shadow_tex;
+	const int pad = 16;
+	int r = r_bucket;
+	if (r < 0) r = 0;
+	if (r > 20) r = 20;
+	int corner = pad + r;
+	int sz = corner * 2 + 4;
+	*out_pad = pad;
+	*out_core = corner;
+
+	for (size_t i = 0; i < SHADOW_CACHE_CAP; i++) {
+		if (g_shadow_cache[i].used && g_shadow_cache[i].r_bucket == r) {
+			return g_shadow_cache[i].tex;
+		}
 	}
-	/* Single 96x96 smooth radial-gradient falloff disc split into 9-slice shadow */
-	const int S = 96;
-	const int H = S / 2;
-	cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S, S);
+
+	cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
 	unsigned char *px = cairo_image_surface_get_data(surf);
 	int stride = cairo_image_surface_get_stride(surf);
-	for (int y = 0; y < S; y++) {
+	double half_w = (double)sz * 0.5 - (double)pad;
+	double half_h = half_w;
+	double inner_x = fmax(0.0, half_w - (double)r);
+	double inner_y = fmax(0.0, half_h - (double)r);
+
+	for (int y = 0; y < sz; y++) {
 		uint32_t *row = (uint32_t *)(px + y * stride);
-		double dy = ((double)y + 0.5 - (double)H) / (double)H;
-		for (int x = 0; x < S; x++) {
-			double dx = ((double)x + 0.5 - (double)H) / (double)H;
-			double d = hypot(dx, dy);
+		double dy = fabs(((double)y + 0.5) - (double)sz * 0.5);
+		for (int x = 0; x < sz; x++) {
+			double dx = fabs(((double)x + 0.5) - (double)sz * 0.5);
+			double qx = fmax(0.0, dx - inner_x);
+			double qy = fmax(0.0, dy - inner_y);
+			double sdf = hypot(qx, qy) - (double)r;
 			double a = 0.0;
-			if (d < 1.0) {
-				/* Smooth cubic falloff — zero visible banding/steps */
-				double t = 1.0 - d;
-				a = t * t * t * 0.42;
+			if (sdf <= 0.0) {
+				a = 0.44;
+			} else if (sdf < (double)pad) {
+				double t = 1.0 - sdf / (double)pad;
+				a = t * t * t * 0.44;
 			}
 			unsigned int a8 = (unsigned int)(a * 255.0 + 0.5);
 			if (a8 > 255) a8 = 255;
-			/* Premultiplied black ARGB */
 			row[x] = (a8 << 24);
 		}
 	}
 	cairo_surface_mark_dirty(surf);
 	cairo_surface_flush(surf);
-	g_shadow_tex = wlr_texture_from_pixels(renderer, DRM_FORMAT_ARGB8888,
-			(uint32_t)stride, (uint32_t)S, (uint32_t)S, px);
+	struct wlr_texture *tex = wlr_texture_from_pixels(renderer, DRM_FORMAT_ARGB8888,
+			(uint32_t)stride, (uint32_t)sz, (uint32_t)sz, px);
 	cairo_surface_destroy(surf);
-	return g_shadow_tex;
+	if (!tex) {
+		return NULL;
+	}
+
+	for (size_t i = 0; i < SHADOW_CACHE_CAP; i++) {
+		if (!g_shadow_cache[i].used) {
+			g_shadow_cache[i].used = true;
+			g_shadow_cache[i].r_bucket = r;
+			g_shadow_cache[i].tex = tex;
+			return tex;
+		}
+	}
+	/* Fallback: replace slot 0 */
+	if (g_shadow_cache[0].tex) wlr_texture_destroy(g_shadow_cache[0].tex);
+	g_shadow_cache[0].r_bucket = r;
+	g_shadow_cache[0].tex = tex;
+	return tex;
 }
 
 void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output *output,
@@ -393,7 +441,6 @@ void il_render_add_rounded_outline(struct wlr_render_pass *pass, struct wlr_outp
 void il_render_add_shadow(struct wlr_render_pass *pass, struct wlr_output *output,
 		double lx, double ly, double lw, double lh, double radius, float strength)
 {
-	(void)radius;
 	struct il_output *il_out = output->data;
 	if (!il_out || !il_out->server || !il_out->server->config.polish_shadows) {
 		return;
@@ -401,33 +448,37 @@ void il_render_add_shadow(struct wlr_render_pass *pass, struct wlr_output *outpu
 	if (lw <= 0.0 || lh <= 0.0 || strength <= 0.01f || !il_out->server->renderer) {
 		return;
 	}
-	struct wlr_texture *tex = get_shadow_tex(il_out->server->renderer);
+	bool rounded = il_out->server->config.polish_rounded_corners;
+	double eff_r = rounded ? fmin(radius, fmin(lw, lh) * 0.5) : 0.0;
+	int r_bucket = (int)llround(eff_r / 4.0) * 4;
+	int pad_px = 0, corner_px = 0;
+	struct wlr_texture *tex = get_shadow_tex(il_out->server->renderer, r_bucket,
+			&pad_px, &corner_px);
 	if (!tex) {
 		return;
 	}
 
-	/* Single smooth 9-slice diffused shadow — no stepped/layered edges */
-	double pad = fmin(20.0, fmax(10.0, 14.0 * strength));
+	double pad = (double)pad_px;
+	double corner = fmin((double)corner_px, fmin(lw, lh) * 0.5 + pad);
 	double oy = 3.0;
 	double x = lx - pad;
 	double y = ly - pad + oy;
 	double w = lw + pad * 2.0;
 	double h = lh + pad * 2.0;
-	double c = pad;
-	double H = 48.0;
-	float alpha = fminf(1.0f, strength * (il_out->server->config.theme.is_light ? 0.58f : 0.85f));
+	double sc = (double)corner_px;
+	double sz = (double)(corner_px * 2 + 4);
+	float alpha = fminf(1.0f, strength * (il_out->server->config.theme.is_light ? 0.58f : 0.90f));
 
+	/* 8 exterior rounded-SDF slices + center core matching exact corner radius */
 	struct { double dx, dy, dw, dh, sx, sy, sw, sh; } slices[8] = {
-		/* 4 smooth radial corners */
-		{ x,         y,         c,           c,           0.0, 0.0, H,   H   },
-		{ x + w - c, y,         c,           c,           H,   0.0, H,   H   },
-		{ x,         y + h - c, c,           c,           0.0, H,   H,   H   },
-		{ x + w - c, y + h - c, c,           c,           H,   H,   H,   H   },
-		/* 4 smooth stretched linear edge gradients */
-		{ x + c,     y,         w - c * 2.0, c,           H - 1.0, 0.0, 2.0, H   },
-		{ x + c,     y + h - c, w - c * 2.0, c,           H - 1.0, H,   2.0, H   },
-		{ x,         y + c,     c,           h - c * 2.0, 0.0, H - 1.0, H,   2.0 },
-		{ x + w - c, y + c,     c,           h - c * 2.0, H,   H - 1.0, H,   2.0 },
+		{ x,              y,              corner,            corner,            0.0,     0.0,     sc,  sc  },
+		{ x + w - corner, y,              corner,            corner,            sz - sc, 0.0,     sc,  sc  },
+		{ x,              y + h - corner, corner,            corner,            0.0,     sz - sc, sc,  sc  },
+		{ x + w - corner, y + h - corner, corner,            corner,            sz - sc, sz - sc, sc,  sc  },
+		{ x + corner,     y,              w - corner * 2.0,  corner,            sc,      0.0,     4.0, sc  },
+		{ x + corner,     y + h - corner, w - corner * 2.0,  corner,            sc,      sz - sc, 4.0, sc  },
+		{ x,              y + corner,     corner,            h - corner * 2.0,  0.0,     sc,      sc,  4.0 },
+		{ x + w - corner, y + corner,     corner,            h - corner * 2.0,  sz - sc, sc,      sc,  4.0 },
 	};
 	for (int i = 0; i < 8; i++) {
 		if (slices[i].dw <= 0.0 || slices[i].dh <= 0.0) continue;
