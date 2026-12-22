@@ -159,6 +159,15 @@ static inline struct wlr_render_color cfg_col(struct il_color c)
 	return (struct wlr_render_color){c.r, c.g, c.b, c.a};
 }
 
+static inline struct wlr_render_color hud_fg_col(const struct il_server *server)
+{
+	struct il_color bg = server->config.hud_bg_color;
+	float lum = 0.299f * bg.r + 0.587f * bg.g + 0.114f * bg.b;
+	return (lum > 0.55f)
+		? (struct wlr_render_color){0.14f, 0.14f, 0.16f, 0.98f}
+		: (struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f};
+}
+
 static void draw_hud_pill(struct wlr_render_pass *pass,
 		struct wlr_output *wlr_output, double px, double py, double pw, double ph);
 
@@ -239,9 +248,13 @@ static void render_slider_row(struct wlr_render_pass *pass, struct wlr_output *w
 		double tx, double ty, double tw, double row_y, int pct,
 		struct wlr_render_color fill_col, const char *txt)
 {
+	struct il_output *il_out = wlr_output->data;
+	struct wlr_render_color fg = (il_out && il_out->server)
+		? hud_fg_col(il_out->server)
+		: (struct wlr_render_color){0.88f, 0.92f, 0.98f, 0.95f};
 	const double th = 7.0;
 	add_logical_rect(pass, wlr_output, tx, ty, tw, th,
-			(struct wlr_render_color){0.17f, 0.21f, 0.28f, 0.95f});
+			(struct wlr_render_color){0.17f, 0.21f, 0.28f, 0.45f});
 	double fw = tw * ((double)pct / 100.0);
 	if (fw > 0.5) {
 		add_logical_rect(pass, wlr_output, tx, ty, fw, th, fill_col);
@@ -249,10 +262,8 @@ static void render_slider_row(struct wlr_render_pass *pass, struct wlr_output *w
 	double kx = tx + fw - 4.0;
 	if (kx < tx - 2.0) kx = tx - 2.0;
 	if (kx > tx + tw - 6.0) kx = tx + tw - 6.0;
-	add_logical_rect(pass, wlr_output, kx, ty - 4.0, 8.0, 15.0,
-			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 0.96f});
-	il_font_draw(pass, wlr_output, txt, tx + tw + 8.0, row_y + 5.0, 1.45, 42.0,
-			(struct wlr_render_color){0.88f, 0.92f, 0.98f, 0.95f});
+	add_logical_rect(pass, wlr_output, kx, ty - 4.0, 8.0, 15.0, fg);
+	il_font_draw(pass, wlr_output, txt, tx + tw + 8.0, row_y + 5.0, 1.45, 42.0, fg);
 }
 
 static void render_speaker_glyph(struct wlr_render_pass *pass, struct wlr_output *wlr_output,
@@ -1065,7 +1076,9 @@ static double draw_usage_pill(struct wlr_render_pass *pass,
 	}
 
 	il_font_draw(pass, wlr_output, label, bx + bar_w + 7.0, py + 8.0, font_px,
-			tw + 2.0, (struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+			tw + 2.0, ((struct il_output *)wlr_output->data)->server
+				? hud_fg_col(((struct il_output *)wlr_output->data)->server)
+				: (struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
 	return pw;
 }
 
@@ -1087,8 +1100,8 @@ static double render_clock_hud(struct wlr_render_pass *pass,
 	double px = ((double)vp_w - pw) * 0.5;
 
 	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
-	il_font_draw(pass, output->wlr_output, st->clock_text, px + 12.0, py + 8.0,
-			font_px, tw + 2.0, (struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+	il_font_draw(pass, output->wlr_output, st->clock_text, px + 12.0, py + 7.5,
+			font_px, tw + 2.0, hud_fg_col(output->server));
 	return px;
 }
 
@@ -1176,8 +1189,8 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 
 	char txt[16];
 	snprintf(txt, sizeof(txt), bat->charging ? "%d%%+" : "%d%%", bat->capacity);
-	il_font_draw(pass, output->wlr_output, txt, px + 34.0, py + 8.0, 1.6, 52.0,
-			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+	il_font_draw(pass, output->wlr_output, txt, px + 34.0, py + 7.5, 1.6, 52.0,
+			hud_fg_col(output->server));
 
 	if (bat->power_available) {
 		add_logical_rect(pass, output->wlr_output, px + 84.0, py + 5.0, 1.0, ph - 10.0,
@@ -1274,9 +1287,6 @@ static void render_world_islands(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
 	const struct il_canvas *c = &output->server->canvas;
-	if (!il_canvas_is_unfocused(c)) {
-		return;
-	}
 	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
 		const struct il_bookmark *bm = &c->bookmarks[i];
 		if (!bm->used) {
@@ -1300,16 +1310,16 @@ static void render_world_islands(struct wlr_render_pass *pass,
 			struct wlr_render_color ac = cfg_col(output->server->config.accent_color);
 			il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.8, ac);
 			il_font_draw(pass, output->wlr_output, label,
-					px + 12.0, py + 7.0, 1.65, pw - 26.0,
-					(struct wlr_render_color){0.96f, 0.98f, 1.0f, 1.0f});
+					px + 12.0, py + 7.5, 1.65, pw - 26.0, hud_fg_col(output->server));
 			double cur_x = px + 12.0 + tw + 2.0;
 			if (cur_x > px + pw - 10.0) cur_x = px + pw - 10.0;
 			add_logical_rect(pass, output->wlr_output,
 					cur_x, py + 6.0, 2.0, ph - 12.0, ac);
 		} else {
+			struct wlr_render_color ac = cfg_col(output->server->config.accent_color);
 			il_font_draw(pass, output->wlr_output, label,
-					sx - tw * 0.5, py + 5.0, 1.5, tw + 4.0,
-					(struct wlr_render_color){0.96f, 0.78f, 0.34f, 0.96f});
+					sx - tw * 0.5, py + 6.5, 1.5, tw + 4.0,
+					(struct wlr_render_color){ac.r, ac.g, ac.b, 0.96f});
 		}
 	}
 }
@@ -1403,7 +1413,7 @@ static void render_islands_bar(struct wlr_render_pass *pass,
 		}
 		draw_hud_pill(pass, output->wlr_output, x, py, cw, ph);
 		il_font_draw(pass, output->wlr_output, nm, x + 8.0, py + 7.0, 1.4, cw - 26.0,
-				(struct wlr_render_color){0.92f, 0.95f, 1.0f, 1.0f});
+				hud_fg_col(server));
 		il_font_draw(pass, output->wlr_output, "x", x + cw - 15.0, py + 7.0, 1.4, 12.0,
 				(struct wlr_render_color){0.92f, 0.48f, 0.52f, 0.95f});
 		x += cw + 6.0;
@@ -1552,8 +1562,8 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 			draw_hud_pill(pass, output->wlr_output, bx, by, bw, 24.0);
 			il_render_add_outline(pass, output->wlr_output, bx, by, bw, 24.0, 1.2, ac);
 			il_font_draw_bold(pass, output->wlr_output, lbl,
-					bx + 12.0, by + 5.0, 1.45, tw + 4.0,
-					(struct wlr_render_color){0.96f, 0.98f, 1.0f, 1.0f});
+					bx + 12.0, by + 6.5, 1.45, tw + 4.0,
+					hud_fg_col(server));
 		}
 	}
 }

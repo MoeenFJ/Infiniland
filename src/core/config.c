@@ -134,8 +134,8 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->zoom_max = 4.00;
 	cfg->edge_swipe_zone = 26.0;
 	cfg->edge_swipe_dist = 42.0;
-	cfg->pill_unfocus_swipe = 30.0;
-	cfg->pill_overview_swipe = 115.0;
+	cfg->pill_unfocus_swipe = 55.0;
+	cfg->pill_overview_swipe = 220.0;
 	cfg->palm_reject_ms = 300;
 
 	cfg->stylus_swap_buttons = true;
@@ -230,9 +230,9 @@ bool il_config_load(struct il_config *cfg)
 		} else if (strcmp(k, "edge_swipe_dist") == 0) {
 			cfg->edge_swipe_dist = clampd(atof(v), 20.0, 140.0);
 		} else if (strcmp(k, "pill_unfocus_swipe") == 0) {
-			cfg->pill_unfocus_swipe = clampd(atof(v), 16.0, 90.0);
+			cfg->pill_unfocus_swipe = clampd(atof(v), 16.0, 160.0);
 		} else if (strcmp(k, "pill_overview_swipe") == 0) {
-			cfg->pill_overview_swipe = clampd(atof(v), 65.0, 320.0);
+			cfg->pill_overview_swipe = clampd(atof(v), 80.0, 480.0);
 		} else if (strcmp(k, "palm_reject_ms") == 0) {
 			cfg->palm_reject_ms = (uint32_t)clampi(atoi(v), 0, 1500);
 		} else if (strcmp(k, "stylus_swap_buttons") == 0) {

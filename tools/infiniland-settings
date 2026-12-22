@@ -31,8 +31,8 @@ DEFAULTS = {
     "zoom_max": 4.00,
     "edge_swipe_zone": 26.0,
     "edge_swipe_dist": 42.0,
-    "pill_unfocus_swipe": 30.0,
-    "pill_overview_swipe": 115.0,
+    "pill_unfocus_swipe": 55.0,
+    "pill_overview_swipe": 220.0,
     "palm_reject_ms": 300,
     "stylus_swap_buttons": True,
     # OSK
@@ -57,6 +57,139 @@ DEFAULTS = {
     "launcher_auto_osk": True,
     "launcher_show_pinned": True,
 }
+
+THEMES = [
+    (
+        "Midnight",
+        {
+            "bg_color": "#161920",
+            "grid_color": "#2b3647",
+            "grid_alpha": 0.45,
+            "accent_color": "#59e0db",
+            "hud_bg_color": "#171c29",
+            "hud_bg_alpha": 0.90,
+            "osk_bg_color": "#12161f",
+            "osk_key_color": "#212938",
+        },
+    ),
+    (
+        "Gruvbox Dark",
+        {
+            "bg_color": "#282828",
+            "grid_color": "#504945",
+            "grid_alpha": 0.48,
+            "accent_color": "#fabd2f",
+            "hud_bg_color": "#1d2021",
+            "hud_bg_alpha": 0.92,
+            "osk_bg_color": "#1d2021",
+            "osk_key_color": "#3c3836",
+        },
+    ),
+    (
+        "Gruvbox Light",
+        {
+            "bg_color": "#fbf1c7",
+            "grid_color": "#d5c4a1",
+            "grid_alpha": 0.65,
+            "accent_color": "#b57614",
+            "hud_bg_color": "#ebdbb2",
+            "hud_bg_alpha": 0.94,
+            "osk_bg_color": "#ebdbb2",
+            "osk_key_color": "#fbf1c7",
+        },
+    ),
+    (
+        "Paper",
+        {
+            "bg_color": "#f5f1e6",
+            "grid_color": "#cfc6b2",
+            "grid_alpha": 0.55,
+            "accent_color": "#2f5d8a",
+            "hud_bg_color": "#eae3d2",
+            "hud_bg_alpha": 0.94,
+            "osk_bg_color": "#e6dfd0",
+            "osk_key_color": "#fcfaf2",
+        },
+    ),
+    (
+        "Nord",
+        {
+            "bg_color": "#2e3440",
+            "grid_color": "#434c5e",
+            "grid_alpha": 0.50,
+            "accent_color": "#88c0d0",
+            "hud_bg_color": "#242933",
+            "hud_bg_alpha": 0.92,
+            "osk_bg_color": "#242933",
+            "osk_key_color": "#3b4252",
+        },
+    ),
+    (
+        "Catppuccin",
+        {
+            "bg_color": "#1e1e2e",
+            "grid_color": "#313244",
+            "grid_alpha": 0.55,
+            "accent_color": "#cba6f7",
+            "hud_bg_color": "#181825",
+            "hud_bg_alpha": 0.92,
+            "osk_bg_color": "#181825",
+            "osk_key_color": "#313244",
+        },
+    ),
+    (
+        "Solarized Dark",
+        {
+            "bg_color": "#002b36",
+            "grid_color": "#073642",
+            "grid_alpha": 0.70,
+            "accent_color": "#2aa198",
+            "hud_bg_color": "#00212b",
+            "hud_bg_alpha": 0.92,
+            "osk_bg_color": "#00212b",
+            "osk_key_color": "#073642",
+        },
+    ),
+    (
+        "Rosé Pine Dawn",
+        {
+            "bg_color": "#faf4ed",
+            "grid_color": "#dfdad9",
+            "grid_alpha": 0.65,
+            "accent_color": "#d7827e",
+            "hud_bg_color": "#f2e9e1",
+            "hud_bg_alpha": 0.95,
+            "osk_bg_color": "#f2e9e1",
+            "osk_key_color": "#fffaf3",
+        },
+    ),
+    (
+        "Obsidian OLED",
+        {
+            "bg_color": "#000000",
+            "grid_color": "#1a1f29",
+            "grid_alpha": 0.50,
+            "accent_color": "#00e5a0",
+            "hud_bg_color": "#0a0c10",
+            "hud_bg_alpha": 0.92,
+            "osk_bg_color": "#050608",
+            "osk_key_color": "#141820",
+        },
+    ),
+    (
+        "Matcha",
+        {
+            "bg_color": "#1a221d",
+            "grid_color": "#2f3d34",
+            "grid_alpha": 0.52,
+            "accent_color": "#8bd49c",
+            "hud_bg_color": "#131915",
+            "hud_bg_alpha": 0.92,
+            "osk_bg_color": "#131915",
+            "osk_key_color": "#243028",
+        },
+    ),
+]
 
 BOOL_KEYS = {
     "stylus_swap_buttons",
@@ -331,11 +464,76 @@ class SettingsWindow(Adw.PreferencesWindow):
         group.add(row)
         return row
 
+    def _apply_theme(self, name, values):
+        for k, v in values.items():
+            self.cfg[k] = v
+        self._updating = True
+        for setter in self._setters:
+            setter()
+        self._updating = False
+        self._flush_save()
+        self.add_toast(Adw.Toast(title=f"Applied {name}"))
+
     def _build_appearance_page(self):
         page = Adw.PreferencesPage(
             title="Appearance", icon_name="applications-graphics-symbolic"
         )
         self.add(page)
+
+        theme_grp = Adw.PreferencesGroup(
+            title="Themes",
+            description="Tap a preset to apply canvas, HUD, and keyboard colors live.",
+        )
+        page.add(theme_grp)
+
+        flow = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            row_spacing=8,
+            column_spacing=8,
+            max_children_per_line=5,
+            min_children_per_line=2,
+            margin_top=6,
+            margin_bottom=6,
+        )
+        for name, vals in THEMES:
+            btn = Gtk.Button()
+            btn.set_hexpand(True)
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            box.set_margin_top(4)
+            box.set_margin_bottom(4)
+            box.set_margin_start(6)
+            box.set_margin_end(6)
+
+            bg_swatch = Gtk.DrawingArea(content_width=18, content_height=18)
+            bg_rgba = rgba_from_hex(vals["bg_color"])
+            acc_rgba = rgba_from_hex(vals["accent_color"])
+
+            def make_draw(c_bg, c_acc):
+                def draw(_area, cr, w, h):
+                    cr.set_source_rgb(c_bg.red, c_bg.green, c_bg.blue)
+                    cr.rectangle(0, 0, w, h)
+                    cr.fill()
+                    cr.set_source_rgb(c_acc.red, c_acc.green, c_acc.blue)
+                    cr.rectangle(w * 0.55, h * 0.55, w * 0.45, h * 0.45)
+                    cr.fill()
+                    cr.set_source_rgba(0.5, 0.5, 0.5, 0.55)
+                    cr.set_line_width(1.0)
+                    cr.rectangle(0.5, 0.5, w - 1, h - 1)
+                    cr.stroke()
+                return draw
+
+            bg_swatch.set_draw_func(make_draw(bg_rgba, acc_rgba))
+            lbl = Gtk.Label(label=name, xalign=0.0)
+            box.append(bg_swatch)
+            box.append(lbl)
+            btn.set_child(box)
+            btn.connect("clicked", lambda _b, n=name, v=vals: self._apply_theme(n, v))
+            flow.insert(btn, -1)
+
+        theme_row = Adw.PreferencesRow(activatable=False, selectable=False)
+        theme_row.set_child(flow)
+        theme_grp.add(theme_row)
 
         font_grp = Adw.PreferencesGroup(
             title="Typography",
@@ -423,17 +621,17 @@ class SettingsWindow(Adw.PreferencesWindow):
             "Pill swipe up: Unfocus (px)",
             "Short swipe up zooms out to show HUD",
             16,
-            90,
-            2,
+            160,
+            5,
         )
         self._add_spin(
             gest_grp,
             "pill_overview_swipe",
             "Pill swipe up: All Windows (px)",
             "Deep swipe up opens spatial exposé overview",
-            65,
-            320,
-            5,
+            80,
+            480,
+            10,
         )
 
         pen_grp = Adw.PreferencesGroup(title="Stylus & Palm Rejection")

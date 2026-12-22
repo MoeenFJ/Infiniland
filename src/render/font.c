@@ -254,7 +254,10 @@ static void draw_internal(struct wlr_render_pass *pass, struct wlr_output *outpu
 		pango_layout_set_text(layout, text, -1);
 
 		int lw_px = 0, lh_px = 0;
-		pango_layout_get_pixel_size(layout, &lw_px, &lh_px);
+		PangoRectangle ink_rect = {0}, log_rect = {0};
+		pango_layout_get_pixel_extents(layout, &ink_rect, &log_rect);
+		lw_px = log_rect.width;
+		lh_px = log_rect.height;
 		pango_font_description_free(desc);
 
 		if (lw_px <= 0 || lh_px <= 0) {
@@ -276,7 +279,8 @@ static void draw_internal(struct wlr_render_pass *pass, struct wlr_output *outpu
 		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
 		cairo_scale(cr, q_scale, q_scale);
-		cairo_move_to(cr, (double)pad, (double)pad);
+		/* Compensate for logical rect X/Y so strong-RTL text (e.g. Persian) isn't clipped! */
+		cairo_move_to(cr, (double)pad - (double)log_rect.x, (double)pad - (double)log_rect.y);
 		cairo_set_source_rgba(cr,
 				(double)r8 / 255.0,
 				(double)g8 / 255.0,
@@ -319,9 +323,9 @@ static void draw_internal(struct wlr_render_pass *pass, struct wlr_output *outpu
 		return;
 	}
 
-	/* Shift slightly up-left to compensate for 2px glyph padding and match baseline box. */
+	/* Compensate for exact 2px padding so glyphs align vertically as callers expect. */
 	double dx = lx - 2.0;
-	double dy = ly - 3.5;
+	double dy = ly - 2.0;
 	struct wlr_box dst = il_render_to_buffer_box(output, dx, dy, e->log_w, e->log_h);
 	wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
 		.texture = e->tex,

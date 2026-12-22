@@ -355,6 +355,18 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
+	/* All-Windows Overview is modal: ignore 2/3-finger canvas zoom & pan while active. */
+	if (server->overview.active) {
+		if (input->touch_count == 1) {
+			input->touch_mode = IL_TOUCH_OVERVIEW;
+			input->tap_candidate = true;
+			il_overview_handle_motion(server, sx, sy);
+		} else {
+			input->tap_candidate = false;
+		}
+		return;
+	}
+
 	/* 2 fingers: zoom/pan in Unfocused mode; reserved for apps in Focus mode */
 	if (input->touch_count == 2) {
 		if (il_canvas_is_unfocused(&server->canvas) &&
@@ -405,12 +417,6 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
 		input->touch_mode = IL_TOUCH_OSK;
 		input->tap_candidate = false;
-		return;
-	}
-	if (server->overview.active) {
-		input->touch_mode = IL_TOUCH_OVERVIEW;
-		input->tap_candidate = true;
-		il_overview_handle_motion(server, sx, sy);
 		return;
 	}
 	if (il_server_hud_visible(server) &&
