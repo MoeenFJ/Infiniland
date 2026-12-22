@@ -108,6 +108,7 @@ struct il_server {
 
 	bool running;
 	bool restart_requested;
+	bool bg_pending;
 };
 
 bool il_server_init(struct il_server *server);

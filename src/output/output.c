@@ -165,7 +165,7 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 	}
 
 	if (server->canvas.animating || server->canvas.inertia_active ||
-	    edge_panning || launcher_active || overview_active) {
+	    edge_panning || launcher_active || overview_active || server->bg_pending) {
 		wlr_output_schedule_frame(output->wlr_output);
 	}
 }

@@ -6,6 +6,7 @@ running Infiniland compositor reloads changes immediately via inotify.
 """
 
 import os
+import random
 import sys
 import gi
 
@@ -25,6 +26,17 @@ DEFAULTS = {
     "hud_bg_alpha": 0.90,
     "border_active_w": 2.0,
     "border_idle_w": 1.0,
+    # Background
+    "bg_style": 0,
+    "bg_strength": 0.55,
+    "bg_seed": 42,
+    "bg_show_grid": True,
+    # Visual polish (all on by default)
+    "polish_rounded_corners": True,
+    "polish_shadows": True,
+    "polish_titlebar_icons": True,
+    "polish_refined_origin": True,
+    "polish_focus_glow": True,
     # Canvas & Gestures
     "zoom_unfocus_threshold": 0.60,
     "zoom_min": 0.12,
@@ -192,6 +204,12 @@ THEMES = [
 ]
 
 BOOL_KEYS = {
+    "bg_show_grid",
+    "polish_rounded_corners",
+    "polish_shadows",
+    "polish_titlebar_icons",
+    "polish_refined_origin",
+    "polish_focus_glow",
     "stylus_swap_buttons",
     "osk_floating",
     "osk_show_fn_row",
@@ -202,13 +220,14 @@ BOOL_KEYS = {
     "launcher_show_pinned",
 }
 
-INT_KEYS = {"palm_reject_ms", "osk_lang", "launcher_sort", "launcher_cols"}
+INT_KEYS = {"bg_style", "bg_seed", "palm_reject_ms", "osk_lang", "launcher_sort", "launcher_cols"}
 FLOAT_KEYS = {
     "font_scale",
     "grid_alpha",
     "hud_bg_alpha",
     "border_active_w",
     "border_idle_w",
+    "bg_strength",
     "zoom_unfocus_threshold",
     "zoom_min",
     "zoom_max",
@@ -299,6 +318,19 @@ def save_config(cfg):
         f"border_active_w={cfg['border_active_w']:.1f}",
         f"border_idle_w={cfg['border_idle_w']:.1f}",
         "",
+        "[background]",
+        f"bg_style={int(cfg['bg_style'])}",
+        f"bg_strength={cfg['bg_strength']:.2f}",
+        f"bg_seed={int(cfg['bg_seed'])}",
+        f"bg_show_grid={b('bg_show_grid')}",
+        "",
+        "[polish]",
+        f"polish_rounded_corners={b('polish_rounded_corners')}",
+        f"polish_shadows={b('polish_shadows')}",
+        f"polish_titlebar_icons={b('polish_titlebar_icons')}",
+        f"polish_refined_origin={b('polish_refined_origin')}",
+        f"polish_focus_glow={b('polish_focus_glow')}",
+        "",
         "[canvas]",
         f"zoom_unfocus_threshold={cfg['zoom_unfocus_threshold']:.2f}",
         f"zoom_min={cfg['zoom_min']:.2f}",
@@ -364,6 +396,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._setters = []
 
         self._build_appearance_page()
+        self._build_background_page()
         self._build_canvas_page()
         self._build_osk_page()
         self._build_launcher_page()
@@ -578,6 +611,17 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._add_spin(border_grp, "border_active_w", "Active border width (px)", None, 1.0, 6.0, 0.5, digits=1)
         self._add_spin(border_grp, "border_idle_w", "Inactive border width (px)", None, 0.0, 4.0, 0.5, digits=1)
 
+        polish_grp = Adw.PreferencesGroup(
+            title="Visual Polish",
+            description="Lightweight cached effects tuned for low CPU and RAM usage.",
+        )
+        page.add(polish_grp)
+        self._add_switch(polish_grp, "polish_rounded_corners", "Rounded corners", "Soft corners on pills, dock, launcher, panels, and OSK keys")
+        self._add_switch(polish_grp, "polish_shadows", "Drop shadows", "Subtle elevation shadows under windows and overlays")
+        self._add_switch(polish_grp, "polish_titlebar_icons", "Titlebar app icons", "Reuse cached launcher icons in window titlebars")
+        self._add_switch(polish_grp, "polish_refined_origin", "Refined origin compass", "Subtle ring and ticks at canvas origin (0, 0)")
+        self._add_switch(polish_grp, "polish_focus_glow", "Active window focus glow", "Soft accent halo around the focused window")
+
         reset_grp = Adw.PreferencesGroup()
         page.add(reset_grp)
         reset_row = Adw.ActionRow(
@@ -589,6 +633,123 @@ class SettingsWindow(Adw.PreferencesWindow):
         reset_btn.connect("clicked", self._reset_defaults)
         reset_row.add_suffix(reset_btn)
         reset_grp.add(reset_row)
+
+    def _build_background_page(self):
+        page = Adw.PreferencesPage(
+            title="Background", icon_name="preferences-desktop-wallpaper-symbolic"
+        )
+        self.add(page)
+
+        self._bg_buttons = {}
+
+        def sync_bg_buttons():
+            cur = int(self.cfg["bg_style"])
+            for sid, btn in self._bg_buttons.items():
+                if sid == cur:
+                    btn.add_css_class("suggested-action")
+                else:
+                    btn.remove_css_class("suggested-action")
+
+        def select_bg(sid):
+            self.cfg["bg_style"] = sid
+            sync_bg_buttons()
+            self._schedule_save()
+
+        def make_bg_grid(items):
+            flow = Gtk.FlowBox(
+                selection_mode=Gtk.SelectionMode.NONE,
+                homogeneous=True,
+                row_spacing=8,
+                column_spacing=8,
+                max_children_per_line=4,
+                min_children_per_line=2,
+                margin_top=6,
+                margin_bottom=6,
+            )
+            for sid, label in items:
+                btn = Gtk.Button(label=label)
+                btn.set_hexpand(True)
+                btn.connect("clicked", lambda _b, s=sid: select_bg(s))
+                self._bg_buttons[sid] = btn
+                flow.insert(btn, -1)
+            row = Adw.PreferencesRow(activatable=False, selectable=False)
+            row.set_child(flow)
+            return row
+
+        pat_grp = Adw.PreferencesGroup(
+            title="Patterns",
+            description="Seamless single-tile repeating textures (256 KB VRAM, ~0% idle CPU).",
+        )
+        page.add(pat_grp)
+        pat_grp.add(
+            make_bg_grid(
+                [
+                    (0, "Solid"),
+                    (1, "Paper Grain"),
+                    (2, "Dot Matrix"),
+                    (3, "Blueprint"),
+                    (4, "Isometric"),
+                    (5, "Seigaiha"),
+                    (6, "Crosshatch"),
+                ]
+            )
+        )
+
+        proc_grp = Adw.PreferencesGroup(
+            title="Procedural Infinite Canvas",
+            description="Deterministic world-space chunks cached lazily as you explore.",
+        )
+        page.add(proc_grp)
+        proc_grp.add(
+            make_bg_grid(
+                [
+                    (7, "Topographic"),
+                    (8, "Starfield"),
+                    (9, "Dunes"),
+                    (10, "Terrain Map"),
+                ]
+            )
+        )
+
+        seed_row = self._add_spin(
+            proc_grp,
+            "bg_seed",
+            "World seed",
+            "Controls deterministic layout of procedural chunks",
+            0,
+            999999,
+            1,
+            as_int=True,
+        )
+        rand_btn = Gtk.Button(label="Random", valign=Gtk.Align.CENTER)
+
+        def on_rand(_b):
+            seed_row.set_value(random.randint(1, 999999))
+
+        rand_btn.connect("clicked", on_rand)
+        seed_row.add_suffix(rand_btn)
+
+        tune_grp = Adw.PreferencesGroup(title="Tuning")
+        page.add(tune_grp)
+        self._add_spin(
+            tune_grp,
+            "bg_strength",
+            "Pattern / map intensity",
+            "Lower values keep the background extra subtle behind windows",
+            0.05,
+            1.00,
+            0.05,
+            digits=2,
+        )
+        self._add_switch(
+            tune_grp,
+            "bg_show_grid",
+            "Show adaptive grid overlay",
+            "Render dots and major lines on top of the selected background",
+        )
+
+        self._setters.append(sync_bg_buttons)
+        sync_bg_buttons()
 
     def _build_canvas_page(self):
         page = Adw.PreferencesPage(

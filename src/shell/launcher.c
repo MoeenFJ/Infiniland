@@ -1221,6 +1221,28 @@ bool il_launcher_dock_handle_tap(struct il_server *server, int vp_w, int vp_h,
 	return true;
 }
 
+struct wlr_texture *il_launcher_find_icon(struct il_server *server, const char *app_id)
+{
+	if (!server || !app_id || !app_id[0]) {
+		return NULL;
+	}
+	il_launcher_ensure_populated(server);
+	struct il_launcher *l = &server->launcher;
+	for (size_t i = 0; i < l->count; i++) {
+		struct il_app_entry *e = &l->entries[i];
+		if (strcasecmp(e->desktop_id, app_id) == 0 ||
+		    strcasecmp(e->name, app_id) == 0 ||
+		    strcasecmp(e->icon_name, app_id) == 0) {
+			if (!e->icon_loaded) {
+				e->icon_loaded = true;
+				e->icon_tex = load_icon_texture(server, e->icon_name);
+			}
+			return e->icon_tex;
+		}
+	}
+	return NULL;
+}
+
 void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *output,
 		int vp_w, int vp_h)
 {
@@ -1239,7 +1261,8 @@ void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *out
 	}
 
 	const struct il_theme *th = &server->config.theme;
-	il_render_add_rect(pass, output->wlr_output, dock.x, dock.y, dock.width, dock.height,
+	il_render_add_shadow(pass, output->wlr_output, dock.x, dock.y, dock.width, dock.height, 12.0, 0.78f);
+	il_render_add_rounded_rect(pass, output->wlr_output, dock.x, dock.y, dock.width, dock.height, 12.0,
 			il_wlr_col(th->surface));
 	il_render_add_outline(pass, output->wlr_output,
 			dock.x, dock.y, dock.width, dock.height, 1.2, il_wlr_col(th->border));
@@ -1247,7 +1270,7 @@ void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *out
 	for (size_t i = 0; i < count; i++) {
 		double x = (double)(dock.x + 7 + (int)i * (slot_sz + gap));
 		double y = (double)(dock.y + 3);
-		il_render_add_rect(pass, output->wlr_output, x, y, slot_sz, slot_sz,
+		il_render_add_rounded_rect(pass, output->wlr_output, x, y, slot_sz, slot_sz, 8.0,
 				il_wlr_col_a(th->surface_alt, 0.85f));
 		render_app_icon(pass, output->wlr_output, server, entries[i],
 				x + 5.0, y + 4.0, 32.0, 1.0f);
@@ -1266,7 +1289,7 @@ static void render_launcher_tile(struct wlr_render_pass *pass,
 		int tile_w, int tile_h, float alpha, bool pinned)
 {
 	const struct il_theme *th = &server->config.theme;
-	il_render_add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h,
+	il_render_add_rounded_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h, 10.0,
 			il_wlr_col_a(th->surface_alt, alpha));
 	il_render_add_outline(pass, output->wlr_output, tx, ty, tile_w, tile_h, 1.0,
 			pinned ? il_wlr_col_a(th->accent_border, 0.55f * alpha)
@@ -1327,7 +1350,8 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	struct wlr_render_color pborder = il_wlr_col_a(th->border_strong, alpha);
 	struct wlr_render_color ctrl_bg = il_wlr_col_a(th->surface_alt, alpha);
 
-	il_render_add_rect(pass, output->wlr_output, panel.x, py, panel.width, panel.height,
+	il_render_add_shadow(pass, output->wlr_output, panel.x, py, panel.width, panel.height, 14.0, 1.0f * alpha);
+	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, py, panel.width, panel.height, 14.0,
 			(struct wlr_render_color){th->surface.r, th->surface.g, th->surface.b, 0.97f * alpha});
 	il_render_add_outline(pass, output->wlr_output,
 			panel.x, py, panel.width, panel.height, 1.5, pborder);

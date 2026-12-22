@@ -81,6 +81,19 @@ struct il_config {
 	double border_active_w;
 	double border_idle_w;
 
+	/* Background (patterns & procedural infinite chunks) */
+	int bg_style;         /* enum il_bg_style */
+	double bg_strength;   /* 0.05 .. 1.0 */
+	int bg_seed;          /* procedural world seed */
+	bool bg_show_grid;    /* adaptive world dot/major grid overlay */
+
+	/* Visual polish (all on by default, toggleable in Settings) */
+	bool polish_rounded_corners;
+	bool polish_shadows;
+	bool polish_titlebar_icons;
+	bool polish_refined_origin;
+	bool polish_focus_glow;
+
 	/* Canvas & Gestures */
 	double zoom_unfocus_threshold;
 	double zoom_min;

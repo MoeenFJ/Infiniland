@@ -1,4 +1,5 @@
 #include "infiniland/render.h"
+#include "infiniland/background.h"
 #include "infiniland/bluetooth_panel.h"
 #include "infiniland/canvas.h"
 #include "infiniland/font.h"
@@ -18,12 +19,17 @@
 #include "infiniland/text_input.h"
 #include "infiniland/view.h"
 
+#include <cairo/cairo.h>
+#include <libdrm/drm_fourcc.h>
 #include <math.h>
 #include <pixman.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <wlr/render/pass.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_data_device.h>
@@ -118,6 +124,178 @@ void il_render_add_outline(struct wlr_render_pass *pass, struct wlr_output *outp
 	il_render_add_rect(pass, output, lx, ly + lh - t, lw, t, color);
 	il_render_add_rect(pass, output, lx, ly, t, lh, color);
 	il_render_add_rect(pass, output, lx + lw - t, ly, t, lh, color);
+}
+
+#define RRECT_CACHE_CAP 48
+
+struct rrect_cache_entry {
+	bool used;
+	int r_px;
+	uint8_t r, g, b, a;
+	uint64_t last_use;
+	struct wlr_texture *tex;
+};
+
+static struct rrect_cache_entry g_rrect_cache[RRECT_CACHE_CAP];
+static uint64_t g_rrect_seq = 0;
+
+void il_render_clear_fx_cache(void)
+{
+	for (size_t i = 0; i < RRECT_CACHE_CAP; i++) {
+		if (g_rrect_cache[i].tex) {
+			wlr_texture_destroy(g_rrect_cache[i].tex);
+			g_rrect_cache[i].tex = NULL;
+		}
+		g_rrect_cache[i].used = false;
+	}
+}
+
+static uint8_t col_u8(float v)
+{
+	if (v < 0.0f) v = 0.0f;
+	if (v > 1.0f) v = 1.0f;
+	return (uint8_t)lroundf(v * 255.0f);
+}
+
+static struct wlr_texture *get_rrect_disc(struct wlr_renderer *renderer,
+		int r_px, struct wlr_render_color color)
+{
+	uint8_t r8 = col_u8(color.r);
+	uint8_t g8 = col_u8(color.g);
+	uint8_t b8 = col_u8(color.b);
+	uint8_t a8 = col_u8(color.a);
+
+	size_t free_idx = RRECT_CACHE_CAP;
+	size_t lru_idx = 0;
+	uint64_t lru_seq = UINT64_MAX;
+	for (size_t i = 0; i < RRECT_CACHE_CAP; i++) {
+		struct rrect_cache_entry *e = &g_rrect_cache[i];
+		if (!e->used) {
+			if (free_idx == RRECT_CACHE_CAP) free_idx = i;
+			continue;
+		}
+		if (e->r_px == r_px && e->r == r8 && e->g == g8 && e->b == b8 && e->a == a8) {
+			e->last_use = ++g_rrect_seq;
+			return e->tex;
+		}
+		if (e->last_use < lru_seq) {
+			lru_seq = e->last_use;
+			lru_idx = i;
+		}
+	}
+
+	int sz = r_px * 2;
+	cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
+	cairo_t *cr = cairo_create(surf);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+	cairo_paint(cr);
+	cairo_set_source_rgba(cr,
+			(double)r8 / 255.0, (double)g8 / 255.0,
+			(double)b8 / 255.0, (double)a8 / 255.0);
+	cairo_arc(cr, (double)r_px, (double)r_px, (double)r_px, 0.0, 6.283185307179586);
+	cairo_fill(cr);
+	cairo_surface_flush(surf);
+
+	struct wlr_texture *tex = wlr_texture_from_pixels(
+			renderer, DRM_FORMAT_ARGB8888,
+			(uint32_t)cairo_image_surface_get_stride(surf),
+			(uint32_t)sz, (uint32_t)sz,
+			cairo_image_surface_get_data(surf));
+	cairo_destroy(cr);
+	cairo_surface_destroy(surf);
+	if (!tex) {
+		return NULL;
+	}
+
+	size_t idx = (free_idx < RRECT_CACHE_CAP) ? free_idx : lru_idx;
+	struct rrect_cache_entry *slot = &g_rrect_cache[idx];
+	if (slot->tex) {
+		wlr_texture_destroy(slot->tex);
+	}
+	slot->used = true;
+	slot->r_px = r_px;
+	slot->r = r8; slot->g = g8; slot->b = b8; slot->a = a8;
+	slot->last_use = ++g_rrect_seq;
+	slot->tex = tex;
+	return tex;
+}
+
+void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double radius,
+		struct wlr_render_color color)
+{
+	if (lw <= 0.0 || lh <= 0.0 || color.a <= 0.002f) {
+		return;
+	}
+	struct il_output *il_out = output->data;
+	bool enabled = (il_out && il_out->server)
+		? il_out->server->config.polish_rounded_corners
+		: true;
+	double r = fmin(radius, fmin(lw, lh) * 0.5);
+	if (!enabled || r < 2.0 || !il_out || !il_out->server || !il_out->server->renderer) {
+		il_render_add_rect(pass, output, lx, ly, lw, lh, color);
+		return;
+	}
+
+	int r_px = (int)llround(r * fmax(1.0, (double)output->scale));
+	if (r_px < 2) r_px = 2;
+	if (r_px > 24) r_px = 24;
+	struct wlr_texture *disc = get_rrect_disc(il_out->server->renderer, r_px, color);
+	if (!disc) {
+		il_render_add_rect(pass, output, lx, ly, lw, lh, color);
+		return;
+	}
+
+	/* 3 solid interior rects (no overlap with rounded corner cutouts) */
+	if (lw > r * 2.0) {
+		il_render_add_rect(pass, output, lx + r, ly, lw - r * 2.0, lh, color);
+	}
+	if (lh > r * 2.0) {
+		il_render_add_rect(pass, output, lx, ly + r, r, lh - r * 2.0, color);
+		il_render_add_rect(pass, output, lx + lw - r, ly + r, r, lh - r * 2.0, color);
+	}
+
+	/* 4 anti-aliased quarter-circle corners sampled from the cached disc */
+	double fr = (double)r_px;
+	struct { double dx, dy, sx, sy; } q[4] = {
+		{ lx,          ly,          0.0, 0.0 },
+		{ lx + lw - r, ly,          fr,  0.0 },
+		{ lx,          ly + lh - r, 0.0, fr  },
+		{ lx + lw - r, ly + lh - r, fr,  fr  },
+	};
+	for (int i = 0; i < 4; i++) {
+		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+			.texture = disc,
+			.src_box = { q[i].sx, q[i].sy, fr, fr },
+			.dst_box = il_render_to_buffer_box(output, q[i].dx, q[i].dy, r, r),
+			.clip = g_render_clip,
+			.transform = output->transform,
+			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+		});
+	}
+}
+
+void il_render_add_shadow(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double radius, float strength)
+{
+	struct il_output *il_out = output->data;
+	if (!il_out || !il_out->server || !il_out->server->config.polish_shadows) {
+		return;
+	}
+	if (lw <= 0.0 || lh <= 0.0 || strength <= 0.01f) {
+		return;
+	}
+	float s = strength;
+	bool light = il_out->server->config.theme.is_light;
+	if (light) s *= 0.65f;
+	/* Two soft translucent halo passes — crisp elevation with minimal GPU overdraw */
+	il_render_add_rounded_rect(pass, output,
+			lx - 5.0, ly - 1.0, lw + 10.0, lh + 12.0, radius + 5.0,
+			(struct wlr_render_color){0.0f, 0.0f, 0.0f, 0.14f * s});
+	il_render_add_rounded_rect(pass, output,
+			lx - 2.0, ly + 1.0, lw + 4.0, lh + 5.0, radius + 2.0,
+			(struct wlr_render_color){0.0f, 0.0f, 0.0f, 0.22f * s});
 }
 
 #define to_buffer_box il_render_to_buffer_box
@@ -456,52 +634,67 @@ static void render_infinite_grid(struct wlr_render_pass *pass,
 		struct il_output *output, const struct il_canvas *canvas,
 		int vp_w, int vp_h)
 {
-	double step = il_canvas_grid_step(canvas->zoom);
-	double major_step = step * 4.0;
+	const struct il_config *cfg = &output->server->config;
+	const struct il_theme *th = &cfg->theme;
+	if (cfg->bg_show_grid) {
+		double step = il_canvas_grid_step(canvas->zoom);
+		double major_step = step * 4.0;
 
-	double world_left, world_top, world_right, world_bottom;
-	il_canvas_screen_to_world(canvas, vp_w, vp_h, 0.0, 0.0, &world_left, &world_top);
-	il_canvas_screen_to_world(canvas, vp_w, vp_h, (double)vp_w, (double)vp_h,
-			&world_right, &world_bottom);
+		double world_left, world_top, world_right, world_bottom;
+		il_canvas_screen_to_world(canvas, vp_w, vp_h, 0.0, 0.0, &world_left, &world_top);
+		il_canvas_screen_to_world(canvas, vp_w, vp_h, (double)vp_w, (double)vp_h,
+				&world_right, &world_bottom);
 
-	/* Subtle major grid lines */
-	struct il_color gc = output->server->config.grid_color;
-	const struct wlr_render_color major_col = {gc.r * 0.65f, gc.g * 0.65f, gc.b * 0.65f, 1.0f};
-	double start_mx = floor(world_left / major_step) * major_step;
-	for (double wx = start_mx; wx <= world_right; wx += major_step) {
-		double sx, sy;
-		il_canvas_world_to_screen(canvas, vp_w, vp_h, wx, 0.0, &sx, &sy);
-		add_logical_rect(pass, output->wlr_output, sx, 0.0, 1.0, (double)vp_h, major_col);
-	}
-	double start_my = floor(world_top / major_step) * major_step;
-	for (double wy = start_my; wy <= world_bottom; wy += major_step) {
-		double sx, sy;
-		il_canvas_world_to_screen(canvas, vp_w, vp_h, 0.0, wy, &sx, &sy);
-		add_logical_rect(pass, output->wlr_output, 0.0, sy, (double)vp_w, 1.0, major_col);
-	}
-
-	/* Minor grid dots */
-	const struct wlr_render_color dot_col = {gc.r, gc.g, gc.b, 1.0f};
-	double start_x = floor(world_left / step) * step;
-	double start_y = floor(world_top / step) * step;
-	for (double wy = start_y; wy <= world_bottom; wy += step) {
-		for (double wx = start_x; wx <= world_right; wx += step) {
+		/* Subtle major grid lines */
+		const struct wlr_render_color major_col = {th->grid_major.r, th->grid_major.g, th->grid_major.b, 0.42f};
+		double start_mx = floor(world_left / major_step) * major_step;
+		for (double wx = start_mx; wx <= world_right; wx += major_step) {
 			double sx, sy;
-			il_canvas_world_to_screen(canvas, vp_w, vp_h, wx, wy, &sx, &sy);
-			add_logical_rect(pass, output->wlr_output, sx - 1.0, sy - 1.0,
-					2.0, 2.0, dot_col);
+			il_canvas_world_to_screen(canvas, vp_w, vp_h, wx, 0.0, &sx, &sy);
+			add_logical_rect(pass, output->wlr_output, sx, 0.0, 1.0, (double)vp_h, major_col);
+		}
+		double start_my = floor(world_top / major_step) * major_step;
+		for (double wy = start_my; wy <= world_bottom; wy += major_step) {
+			double sx, sy;
+			il_canvas_world_to_screen(canvas, vp_w, vp_h, 0.0, wy, &sx, &sy);
+			add_logical_rect(pass, output->wlr_output, 0.0, sy, (double)vp_w, 1.0, major_col);
+		}
+
+		/* Minor grid dots */
+		const struct wlr_render_color dot_col = {th->grid.r, th->grid.g, th->grid.b, 0.72f};
+		double start_x = floor(world_left / step) * step;
+		double start_y = floor(world_top / step) * step;
+		for (double wy = start_y; wy <= world_bottom; wy += step) {
+			for (double wx = start_x; wx <= world_right; wx += step) {
+				double sx, sy;
+				il_canvas_world_to_screen(canvas, vp_w, vp_h, wx, wy, &sx, &sy);
+				add_logical_rect(pass, output->wlr_output, sx - 1.0, sy - 1.0,
+						2.0, 2.0, dot_col);
+			}
 		}
 	}
 
 	/* Origin (0,0) anchor marker */
 	double ox, oy;
 	il_canvas_world_to_screen(canvas, vp_w, vp_h, 0.0, 0.0, &ox, &oy);
-	if (ox >= -24.0 && ox <= (double)vp_w + 24.0 &&
-	    oy >= -24.0 && oy <= (double)vp_h + 24.0) {
-		struct il_color ac = output->server->config.accent_color;
-		const struct wlr_render_color origin_col = {ac.r, ac.g, ac.b, 0.85f};
-		add_logical_rect(pass, output->wlr_output, ox - 14.0, oy - 1.0, 28.0, 2.0, origin_col);
-		add_logical_rect(pass, output->wlr_output, ox - 1.0, oy - 14.0, 2.0, 28.0, origin_col);
+	if (ox >= -48.0 && ox <= (double)vp_w + 48.0 &&
+	    oy >= -48.0 && oy <= (double)vp_h + 48.0) {
+		struct wlr_render_color ac = il_wlr_col_a(th->accent, 0.72f);
+		if (cfg->polish_refined_origin) {
+			/* Figma/Miro-style subtle compass ring + hairline ticks */
+			il_render_add_rounded_rect(pass, output->wlr_output,
+					ox - 10.0, oy - 10.0, 20.0, 20.0, 10.0,
+					il_wlr_col_a(th->accent, 0.14f));
+			il_render_add_rect(pass, output->wlr_output, ox - 28.0, oy - 0.5, 16.0, 1.0, ac);
+			il_render_add_rect(pass, output->wlr_output, ox + 12.0, oy - 0.5, 16.0, 1.0, ac);
+			il_render_add_rect(pass, output->wlr_output, ox - 0.5, oy - 28.0, 1.0, 16.0, ac);
+			il_render_add_rect(pass, output->wlr_output, ox - 0.5, oy + 12.0, 1.0, 16.0, ac);
+			il_render_add_rounded_rect(pass, output->wlr_output,
+					ox - 3.0, oy - 3.0, 6.0, 6.0, 3.0, ac);
+		} else {
+			add_logical_rect(pass, output->wlr_output, ox - 14.0, oy - 1.0, 28.0, 2.0, ac);
+			add_logical_rect(pass, output->wlr_output, ox - 1.0, oy - 14.0, 2.0, 28.0, ac);
+		}
 	}
 }
 
@@ -629,6 +822,21 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			? fmax(IL_VIEW_BTN_W * canvas->zoom, 28.0)
 			: (IL_VIEW_BTN_W * canvas->zoom);
 
+		/* Elevation drop shadow + subtle active accent focus halo */
+		il_render_add_shadow(pass, output->wlr_output,
+				sx, sy - tb_h, sw, sh + tb_h, 8.0, is_active ? 1.15f : 0.72f);
+		if (is_active && server->config.polish_focus_glow) {
+			double gpad = 4.0;
+			il_render_add_outline(pass, output->wlr_output,
+					sx - bw - gpad, sy - tb_h - bw - gpad,
+					sw + (bw + gpad) * 2.0, sh + tb_h + (bw + gpad) * 2.0,
+					2.5, il_wlr_col_a(th->accent, 0.22f));
+			il_render_add_outline(pass, output->wlr_output,
+					sx - bw - 1.5, sy - tb_h - bw - 1.5,
+					sw + (bw + 1.5) * 2.0, sh + tb_h + (bw + 1.5) * 2.0,
+					1.5, il_wlr_col_a(th->accent, 0.40f));
+		}
+
 		/* Touch-friendly titlebar above window */
 		struct wlr_render_color tb_bg = is_active
 			? il_wlr_col_a(th->surface_active, 1.0f)
@@ -638,6 +846,25 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 		double text_pad = 10.0 * canvas->zoom;
 		double reserve_btns = (sw >= btn_w * 2.5) ? (btn_w * 2.0) : btn_w;
 		if (tb_h >= 12.0 && sw > reserve_btns + text_pad * 2.0) {
+			double icon_off = 0.0;
+			if (server->config.polish_titlebar_icons && tb_h >= 16.0) {
+				struct wlr_texture *ic = il_launcher_find_icon(server, il_view_app_id(view));
+				if (ic) {
+					double isz = fmin(16.0 * canvas->zoom, tb_h - 6.0);
+					if (isz >= 10.0) {
+						wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+							.texture = ic,
+							.src_box = { 0, 0, ic->width, ic->height },
+							.dst_box = to_buffer_box(output->wlr_output,
+									sx + text_pad, sy - (tb_h + isz) * 0.5, isz, isz),
+							.clip = g_render_clip,
+							.transform = output->wlr_output->transform,
+							.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+						});
+						icon_off = isz + 6.0 * canvas->zoom;
+					}
+				}
+			}
 			const char *title = il_view_title(view);
 			if (!title || title[0] == '\0') {
 				title = il_view_app_id(view);
@@ -648,8 +875,8 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			double font_px = fmax(1.0, 2.0 * canvas->zoom);
 			double text_y = sy - tb_h * 0.5 - 3.5 * font_px;
 			il_font_draw(pass, output->wlr_output, title,
-					sx + text_pad, text_y, font_px,
-					sw - reserve_btns - text_pad * 2.0,
+					sx + text_pad + icon_off, text_y, font_px,
+					fmax(8.0, sw - reserve_btns - text_pad * 2.0 - icon_off),
 					is_active ? il_wlr_col(th->fg) : il_wlr_col(th->fg_muted));
 		}
 
@@ -939,7 +1166,8 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			bc = (struct wlr_render_color){0.94f, 0.42f, 0.46f, 0.95f};
 		}
 
-		add_logical_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, bg);
+	il_render_add_shadow(pass, output->wlr_output, b.x, b.y, b.width, b.height, 8.0, 0.70f);
+		il_render_add_rounded_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, 8.0, bg);
 		il_render_add_outline(pass, output->wlr_output, b.x, b.y, b.width, b.height, 1.5, bc);
 
 		double cx = b.x + b.width * 0.5;
@@ -1041,9 +1269,11 @@ static void draw_hud_pill(struct wlr_render_pass *pass,
 		bg = il_wlr_col(th->surface);
 		border = il_wlr_col(th->border);
 	}
-	add_logical_rect(pass, wlr_output, px, py, pw, ph, bg);
-	add_logical_rect(pass, wlr_output, px, py, pw, 1.0, border);
-	add_logical_rect(pass, wlr_output, px, py + ph - 1.0, pw, 1.0, border);
+	double r = fmin(10.0, ph * 0.45);
+	il_render_add_shadow(pass, wlr_output, px, py, pw, ph, r, 0.65f);
+	il_render_add_rounded_rect(pass, wlr_output, px, py, pw, ph, r, bg);
+	il_render_add_rect(pass, wlr_output, px + r * 0.5, py, fmax(1.0, pw - r), 1.0, border);
+	il_render_add_rect(pass, wlr_output, px + r * 0.5, py + ph - 1.0, fmax(1.0, pw - r), 1.0, border);
 }
 
 static struct wlr_render_color usage_meter_color(int pct)
@@ -1654,9 +1884,10 @@ void il_render_output(struct il_output *output)
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 
-	/* Clear whiteboard background */
+	/* Clear whiteboard background & render active pattern / procedural chunks */
 	add_logical_rect(pass, wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
 			cfg_col(server->config.bg_color));
+	server->bg_pending = il_background_render(pass, output, vp_w, vp_h);
 
 	render_infinite_grid(pass, output, &server->canvas, vp_w, vp_h);
 	render_whiteboard_ink(pass, output, vp_w, vp_h);

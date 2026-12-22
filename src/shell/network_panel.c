@@ -733,7 +733,8 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	bool split = false;
 	panel_geometry(vp_w, vp_h, &panel, &split, &wifi_box, &vpn_box);
 
-	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
+	il_render_add_shadow(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0, 1.0f);
+	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0,
 			il_wlr_col_a(th->surface, 1.0f));
 	il_render_add_outline(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
 			1.5, il_wlr_col(th->border_strong));

@@ -95,4 +95,7 @@ void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *out
 void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		int vp_w, int vp_h);
 
+/* Look up (and lazily cache) an app icon texture for window titlebars. */
+struct wlr_texture *il_launcher_find_icon(struct il_server *server, const char *app_id);
+
 #endif

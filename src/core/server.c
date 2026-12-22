@@ -1,4 +1,5 @@
 #include "infiniland/server.h"
+#include "infiniland/background.h"
 #include "infiniland/bluetooth_panel.h"
 #include "infiniland/canvas.h"
 #include "infiniland/config.h"
@@ -12,6 +13,7 @@
 #include "infiniland/overview.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/render.h"
 #include "infiniland/screencast.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
@@ -192,6 +194,7 @@ bool il_server_init(struct il_server *server)
 	wl_list_init(&server->views);
 
 	il_font_init(server->renderer);
+	il_background_init(server->renderer);
 	il_canvas_init(&server->canvas);
 	il_whiteboard_init(&server->whiteboard);
 	il_launcher_init(&server->launcher);
@@ -296,6 +299,8 @@ void il_server_fini(struct il_server *server)
 	il_network_panel_fini(&server->network_panel);
 	il_power_panel_fini(&server->power_panel);
 	il_xwayland_fini(server);
+	il_background_fini();
+	il_render_clear_fx_cache();
 	il_font_fini();
 
 	if (server->wl_display) {

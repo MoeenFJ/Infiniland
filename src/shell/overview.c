@@ -1,6 +1,7 @@
 #include "infiniland/overview.h"
 #include "infiniland/canvas.h"
 #include "infiniland/font.h"
+#include "infiniland/launcher.h"
 #include "infiniland/output.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
@@ -414,14 +415,33 @@ void il_overview_render(struct wlr_render_pass *pass, struct il_output *output,
 			: il_wlr_col(th->border_strong);
 		double bw = (is_hov || is_focus) ? 2.5 : 1.5;
 
+		il_render_add_shadow(pass, output->wlr_output, x, y - tb_h, w, h + tb_h, 8.0,
+				(is_hov || is_focus) ? 1.15f : 0.72f);
 		il_render_add_rect(pass, output->wlr_output, x, y - tb_h, w, tb_h,
 				(is_hov || is_focus) ? il_wlr_col(th->surface_active) : il_wlr_col(th->surface));
 
+		double icon_off = 0.0;
+		if (server->config.polish_titlebar_icons) {
+			struct wlr_texture *ic = il_launcher_find_icon(server, il_view_app_id(v));
+			if (ic) {
+				double isz = 16.0;
+				wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+					.texture = ic,
+					.src_box = { 0, 0, ic->width, ic->height },
+					.dst_box = il_render_to_buffer_box(output->wlr_output,
+							x + 7.0, y - (tb_h + isz) * 0.5, isz, isz),
+					.clip = il_render_current_clip(),
+					.transform = output->wlr_output->transform,
+					.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+				});
+				icon_off = isz + 6.0;
+			}
+		}
 		const char *title = il_view_title(v);
 		if (!title || !title[0]) title = il_view_app_id(v);
 		if (!title || !title[0]) title = "Window";
 		il_font_draw(pass, output->wlr_output, title,
-				x + 8.0, y - tb_h + 7.0, 1.45, fmax(16.0, w - 38.0),
+				x + 8.0 + icon_off, y - tb_h + 7.0, 1.45, fmax(16.0, w - 38.0 - icon_off),
 				il_wlr_col(th->fg));
 		il_font_draw(pass, output->wlr_output, "×",
 				x + w - 20.0, y - tb_h + 6.0, 1.6, 18.0,

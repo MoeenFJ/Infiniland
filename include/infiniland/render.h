@@ -62,6 +62,18 @@ void il_render_add_outline(struct wlr_render_pass *pass, struct wlr_output *outp
 		double lx, double ly, double lw, double lh, double thickness,
 		struct wlr_render_color color);
 
+/* Rounded-corner rectangle (falls back to sharp rect when polish_rounded_corners is off). */
+void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double radius,
+		struct wlr_render_color color);
+
+/* Soft layered drop shadow (no-op when polish_shadows is off). */
+void il_render_add_shadow(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double radius, float strength);
+
+/* Release cached rounded-corner FX textures on compositor shutdown. */
+void il_render_clear_fx_cache(void);
+
 /* Compute screen-space bounding box of the corner minimap HUD. */
 struct wlr_box il_render_minimap_box(int vp_w, int vp_h);
 

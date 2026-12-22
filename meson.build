@@ -76,6 +76,7 @@ sources = files(
   'src/shell/network_panel.c',
   'src/shell/power_panel.c',
   'src/output/output.c',
+  'src/render/background.c',
   'src/render/font.c',
   'src/render/render.c',
   'src/input/input.c',

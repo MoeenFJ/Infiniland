@@ -248,6 +248,17 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->border_active_w = 2.0;
 	cfg->border_idle_w = 1.0;
 
+	cfg->bg_style = 0; /* IL_BG_SOLID */
+	cfg->bg_strength = 0.55;
+	cfg->bg_seed = 42;
+	cfg->bg_show_grid = true;
+
+	cfg->polish_rounded_corners = true;
+	cfg->polish_shadows = true;
+	cfg->polish_titlebar_icons = true;
+	cfg->polish_refined_origin = true;
+	cfg->polish_focus_glow = true;
+
 	cfg->zoom_unfocus_threshold = 0.60;
 	cfg->zoom_min = 0.12;
 	cfg->zoom_max = 4.00;
@@ -340,6 +351,24 @@ bool il_config_load(struct il_config *cfg)
 			cfg->border_active_w = clampd(atof(v), 1.0, 6.0);
 		} else if (strcmp(k, "border_idle_w") == 0) {
 			cfg->border_idle_w = clampd(atof(v), 0.0, 4.0);
+		} else if (strcmp(k, "bg_style") == 0) {
+			cfg->bg_style = clampi(atoi(v), 0, 10);
+		} else if (strcmp(k, "bg_strength") == 0) {
+			cfg->bg_strength = clampd(atof(v), 0.05, 1.0);
+		} else if (strcmp(k, "bg_seed") == 0) {
+			cfg->bg_seed = clampi(atoi(v), 0, 999999);
+		} else if (strcmp(k, "bg_show_grid") == 0) {
+			cfg->bg_show_grid = parse_bool(v, cfg->bg_show_grid);
+		} else if (strcmp(k, "polish_rounded_corners") == 0) {
+			cfg->polish_rounded_corners = parse_bool(v, cfg->polish_rounded_corners);
+		} else if (strcmp(k, "polish_shadows") == 0) {
+			cfg->polish_shadows = parse_bool(v, cfg->polish_shadows);
+		} else if (strcmp(k, "polish_titlebar_icons") == 0) {
+			cfg->polish_titlebar_icons = parse_bool(v, cfg->polish_titlebar_icons);
+		} else if (strcmp(k, "polish_refined_origin") == 0) {
+			cfg->polish_refined_origin = parse_bool(v, cfg->polish_refined_origin);
+		} else if (strcmp(k, "polish_focus_glow") == 0) {
+			cfg->polish_focus_glow = parse_bool(v, cfg->polish_focus_glow);
 		} else if (strcmp(k, "zoom_unfocus_threshold") == 0) {
 			cfg->zoom_unfocus_threshold = clampd(atof(v), 0.25, 0.95);
 		} else if (strcmp(k, "zoom_min") == 0) {
@@ -442,6 +471,19 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "hud_bg_alpha=%.2f\n", cfg->hud_bg_color.a);
 	fprintf(fp, "border_active_w=%.1f\n", cfg->border_active_w);
 	fprintf(fp, "border_idle_w=%.1f\n\n", cfg->border_idle_w);
+
+	fprintf(fp, "[background]\n");
+	fprintf(fp, "bg_style=%d\n", cfg->bg_style);
+	fprintf(fp, "bg_strength=%.2f\n", cfg->bg_strength);
+	fprintf(fp, "bg_seed=%d\n", cfg->bg_seed);
+	fprintf(fp, "bg_show_grid=%d\n\n", cfg->bg_show_grid ? 1 : 0);
+
+	fprintf(fp, "[polish]\n");
+	fprintf(fp, "polish_rounded_corners=%d\n", cfg->polish_rounded_corners ? 1 : 0);
+	fprintf(fp, "polish_shadows=%d\n", cfg->polish_shadows ? 1 : 0);
+	fprintf(fp, "polish_titlebar_icons=%d\n", cfg->polish_titlebar_icons ? 1 : 0);
+	fprintf(fp, "polish_refined_origin=%d\n", cfg->polish_refined_origin ? 1 : 0);
+	fprintf(fp, "polish_focus_glow=%d\n\n", cfg->polish_focus_glow ? 1 : 0);
 
 	fprintf(fp, "[canvas]\n");
 	fprintf(fp, "zoom_unfocus_threshold=%.2f\n", cfg->zoom_unfocus_threshold);

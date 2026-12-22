@@ -779,7 +779,8 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 	il_osk_get_box(server, vp_w, vp_h, &kb);
 	float op = (float)cfg->osk_opacity;
 
-	il_render_add_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height,
+	il_render_add_shadow(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 12.0, 0.90f);
+	il_render_add_rounded_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 12.0,
 			il_wlr_col(th->osk_bg));
 	il_render_add_outline(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 1.5,
 			il_wlr_col_a(th->accent_border, 0.72f * op));
@@ -829,7 +830,7 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 						? il_wlr_col(th->osk_key)
 						: il_wlr_col(th->osk_key_mod);
 
-			il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, col);
+			il_render_add_rounded_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, 6.0, col);
 			il_render_add_outline(pass, output->wlr_output, b.x, b.y, b.width, b.height, 1.0,
 					(pressed || latched)
 						? il_wlr_col(th->accent_border)
