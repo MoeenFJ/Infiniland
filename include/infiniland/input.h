@@ -45,6 +45,7 @@ enum il_touch_mode {
 	IL_TOUCH_SIDE_EDGE,       /* Left/right-edge swipe inward to cycle islands/apps */
 	IL_TOUCH_GESTURE_PILL,    /* Android-style bottom pill (cycle apps / unfocus / overview) */
 	IL_TOUCH_OVERVIEW,        /* All-windows exposé overview */
+	IL_TOUCH_LOCKSCREEN,      /* Built-in touch-first lockscreen */
 };
 
 struct il_touch_slot {

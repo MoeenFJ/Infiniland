@@ -355,6 +355,27 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
+	if (il_system_notify_activity(server, true)) {
+		input->touch_mode = IL_TOUCH_IDLE;
+		input->tap_candidate = false;
+		return;
+	}
+
+	/* Lockscreen captures all touch input (except OSK when password view opened it) */
+	if (server->lockscreen.locked) {
+		if (input->touch_count == 1) {
+			if (server->osk.open &&
+			    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
+				input->touch_mode = IL_TOUCH_OSK;
+				input->tap_candidate = false;
+				return;
+			}
+			input->touch_mode = IL_TOUCH_LOCKSCREEN;
+			il_lockscreen_handle_touch_down(server, vp_w, vp_h, sx, sy);
+		}
+		return;
+	}
+
 	/* All-Windows Overview is modal: ignore 2/3-finger canvas zoom & pan while active. */
 	if (server->overview.active) {
 		if (input->touch_count == 1) {
@@ -450,6 +471,12 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		}
 	}
 	if (il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		input->touch_mode = IL_TOUCH_IDLE;
+		input->tap_candidate = false;
+		return;
+	}
+	if (il_render_caffeine_hit_test(server, vp_w, sx, sy)) {
+		il_system_cycle_caffeine(server);
 		input->touch_mode = IL_TOUCH_IDLE;
 		input->tap_candidate = false;
 		return;
@@ -869,6 +896,9 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 	case IL_TOUCH_OSK:
 		il_osk_handle_touch_motion(server, vp_w, vp_h, sx, sy);
 		return;
+	case IL_TOUCH_LOCKSCREEN:
+		il_lockscreen_handle_touch_motion(server, vp_w, vp_h, sx, sy);
+		return;
 	case IL_TOUCH_OVERVIEW:
 		if (hypot(slot->cur_sx - slot->start_sx, slot->cur_sy - slot->start_sy) > 12.0) {
 			input->tap_candidate = false;
@@ -909,7 +939,11 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 	free_touch_slot(input, ev->touch_id);
 
 	if (input->touch_count == 0) {
-		if (input->touch_mode == IL_TOUCH_OSK) {
+		if (input->touch_mode == IL_TOUCH_LOCKSCREEN) {
+			int vp_w = 1280, vp_h = 800;
+			il_input_primary_viewport(server, &vp_w, &vp_h);
+			il_lockscreen_handle_touch_up(server, vp_w, vp_h, up_sx, up_sy);
+		} else if (input->touch_mode == IL_TOUCH_OSK) {
 			il_osk_handle_touch_up(server, ev->time_msec);
 		} else if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
 			il_view_clear_snap_guides(server);

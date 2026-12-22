@@ -809,6 +809,17 @@ static void render_osd_hud(struct wlr_render_pass *pass,
 		snprintf(btxt, sizeof(btxt), "%d%%", sys->backlight.percent);
 		render_slider_row(pass, output->wlr_output, px + 40.0, py + 13.5, 130.0,
 				py + 6.0, sys->backlight.percent, bcol, btxt);
+	} else if (sys->osd_kind == 3) {
+		const struct il_theme *th = &output->server->config.theme;
+		static const char *const clbls[5] = {
+			"CAFFEINE OFF", "CAFFEINE ON", "CAFFEINE 30M", "CAFFEINE 1H", "CAFFEINE 2H"
+		};
+		int cm = sys->caffeine_mode;
+		if (cm < 0 || cm > 4) cm = 0;
+		double tw = il_font_measure_width(clbls[cm], 1.55);
+		il_font_draw_bold(pass, output->wlr_output, clbls[cm],
+				px + (pw - tw) * 0.5, py + 10.0, 1.55, pw - 16.0,
+				cm > 0 ? il_wlr_col(th->accent) : il_wlr_col(th->fg_muted));
 	}
 }
 
@@ -1672,6 +1683,61 @@ static void render_perf_hud(struct wlr_render_pass *pass,
 	}
 }
 
+static void caffeine_pill_rect(const struct il_server *server, int vp_w,
+		double *px, double *py, double *pw, double *ph)
+{
+	const struct il_battery_state *bat = &server->system.battery;
+	double bat_w = bat->available ? (bat->power_available ? 152.0 : 86.0) : 0.0;
+	double gap = bat->available ? 8.0 : 0.0;
+	int cm = server->system.caffeine_mode;
+	double w = (cm >= 2) ? 74.0 : 58.0;
+	*pw = w;
+	*ph = 26.0;
+	*px = (double)vp_w - 14.0 - bat_w - gap - w;
+	*py = 12.0;
+}
+
+bool il_render_caffeine_hit_test(const struct il_server *server, int vp_w, double sx, double sy)
+{
+	if (!il_server_hud_visible(server) || vp_w < 380) {
+		return false;
+	}
+	double px, py, pw, ph;
+	caffeine_pill_rect(server, vp_w, &px, &py, &pw, &ph);
+	return sx >= px && sx <= px + pw && sy >= py && sy <= py + ph;
+}
+
+static void render_caffeine_hud(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w)
+{
+	struct il_server *server = output->server;
+	if (vp_w < 380) {
+		return;
+	}
+	double px, py, pw, ph;
+	caffeine_pill_rect(server, vp_w, &px, &py, &pw, &ph);
+	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
+
+	const struct il_theme *th = &server->config.theme;
+	bool active = il_system_caffeine_active(&server->system);
+	if (active) {
+		double r = fmin(server->config.corner_radius, ph * 0.45);
+		il_render_add_rounded_outline(pass, output->wlr_output,
+				px, py, pw, ph, r, 1.3, il_wlr_col(th->accent_border));
+	}
+	const char *lbl = "AWAKE";
+	int cm = server->system.caffeine_mode;
+	if (cm == 1) lbl = "ON";
+	else if (cm == 2) lbl = "30M";
+	else if (cm == 3) lbl = "1H";
+	else if (cm == 4) lbl = "2H";
+	else lbl = "ZZZ";
+	double tw = il_font_measure_width(lbl, 1.35);
+	il_font_draw_bold(pass, output->wlr_output, lbl,
+			px + (pw - tw) * 0.5, py + 8.0, 1.35, pw - 10.0,
+			active ? il_wlr_col(th->accent) : il_wlr_col(th->fg_muted));
+}
+
 static void render_battery_hud(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w)
 {
@@ -2212,6 +2278,7 @@ void il_render_output(struct il_output *output)
 		double clock_x = render_clock_hud(pass, output, vp_w);
 		render_perf_hud(pass, output, clock_x);
 		render_battery_hud(pass, output, vp_w);
+		render_caffeine_hud(pass, output, vp_w);
 		render_controls_hud(pass, output, vp_w, vp_h);
 		il_network_panel_render_hud_button(pass, output, vp_w);
 		il_bluetooth_panel_render_hud_button(pass, output, vp_w);
@@ -2224,11 +2291,16 @@ void il_render_output(struct il_output *output)
 	il_launcher_render(pass, output, vp_w, vp_h);
 	il_network_panel_render(pass, output, vp_w, vp_h);
 	il_bluetooth_panel_render(pass, output, vp_w, vp_h);
-	il_osk_render(pass, output, vp_w, vp_h);
-	render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
-	render_osd_hud(pass, output, vp_w);
-	render_gesture_pill(pass, output, vp_w, vp_h);
-	render_edge_feedback(pass, output, vp_w, vp_h);
+	if (server->lockscreen.locked) {
+		il_lockscreen_render(pass, output, vp_w, vp_h);
+		il_osk_render(pass, output, vp_w, vp_h);
+	} else {
+		il_osk_render(pass, output, vp_w, vp_h);
+		render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
+		render_osd_hud(pass, output, vp_w);
+		render_gesture_pill(pass, output, vp_w, vp_h);
+		render_edge_feedback(pass, output, vp_w, vp_h);
+	}
 
 	/* Render Wayland Drag-and-Drop icon on top at active finger/cursor position */
 	struct wlr_drag *drag = output->server->input.active_drag;

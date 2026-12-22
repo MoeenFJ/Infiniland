@@ -206,6 +206,7 @@ bool il_server_init(struct il_server *server)
 	il_bluetooth_panel_init(&server->bluetooth_panel, server);
 	il_network_panel_init(&server->network_panel, server);
 	il_power_panel_init(&server->power_panel, server);
+	il_lockscreen_init(&server->lockscreen, server);
 	il_system_init(server);
 
 	server->seat = wlr_seat_create(server->wl_display, "seat0");
@@ -295,6 +296,7 @@ void il_server_fini(struct il_server *server)
 	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
 	il_system_fini(server);
+	il_lockscreen_fini(&server->lockscreen);
 	il_bluetooth_panel_fini(&server->bluetooth_panel);
 	il_network_panel_fini(&server->network_panel);
 	il_power_panel_fini(&server->power_panel);

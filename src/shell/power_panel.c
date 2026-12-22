@@ -1,5 +1,6 @@
 #include "infiniland/power_panel.h"
 #include "infiniland/font.h"
+#include "infiniland/lockscreen.h"
 #include "infiniland/output.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
@@ -19,8 +20,8 @@
 static void panel_geometry(int vp_w, int vp_h, struct wlr_box *panel,
 		int *btn_w, int *btn_h)
 {
-	int pw = (vp_w > 640) ? 580 : (vp_w - 32);
-	if (pw < 320) pw = vp_w - 16;
+	int pw = (vp_w > 720) ? 680 : (vp_w - 32);
+	if (pw < 360) pw = vp_w - 16;
 	int ph = 132;
 
 	panel->x = (vp_w - pw) / 2;
@@ -30,7 +31,7 @@ static void panel_geometry(int vp_w, int vp_h, struct wlr_box *panel,
 	panel->height = ph;
 
 	int gap = 10;
-	*btn_w = (pw - 32 - gap * 3) / 4;
+	*btn_w = (pw - 32 - gap * 4) / 5;
 	*btn_h = 66;
 }
 
@@ -129,6 +130,9 @@ static void execute_power_action(struct il_server *server, enum il_power_action 
 {
 	il_power_panel_close(server);
 	switch (action) {
+	case IL_POWER_LOCK:
+		il_lockscreen_lock(server);
+		break;
 	case IL_POWER_LOGOUT:
 		server->restart_requested = false;
 		wl_display_terminate(server->wl_display);
@@ -167,18 +171,20 @@ bool il_power_panel_handle_tap(struct il_server *server, int vp_w, int vp_h,
 		return true;
 	}
 
-	const enum il_power_action actions[4] = {
+	const enum il_power_action actions[5] = {
+		IL_POWER_LOCK,
 		IL_POWER_LOGOUT,
 		IL_POWER_RESTART,
 		IL_POWER_REBOOT,
 		IL_POWER_SHUTDOWN,
 	};
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		struct wlr_box b = action_button_box(&panel, btn_w, btn_h, i);
 		if (sx >= b.x && sx <= b.x + b.width &&
 		    sy >= b.y && sy <= b.y + b.height) {
-			if (p->armed == actions[i] && armed_remaining_frac(p) > 0.0) {
+			if (actions[i] == IL_POWER_LOCK ||
+			    (p->armed == actions[i] && armed_remaining_frac(p) > 0.0)) {
 				execute_power_action(server, actions[i]);
 			} else {
 				p->armed = actions[i];
@@ -236,7 +242,8 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 		enum il_power_action action;
 		const char *label;
 		struct il_color col;
-	} items[4] = {
+	} items[5] = {
+		{IL_POWER_LOCK,     "LOCK",     th->success},
 		{IL_POWER_LOGOUT,   "LOGOUT",   th->info},
 		{IL_POWER_RESTART,  "RESTART",  th->accent},
 		{IL_POWER_REBOOT,   "REBOOT",   th->warn},
@@ -245,7 +252,7 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 
 	double rem = armed_remaining_frac(p);
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		struct wlr_box b = action_button_box(&panel, btn_w, btn_h, i);
 		bool armed = (p->armed == items[i].action && rem > 0.0);
 

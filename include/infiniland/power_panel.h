@@ -12,6 +12,7 @@ struct wlr_render_pass;
 
 enum il_power_action {
 	IL_POWER_NONE = 0,
+	IL_POWER_LOCK,
 	IL_POWER_LOGOUT,
 	IL_POWER_RESTART,
 	IL_POWER_REBOOT,

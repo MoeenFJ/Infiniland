@@ -76,6 +76,13 @@ DEFAULTS = {
     "launcher_cols": 6,
     "launcher_auto_osk": True,
     "launcher_show_pinned": True,
+    # Security & Power
+    "screen_timeout_sec": 120,
+    "lock_grace_sec": 300,
+    "suspend_timeout_sec": 600,
+    "lock_on_suspend": True,
+    "lock_method": 0,
+    "caffeine_mode": 0,
 }
 
 THEMES = [
@@ -227,9 +234,22 @@ BOOL_KEYS = {
     "osk_key_preview",
     "launcher_auto_osk",
     "launcher_show_pinned",
+    "lock_on_suspend",
 }
 
-INT_KEYS = {"bg_style", "bg_seed", "palm_reject_ms", "osk_lang", "launcher_sort", "launcher_cols"}
+INT_KEYS = {
+    "bg_style",
+    "bg_seed",
+    "palm_reject_ms",
+    "osk_lang",
+    "launcher_sort",
+    "launcher_cols",
+    "screen_timeout_sec",
+    "lock_grace_sec",
+    "suspend_timeout_sec",
+    "lock_method",
+    "caffeine_mode",
+}
 FLOAT_KEYS = {
     "font_scale",
     "grid_alpha",
@@ -389,6 +409,14 @@ def save_config(cfg):
         f"launcher_auto_osk={b('launcher_auto_osk')}",
         f"launcher_show_pinned={b('launcher_show_pinned')}",
         "",
+        "[security]",
+        f"screen_timeout_sec={int(cfg['screen_timeout_sec'])}",
+        f"lock_grace_sec={int(cfg['lock_grace_sec'])}",
+        f"suspend_timeout_sec={int(cfg['suspend_timeout_sec'])}",
+        f"lock_on_suspend={b('lock_on_suspend')}",
+        f"lock_method={int(cfg['lock_method'])}",
+        f"caffeine_mode={int(cfg['caffeine_mode'])}",
+        "",
     ]
     with open(tmp, "w", encoding="utf-8") as fp:
         fp.write("\n".join(lines))
@@ -424,6 +452,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._build_canvas_page()
         self._build_osk_page()
         self._build_launcher_page()
+        self._build_security_page()
 
     def _schedule_save(self):
         if self._updating:
@@ -915,6 +944,126 @@ class SettingsWindow(Adw.PreferencesWindow):
             "launcher_auto_osk",
             "Auto-open keyboard for search",
             "Open the on-screen keyboard when tapping the search bar",
+        )
+
+    def _send_lock_cmd(self, cmd):
+        cfg_dir, _ = config_paths()
+        os.makedirs(cfg_dir, exist_ok=True)
+        tmp = os.path.join(cfg_dir, "lock.cmd.tmp")
+        dst = os.path.join(cfg_dir, "lock.cmd")
+        try:
+            with open(tmp, "w", encoding="utf-8") as fp:
+                fp.write(cmd + "\n")
+            os.replace(tmp, dst)
+        except OSError as exc:
+            self.add_toast(Adw.Toast(title=f"Command failed: {exc}"))
+
+    def _build_security_page(self):
+        page = Adw.PreferencesPage(
+            title="Security & Power", icon_name="system-lock-screen-symbolic"
+        )
+        self.add(page)
+
+        idle_grp = Adw.PreferencesGroup(
+            title="Screen Timeout & Auto-Suspend",
+            description="Set timeouts to 0 to disable. Screen dims 10 s before blanking.",
+        )
+        page.add(idle_grp)
+        self._add_spin(
+            idle_grp,
+            "screen_timeout_sec",
+            "Screen timeout (seconds)",
+            "Blank display after inactivity (0 = Never, 120 = 2 min)",
+            0,
+            3600,
+            15,
+            as_int=True,
+        )
+        self._add_spin(
+            idle_grp,
+            "lock_grace_sec",
+            "Lock grace period (seconds)",
+            "Delay after screen blank before requiring unlock (0 = Immediate)",
+            0,
+            3600,
+            30,
+            as_int=True,
+        )
+        self._add_spin(
+            idle_grp,
+            "suspend_timeout_sec",
+            "Auto-suspend after blank (seconds)",
+            "Suspend tablet after screen turns off (0 = Never, 600 = 10 min)",
+            0,
+            7200,
+            60,
+            as_int=True,
+        )
+        self._add_combo(
+            idle_grp,
+            "caffeine_mode",
+            "Caffeine mode (Keep Awake)",
+            "Inhibits screen timeout and auto-suspend; also toggleable from HUD pill",
+            ["Off", "On (until disabled)", "30 minutes", "1 hour", "2 hours"],
+        )
+
+        lock_grp = Adw.PreferencesGroup(
+            title="Lockscreen",
+            description="Touch unlock falls back to real Linux PAM password after 5 wrong tries.",
+        )
+        page.add(lock_grp)
+        self._add_combo(
+            lock_grp,
+            "lock_method",
+            "Touch unlock method",
+            "Choose quick gesture unlock (PAM password is always available)",
+            ["Swipe Sequence (↑ ↓ ← →)", "Knock Code (2×2 Quadrants)", "Password Only (PAM)"],
+        )
+        self._add_switch(
+            lock_grp,
+            "lock_on_suspend",
+            "Lock automatically on suspend",
+            "Engage lockscreen when pressing power button or entering sleep",
+        )
+
+        actions_grp = Adw.PreferencesGroup(title="Touch Unlock Codes & Actions")
+        page.add(actions_grp)
+
+        def add_cmd_row(title, subtitle, btn_label, cmd, style=None):
+            row = Adw.ActionRow(title=title, subtitle=subtitle)
+            btn = Gtk.Button(label=btn_label, valign=Gtk.Align.CENTER)
+            if style:
+                btn.add_css_class(style)
+            btn.connect("clicked", lambda _b: self._send_lock_cmd(cmd))
+            row.add_suffix(btn)
+            actions_grp.add(row)
+
+        add_cmd_row(
+            "Directional Swipe Code",
+            "Enrolls a 4–10 swipe sequence (↑ ↓ ← →) stored as salted SHA-256",
+            "Set Swipe Code",
+            "enroll_swipe",
+            "suggested-action",
+        )
+        add_cmd_row(
+            "2×2 Knock Code",
+            "Enrolls a 4–10 quadrant tap rhythm stored as salted SHA-256",
+            "Set Knock Code",
+            "enroll_knock",
+            "suggested-action",
+        )
+        add_cmd_row(
+            "Clear touch codes",
+            "Remove saved Swipe and Knock hashes (reverts to PAM password)",
+            "Clear",
+            "clear_all",
+            "destructive-action",
+        )
+        add_cmd_row(
+            "Test Lockscreen",
+            "Lock immediately using the active method",
+            "Lock Now",
+            "lock",
         )
 
 

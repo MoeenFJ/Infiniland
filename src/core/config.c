@@ -1,6 +1,7 @@
 #include "infiniland/config.h"
 #include "infiniland/font.h"
 #include "infiniland/launcher.h"
+#include "infiniland/lockscreen.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
@@ -298,6 +299,13 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->launcher_cols = 6;
 	cfg->launcher_auto_osk = true;
 	cfg->launcher_show_pinned = true;
+
+	cfg->screen_timeout_sec = 120;  /* 2 min */
+	cfg->lock_grace_sec = 300;      /* 5 min grace after screen off */
+	cfg->suspend_timeout_sec = 600; /* 10 min after screen off */
+	cfg->lock_on_suspend = true;
+	cfg->lock_method = 0;           /* swipe sequence */
+	cfg->caffeine_mode = 0;         /* off */
 	il_theme_rebuild(cfg);
 }
 
@@ -312,6 +320,9 @@ void il_config_apply(struct il_config *cfg)
 		cfg->server->canvas.max_zoom = cfg->zoom_max;
 		cfg->server->osk.lang = cfg->osk_lang;
 		cfg->server->launcher.sort_mode = cfg->launcher_sort;
+		if (cfg->server->system.caffeine_mode != cfg->caffeine_mode) {
+			il_system_set_caffeine(cfg->server, cfg->caffeine_mode);
+		}
 		/* Live-apply display scale when configured */
 		struct il_output *out;
 		wl_list_for_each(out, &cfg->server->outputs, link) {
@@ -471,6 +482,18 @@ bool il_config_load(struct il_config *cfg)
 			cfg->launcher_auto_osk = parse_bool(v, cfg->launcher_auto_osk);
 		} else if (strcmp(k, "launcher_show_pinned") == 0) {
 			cfg->launcher_show_pinned = parse_bool(v, cfg->launcher_show_pinned);
+		} else if (strcmp(k, "screen_timeout_sec") == 0) {
+			cfg->screen_timeout_sec = clampi(atoi(v), 0, 3600);
+		} else if (strcmp(k, "lock_grace_sec") == 0) {
+			cfg->lock_grace_sec = clampi(atoi(v), 0, 3600);
+		} else if (strcmp(k, "suspend_timeout_sec") == 0) {
+			cfg->suspend_timeout_sec = clampi(atoi(v), 0, 7200);
+		} else if (strcmp(k, "lock_on_suspend") == 0) {
+			cfg->lock_on_suspend = parse_bool(v, cfg->lock_on_suspend);
+		} else if (strcmp(k, "lock_method") == 0) {
+			cfg->lock_method = clampi(atoi(v), 0, 2);
+		} else if (strcmp(k, "caffeine_mode") == 0) {
+			cfg->caffeine_mode = clampi(atoi(v), 0, 4);
 		}
 	}
 
@@ -571,7 +594,15 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "launcher_sort=%d\n", cfg->launcher_sort);
 	fprintf(fp, "launcher_cols=%d\n", cfg->launcher_cols);
 	fprintf(fp, "launcher_auto_osk=%d\n", cfg->launcher_auto_osk ? 1 : 0);
-	fprintf(fp, "launcher_show_pinned=%d\n", cfg->launcher_show_pinned ? 1 : 0);
+	fprintf(fp, "launcher_show_pinned=%d\n\n", cfg->launcher_show_pinned ? 1 : 0);
+
+	fprintf(fp, "[security]\n");
+	fprintf(fp, "screen_timeout_sec=%d\n", cfg->screen_timeout_sec);
+	fprintf(fp, "lock_grace_sec=%d\n", cfg->lock_grace_sec);
+	fprintf(fp, "suspend_timeout_sec=%d\n", cfg->suspend_timeout_sec);
+	fprintf(fp, "lock_on_suspend=%d\n", cfg->lock_on_suspend ? 1 : 0);
+	fprintf(fp, "lock_method=%d\n", cfg->lock_method);
+	fprintf(fp, "caffeine_mode=%d\n", cfg->caffeine_mode);
 
 	if (fclose(fp) != 0) {
 		unlink(tmp);
@@ -590,6 +621,7 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 	struct il_config *cfg = data;
 	char buf[4096];
 	bool changed = false;
+	bool lock_cmd = false;
 
 	for (;;) {
 		ssize_t n = read(fd, buf, sizeof(buf));
@@ -601,6 +633,8 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 			const struct inotify_event *ev = (const struct inotify_event *)(buf + off);
 			if (ev->len > 0 && strcmp(ev->name, "config.conf") == 0) {
 				changed = true;
+			} else if (ev->len > 0 && strcmp(ev->name, "lock.cmd") == 0) {
+				lock_cmd = true;
 			}
 			off += sizeof(struct inotify_event) + ev->len;
 		}
@@ -609,6 +643,32 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 	if (changed) {
 		il_config_load(cfg);
 		il_config_apply(cfg);
+	}
+	if (lock_cmd && cfg->server) {
+		char cpath[580];
+		snprintf(cpath, sizeof(cpath), "%s/lock.cmd", cfg->config_dir);
+		FILE *cf = fopen(cpath, "r");
+		if (cf) {
+			char cmd[64] = {0};
+			if (fgets(cmd, sizeof(cmd), cf)) {
+				char *c = trim(cmd);
+				if (strcmp(c, "lock") == 0) {
+					il_lockscreen_lock(cfg->server);
+				} else if (strcmp(c, "enroll_swipe") == 0) {
+					il_lockscreen_start_enroll(cfg->server, 1);
+				} else if (strcmp(c, "enroll_knock") == 0) {
+					il_lockscreen_start_enroll(cfg->server, 2);
+				} else if (strcmp(c, "clear_swipe") == 0) {
+					il_lockscreen_clear_secrets(&cfg->server->lockscreen, 1);
+				} else if (strcmp(c, "clear_knock") == 0) {
+					il_lockscreen_clear_secrets(&cfg->server->lockscreen, 2);
+				} else if (strcmp(c, "clear_all") == 0) {
+					il_lockscreen_clear_secrets(&cfg->server->lockscreen, 0);
+				}
+			}
+			fclose(cf);
+			unlink(cpath);
+		}
 	}
 	return 0;
 }

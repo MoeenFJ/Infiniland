@@ -1,5 +1,6 @@
 #include "infiniland/system.h"
 #include "infiniland/canvas.h"
+#include "infiniland/lockscreen.h"
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
 #include "infiniland/server.h"
@@ -299,6 +300,173 @@ static bool poll_audio(struct il_system *sys)
 	return false;
 }
 
+static int64_t sys_now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void set_all_outputs_enabled(struct il_server *server, bool enabled);
+
+static void release_idle_inhibit(struct il_system *sys)
+{
+	if (sys->idle_inhibit_fd >= 0) {
+		close(sys->idle_inhibit_fd);
+		sys->idle_inhibit_fd = -1;
+	}
+}
+
+static void acquire_idle_inhibit(struct il_system *sys)
+{
+	if (!sys->bus || sys->idle_inhibit_fd >= 0) {
+		return;
+	}
+	sd_bus_error err = SD_BUS_ERROR_NULL;
+	sd_bus_message *reply = NULL;
+	int r = sd_bus_call_method(sys->bus,
+			"org.freedesktop.login1",
+			"/org/freedesktop/login1",
+			"org.freedesktop.login1.Manager",
+			"Inhibit",
+			&err, &reply,
+			"ssss",
+			"idle:sleep",
+			"Infiniland",
+			"Caffeine mode active",
+			"block");
+	if (r >= 0) {
+		int fd = -1;
+		if (sd_bus_message_read(reply, "h", &fd) >= 0 && fd >= 0) {
+			sys->idle_inhibit_fd = dup(fd);
+		}
+	}
+	sd_bus_error_free(&err);
+	sd_bus_message_unref(reply);
+}
+
+bool il_system_caffeine_active(const struct il_system *sys)
+{
+	if (!sys || sys->caffeine_mode <= 0) {
+		return false;
+	}
+	if (sys->caffeine_mode == 1) {
+		return true;
+	}
+	return sys_now_ms() < sys->caffeine_until_ms;
+}
+
+void il_system_set_caffeine(struct il_server *server, int mode)
+{
+	struct il_system *sys = &server->system;
+	if (mode < 0) mode = 0;
+	if (mode > 4) mode = 4;
+	sys->caffeine_mode = mode;
+	server->config.caffeine_mode = mode;
+	int64_t now = sys_now_ms();
+	if (mode == 2) sys->caffeine_until_ms = now + 30LL * 60 * 1000;
+	else if (mode == 3) sys->caffeine_until_ms = now + 60LL * 60 * 1000;
+	else if (mode == 4) sys->caffeine_until_ms = now + 120LL * 60 * 1000;
+	else sys->caffeine_until_ms = 0;
+
+	if (mode > 0) {
+		acquire_idle_inhibit(sys);
+		il_system_notify_activity(server, false);
+	} else {
+		release_idle_inhibit(sys);
+		sys->last_activity_ms = now;
+	}
+	il_outputs_damage_all(server);
+}
+
+void il_system_cycle_caffeine(struct il_server *server)
+{
+	int next = (server->system.caffeine_mode + 1) % 4; /* Off -> On -> 30m -> 1h -> Off */
+	il_system_set_caffeine(server, next);
+	il_system_show_osd(server, 3);
+}
+
+bool il_system_notify_activity(struct il_server *server, bool can_swallow)
+{
+	struct il_system *sys = &server->system;
+	sys->last_activity_ms = sys_now_ms();
+
+	if (sys->screen_dimmed) {
+		sys->screen_dimmed = false;
+		if (sys->saved_brightness_pct > 0) {
+			il_system_set_brightness(server, sys->saved_brightness_pct);
+			sys->saved_brightness_pct = 0;
+		}
+	}
+	if (sys->screen_blanked) {
+		sys->screen_blanked = false;
+		sys->blanked_at_ms = 0;
+		set_all_outputs_enabled(server, true);
+		poll_battery(sys);
+		poll_backlight(sys);
+		il_outputs_damage_all(server);
+		return can_swallow;
+	}
+	return false;
+}
+
+static void tick_idle_power(struct il_system *sys)
+{
+	struct il_server *server = sys->server;
+	if (!server || sys->suspended) {
+		return;
+	}
+	int64_t now = sys_now_ms();
+
+	/* Expire timed Caffeine mode automatically */
+	if (sys->caffeine_mode >= 2 && now >= sys->caffeine_until_ms) {
+		il_system_set_caffeine(server, 0);
+	}
+	if (il_system_caffeine_active(sys)) {
+		return;
+	}
+
+	int scr_to = server->config.screen_timeout_sec;
+	if (scr_to <= 0) {
+		return;
+	}
+	int64_t idle_ms = now - sys->last_activity_ms;
+	int64_t to_ms = (int64_t)scr_to * 1000LL;
+
+	/* Gentle 10s dim preview before blanking */
+	if (!sys->screen_blanked && !sys->screen_dimmed &&
+	    scr_to >= 20 && idle_ms >= to_ms - 10000LL &&
+	    sys->backlight.available && sys->backlight.percent > 15) {
+		sys->saved_brightness_pct = sys->backlight.percent;
+		sys->screen_dimmed = true;
+		il_system_set_brightness(server, 10);
+	}
+
+	/* Blank output after screen_timeout_sec */
+	if (!sys->screen_blanked && idle_ms >= to_ms) {
+		sys->screen_blanked = true;
+		sys->blanked_at_ms = now;
+		set_all_outputs_enabled(server, false);
+		if (server->config.lock_grace_sec <= 0 && !server->lockscreen.locked) {
+			il_lockscreen_lock(server);
+		}
+		return;
+	}
+
+	if (sys->screen_blanked && sys->blanked_at_ms > 0) {
+		int64_t off_ms = now - sys->blanked_at_ms;
+		int grace = server->config.lock_grace_sec;
+		if (grace > 0 && !server->lockscreen.locked &&
+		    off_ms >= (int64_t)grace * 1000LL) {
+			il_lockscreen_lock(server);
+		}
+		int susp = server->config.suspend_timeout_sec;
+		if (susp > 0 && off_ms >= (int64_t)susp * 1000LL) {
+			il_system_suspend(server);
+		}
+	}
+}
+
 static int on_battery_timer(void *data)
 {
 	struct il_system *sys = data;
@@ -313,8 +481,12 @@ static int on_battery_timer(void *data)
 		changed = poll_battery(sys) || changed;
 	}
 
+	tick_idle_power(sys);
+
 	struct il_server *server = sys->server;
-	if (changed && il_server_hud_visible(server)) {
+	if (changed && server->lockscreen.locked && !sys->screen_blanked) {
+		il_outputs_damage_all(server);
+	} else if (changed && il_server_hud_visible(server)) {
 		il_outputs_damage_box(server, 0.0, 0.0, 2200.0, 120.0);
 	}
 	if ((sys->battery_tick_div % 3) == 0 &&
@@ -346,7 +518,11 @@ static int on_prepare_for_sleep(sd_bus_message *m, void *userdata, sd_bus_error 
 	struct il_system *sys = userdata;
 	int entering_sleep = 0;
 	if (sd_bus_message_read(m, "b", &entering_sleep) >= 0) {
-		if (!entering_sleep) {
+		if (entering_sleep) {
+			if (sys->server->config.lock_on_suspend && !sys->server->lockscreen.locked) {
+				il_lockscreen_lock(sys->server);
+			}
+		} else {
 			il_system_wake(sys->server);
 		}
 	}
@@ -401,6 +577,9 @@ void il_system_init(struct il_server *server)
 	memset(sys, 0, sizeof(*sys));
 	sys->server = server;
 	sys->power_inhibit_fd = -1;
+	sys->idle_inhibit_fd = -1;
+	sys->last_activity_ms = sys_now_ms();
+	sys->caffeine_mode = server->config.caffeine_mode;
 
 	poll_battery(sys);
 	poll_backlight(sys);
@@ -465,6 +644,10 @@ void il_system_fini(struct il_server *server)
 		wl_event_source_remove(sys->bus_fd_source);
 		sys->bus_fd_source = NULL;
 	}
+	if (sys->idle_inhibit_fd >= 0) {
+		close(sys->idle_inhibit_fd);
+		sys->idle_inhibit_fd = -1;
+	}
 	if (sys->power_inhibit_fd >= 0) {
 		close(sys->power_inhibit_fd);
 		sys->power_inhibit_fd = -1;
@@ -483,8 +666,13 @@ void il_system_suspend(struct il_server *server)
 		return;
 	}
 
-	wlr_log(WLR_INFO, "Power button pressed: suspending tablet");
+	if (server->config.lock_on_suspend && !server->lockscreen.locked) {
+		il_lockscreen_lock(server);
+	}
+	wlr_log(WLR_INFO, "Suspending tablet");
 	sys->suspended = true;
+	sys->screen_blanked = true;
+	sys->blanked_at_ms = sys_now_ms();
 	set_all_outputs_enabled(server, false);
 
 	bool ok = false;
@@ -518,13 +706,21 @@ void il_system_suspend(struct il_server *server)
 void il_system_wake(struct il_server *server)
 {
 	struct il_system *sys = &server->system;
-	if (!sys->suspended) {
-		return;
-	}
 	sys->suspended = false;
+	sys->screen_blanked = false;
+	sys->blanked_at_ms = 0;
+	sys->last_activity_ms = sys_now_ms();
+	if (sys->screen_dimmed) {
+		sys->screen_dimmed = false;
+		if (sys->saved_brightness_pct > 0) {
+			il_system_set_brightness(server, sys->saved_brightness_pct);
+			sys->saved_brightness_pct = 0;
+		}
+	}
 	set_all_outputs_enabled(server, true);
 	poll_battery(sys);
 	poll_backlight(sys);
+	il_outputs_damage_all(server);
 }
 
 static void spawn_audio_cmd(const char *arg1, const char *arg2, const char *arg3)

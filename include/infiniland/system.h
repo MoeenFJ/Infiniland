@@ -61,9 +61,19 @@ struct il_system {
 	struct wl_event_source *bus_fd_source;
 	char session_path[160];
 	int power_inhibit_fd;
+	int idle_inhibit_fd;
 	bool suspended;
 
-	int osd_kind; /* 0=none, 1=volume, 2=brightness */
+	/* Idle, screen blank, grace lock & Caffeine */
+	int64_t last_activity_ms;
+	int64_t blanked_at_ms;
+	bool screen_blanked;
+	bool screen_dimmed;
+	int saved_brightness_pct;
+	int caffeine_mode;        /* 0=off, 1=indefinite, 2=30m, 3=1h, 4=2h */
+	int64_t caffeine_until_ms;
+
+	int osd_kind; /* 0=none, 1=volume, 2=brightness, 3=caffeine */
 	struct wl_event_source *osd_timer;
 };
 
@@ -71,6 +81,11 @@ void il_system_init(struct il_server *server);
 void il_system_fini(struct il_server *server);
 void il_system_suspend(struct il_server *server);
 void il_system_wake(struct il_server *server);
+/* Returns true if the input event woke a blanked screen and should be swallowed. */
+bool il_system_notify_activity(struct il_server *server, bool can_swallow);
+void il_system_set_caffeine(struct il_server *server, int mode);
+void il_system_cycle_caffeine(struct il_server *server);
+bool il_system_caffeine_active(const struct il_system *sys);
 void il_system_set_brightness(struct il_server *server, int percent);
 void il_system_set_volume(struct il_server *server, int percent, bool immediate);
 void il_system_toggle_mute(struct il_server *server);

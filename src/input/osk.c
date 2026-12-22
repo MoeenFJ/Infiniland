@@ -3,6 +3,7 @@
 #include "infiniland/config.h"
 #include "infiniland/font.h"
 #include "infiniland/launcher.h"
+#include "infiniland/lockscreen.h"
 #include "infiniland/network_panel.h"
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
@@ -577,6 +578,11 @@ static void activate_key(struct il_server *server, const struct osk_key *k,
 		bool need_sh = use_sh ? k->shift_need_shift : k->need_shift;
 		const char *lbl = (use_sh && k->shift_label) ? k->shift_label : k->label;
 
+		if (server->lockscreen.locked) {
+			il_lockscreen_handle_osk_key(server, lbl, code);
+			clear_one_shot_mods(osk);
+			return;
+		}
 		if (server->canvas.editing_bookmark >= 0) {
 			if (route_to_island_rename(server,
 						(code == KEY_BACKSPACE || code == KEY_ENTER || code == KEY_ESC) ? NULL : lbl,

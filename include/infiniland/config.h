@@ -136,6 +136,14 @@ struct il_config {
 	bool launcher_auto_osk;
 	bool launcher_show_pinned;
 
+	/* Security, Idle & Power */
+	int screen_timeout_sec;    /* 0 = never, else seconds before screen blanks */
+	int lock_grace_sec;        /* seconds after blank before lock engages (0 = immediate) */
+	int suspend_timeout_sec;   /* 0 = never, else seconds after blank before suspend */
+	bool lock_on_suspend;      /* auto-lock before PrepareForSleep / power button */
+	int lock_method;           /* 0 = swipe sequence, 1 = knock code, 2 = password only */
+	int caffeine_mode;         /* 0 = off, 1 = on, 2 = 30m, 3 = 1h, 4 = 2h */
+
 	/* Derived runtime palette (rebuilt by il_config_apply / il_theme_rebuild) */
 	struct il_theme theme;
 };

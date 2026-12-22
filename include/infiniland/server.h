@@ -9,6 +9,7 @@
 #include "infiniland/config.h"
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
+#include "infiniland/lockscreen.h"
 #include "infiniland/network_panel.h"
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
@@ -93,6 +94,7 @@ struct il_server {
 	struct il_input input;
 	struct il_text_input_relay text_input_relay;
 	struct il_launcher launcher;
+	struct il_lockscreen lockscreen;
 	struct il_bluetooth_panel bluetooth_panel;
 	struct il_network_panel network_panel;
 	struct il_power_panel power_panel;
@@ -117,7 +119,8 @@ void il_server_fini(struct il_server *server);
 
 static inline bool il_server_hud_visible(const struct il_server *server)
 {
-	return !server->overview.active &&
+	return !server->lockscreen.locked &&
+	       !server->overview.active &&
 	       (il_canvas_is_unfocused(&server->canvas) ||
 	        server->whiteboard.ink_mode ||
 	        server->launcher.open || server->power_panel.open ||

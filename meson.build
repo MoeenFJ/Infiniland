@@ -75,6 +75,7 @@ sources = files(
   'src/shell/bluetooth_panel.c',
   'src/shell/network_panel.c',
   'src/shell/power_panel.c',
+  'src/shell/lockscreen.c',
   'src/output/output.c',
   'src/render/background.c',
   'src/render/font.c',

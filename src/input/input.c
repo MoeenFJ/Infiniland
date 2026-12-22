@@ -297,6 +297,11 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 	uint32_t hw_key = classify_hw_media_key(event->keycode, syms, nsyms);
 	if (hw_key != 0) {
 		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			if (hw_key == KEY_POWER) {
+				il_system_suspend(server);
+				return;
+			}
+			il_system_notify_activity(server, false);
 			apply_hw_media_step(server, hw_key);
 			if (hw_key == KEY_VOLUMEUP || hw_key == KEY_VOLUMEDOWN ||
 			    hw_key == KEY_BRIGHTNESSUP || hw_key == KEY_BRIGHTNESSDOWN) {
@@ -307,6 +312,20 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 			}
 		} else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 			stop_hw_key_repeat(input, hw_key);
+		}
+		return;
+	}
+
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED &&
+	    il_system_notify_activity(server, true)) {
+		return;
+	}
+	if (server->lockscreen.locked) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			char utf8[16] = {0};
+			int ulen = xkb_state_key_get_utf8(kb->wlr_keyboard->xkb_state, keycode, utf8, sizeof(utf8));
+			xkb_keysym_t sym = (nsyms > 0) ? syms[0] : XKB_KEY_NoSymbol;
+			il_lockscreen_handle_key(server, event->keycode, sym, utf8, (ulen > 0) ? (size_t)ulen : 0);
 		}
 		return;
 	}
@@ -628,6 +647,7 @@ static void on_cursor_motion(struct wl_listener *listener, void *data)
 {
 	struct il_input *input = wl_container_of(listener, input, cursor_motion);
 	struct wlr_pointer_motion_event *ev = data;
+	il_system_notify_activity(input->server, false);
 	wlr_cursor_move(input->cursor, &ev->pointer->base, ev->delta_x, ev->delta_y);
 	process_cursor_motion(input->server, ev->time_msec);
 }
@@ -636,6 +656,7 @@ static void on_cursor_motion_abs(struct wl_listener *listener, void *data)
 {
 	struct il_input *input = wl_container_of(listener, input, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *ev = data;
+	il_system_notify_activity(input->server, false);
 	wlr_cursor_warp_absolute(input->cursor, &ev->pointer->base, ev->x, ev->y);
 	process_cursor_motion(input->server, ev->time_msec);
 }
@@ -651,6 +672,21 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	double sx = input->cursor->x;
 	double sy = input->cursor->y;
 
+	if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED &&
+	    il_system_notify_activity(server, true)) {
+		return;
+	}
+	if (server->lockscreen.locked) {
+		if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+			if (ev->button == BTN_LEFT && server->osk.open &&
+			    il_osk_handle_click(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
+				return;
+			}
+			il_lockscreen_handle_touch_down(server, vp_w, vp_h, sx, sy);
+			il_lockscreen_handle_touch_up(server, vp_w, vp_h, sx, sy);
+		}
+		return;
+	}
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (server->osk.open && server->osk.drag_mode != IL_OSK_DRAG_NONE) {
 			il_osk_handle_touch_up(server, ev->time_msec);
@@ -728,6 +764,11 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	}
 	if (ev->button == BTN_LEFT &&
 	    il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
+	if (ev->button == BTN_LEFT &&
+	    il_render_caffeine_hit_test(server, vp_w, sx, sy)) {
+		il_system_cycle_caffeine(server);
 		return;
 	}
 	if (ev->button == BTN_LEFT &&

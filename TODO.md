@@ -49,8 +49,10 @@
   - Native fullscreen `org.freedesktop.impl.portal.ScreenCast` & `Screenshot` backend in `infiniland` streaming upright visible display frames over PipeWire + `zwlr_screencopy_v1` (verified working in `0.1.0-43`)
 - [ ] **Japanese IME Support (`fcitx5` / `ibus`)**
   - Font rendering for Japanese (Noto Sans CJK JP) works via PangoCairo; add full kana→kanji composition/preedit UI bridge via `input-method-v2` / `text-input-v3`
-- [ ] **Lockscreen (`ext-session-lock-v1`)**
-  - Built-in touch-first lockscreen using `wlr_session_lock_manager_v1` with PAM authentication, large PIN/passphrase keypad (reusing OSK/Pango), live clock/battery, and auto-lock on `PrepareForSleep` / idle (`ext-idle-notify-v1`)
+- [x] **Lockscreen (`lockscreen.c`) & Idle Power Management**
+  - Built-in touch-first lockscreen with **Directional Swipe Sequence** (`↑ ↓ ← →`), **2×2 Knock Code**, and **real Linux PAM password** (physical keyboard + built-in OSK), plus enrollment flow, 5-try lockout fallback, screen timeout (with dim preview), auto-suspend, lock grace period, `PrepareForSleep` auto-lock, Power panel `LOCK` button, and HUD Caffeine mode
+- [ ] **BLE Phone Fingerprint Unlock**
+  - Connect to the user's phone over Bluetooth LE as a companion authenticator and unlock Infiniland using the phone's fingerprint reader (paired with PAM fallback)
 - [ ] **Canvas Background / Wallpapers**
   - Support solid/gradient themes and image wallpapers (`PNG`/`JPG`/`WebP`) with viewport-fixed, subtle parallax (`0.2x`–`0.4x`), and tiled world-space paper/blueprint modes, plus optional Unfocused/Overview dimming
 - [ ] **Audio Mixer (PipeWire Native)**

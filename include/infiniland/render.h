@@ -101,6 +101,8 @@ enum il_hud_control il_render_controls_hit_test(struct il_server *server,
 		int vp_w, int vp_h, double sx, double sy);
 void il_render_controls_drag(struct il_server *server, int vp_w, int vp_h,
 		enum il_hud_control ctrl, double sx, bool final_commit);
+/* Hit-test top-right Caffeine keep-awake pill (next to battery). */
+bool il_render_caffeine_hit_test(const struct il_server *server, int vp_w, double sx, double sy);
 
 /*
  * Map a screen point inside the minimap HUD to the corresponding world-space

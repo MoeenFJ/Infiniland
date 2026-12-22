@@ -427,6 +427,7 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 
 	double old_sx = input->stylus_sx, old_sy = input->stylus_sy;
 	double sx, sy;
+	il_system_notify_activity(server, false);
 	update_stylus_cursor(tablet, tool, ev->time_msec, &sx, &sy);
 
 	int vp_w = 1280, vp_h = 800;
@@ -576,6 +577,21 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	input->stylus_tip_down = true;
 	il_touch_reject_palm(input, time_msec);
 
+	if (il_system_notify_activity(server, true)) {
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
+	if (server->lockscreen.locked) {
+		if (server->osk.open &&
+		    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, time_msec)) {
+			tool->mode = IL_STYLUS_OSK;
+			return;
+		}
+		il_lockscreen_handle_touch_down(server, vp_w, vp_h, sx, sy);
+		il_lockscreen_handle_touch_up(server, vp_w, vp_h, sx, sy);
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
 	if (server->osk.open &&
 	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, time_msec)) {
 		tool->mode = IL_STYLUS_OSK;
@@ -613,6 +629,11 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		}
 	}
 	if (il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
+	if (il_render_caffeine_hit_test(server, vp_w, sx, sy)) {
+		il_system_cycle_caffeine(server);
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
