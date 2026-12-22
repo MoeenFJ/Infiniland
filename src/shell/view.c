@@ -195,7 +195,9 @@ void il_view_move_snapped(struct il_view *view, double cand_wx, double cand_wy)
 	double vx = cand_wx + (double)geo_x;
 	double vy = cand_wy + (double)geo_y;
 
-	double thresh = 16.0 / server->canvas.zoom;
+	double thresh = (server->config.window_snap_px > 0.0)
+		? (server->config.window_snap_px / server->canvas.zoom)
+		: 0.0;
 	double best_dx = thresh + 1.0;
 	double best_dy = thresh + 1.0;
 	double snap_dx = 0.0, snap_dy = 0.0;
@@ -205,8 +207,9 @@ void il_view_move_snapped(struct il_view *view, double cand_wx, double cand_wy)
 	const double gap_x = 6.0;
 	const double gap_y_stack = IL_VIEW_TITLEBAR_H + 6.0;
 
-	struct il_view *other;
-	wl_list_for_each(other, &server->views, link) {
+	if (thresh > 0.0) {
+		struct il_view *other;
+		wl_list_for_each(other, &server->views, link) {
 		if (other == view || !il_view_is_visible(other)) {
 			continue;
 		}
@@ -250,6 +253,7 @@ void il_view_move_snapped(struct il_view *view, double cand_wx, double cand_wy)
 				guide_y = y_cands[i].guide;
 				has_y = true;
 			}
+		}
 		}
 	}
 
@@ -432,7 +436,7 @@ bool il_view_focus_frame(struct il_view *view)
 
 bool il_view_snap_magnetic(struct il_server *server)
 {
-	if (!server || server->canvas.locked ||
+	if (!server || !server->config.magnetic_focus_snap || server->canvas.locked ||
 	    server->launcher.open || server->power_panel.open ||
 	    server->network_panel.open || server->bluetooth_panel.open) {
 		return false;
@@ -535,16 +539,17 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 	double btn_w = unfocused ? fmax(IL_VIEW_BTN_W, 28.0 / zoom) : IL_VIEW_BTN_W;
 
 	if (unfocused) {
-		/* Large square grips at outer corners (TL & TR sit above the titlebar) */
-		double cs = IL_VIEW_CORNER_PX / zoom;
+		/* Flush inside-corner resize brackets matching visual grips */
+		double hsz = view->server->config.resize_handle_size;
+		double cs = fmax(hsz, 24.0) / zoom;
 		double pad = 8.0 / zoom;
 		double top_y = vy - tb_h;
 		if (wx >= vx - pad && wx <= vx + cs &&
-		    wy >= top_y - cs && wy <= top_y + pad) {
+		    wy >= top_y - pad && wy <= top_y + cs) {
 			return IL_CHROME_RESIZE_TL;
 		}
 		if (wx >= vx + vw - cs && wx <= vx + vw + pad &&
-		    wy >= top_y - cs && wy <= top_y + pad) {
+		    wy >= top_y - pad && wy <= top_y + cs) {
 			return IL_CHROME_RESIZE_TR;
 		}
 		if (wx >= vx - pad && wx <= vx + cs &&

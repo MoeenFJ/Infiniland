@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/util/log.h>
 
 static double clampd(double v, double lo, double hi)
@@ -247,6 +248,9 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->hud_bg_color = (struct il_color){0.09f, 0.11f, 0.16f, 0.90f};
 	cfg->border_active_w = 2.0;
 	cfg->border_idle_w = 1.0;
+	cfg->corner_radius = 10.0;
+	cfg->resize_handle_size = 22.0;
+	cfg->output_scale = 0.0; /* auto (1.5x for >=150 DPI) */
 
 	cfg->bg_style = 0; /* IL_BG_SOLID */
 	cfg->bg_strength = 0.55;
@@ -266,6 +270,11 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->edge_swipe_dist = 42.0;
 	cfg->pill_unfocus_swipe = 55.0;
 	cfg->pill_overview_swipe = 220.0;
+	cfg->pill_width = 240.0;
+	cfg->pill_height = 8.0;
+	cfg->bottom_edge_zone = 24.0;
+	cfg->window_snap_px = 16.0;
+	cfg->magnetic_focus_snap = true;
 	cfg->palm_reject_ms = 300;
 
 	cfg->stylus_swap_buttons = true;
@@ -303,6 +312,26 @@ void il_config_apply(struct il_config *cfg)
 		cfg->server->canvas.max_zoom = cfg->zoom_max;
 		cfg->server->osk.lang = cfg->osk_lang;
 		cfg->server->launcher.sort_mode = cfg->launcher_sort;
+		/* Live-apply display scale when configured */
+		struct il_output *out;
+		wl_list_for_each(out, &cfg->server->outputs, link) {
+			if (!out->wlr_output) continue;
+			float target = (float)cfg->output_scale;
+			if (target <= 0.1f) {
+				int phys_w = out->wlr_output->phys_width;
+				int px_w = out->wlr_output->width;
+				double dpi = (phys_w > 0 && px_w > 0)
+					? ((double)px_w * 25.4) / (double)phys_w : 0.0;
+				target = (dpi >= 150.0) ? 1.5f : 1.0f;
+			}
+			if (fabsf(out->wlr_output->scale - target) > 0.01f) {
+				struct wlr_output_state st;
+				wlr_output_state_init(&st);
+				wlr_output_state_set_scale(&st, target);
+				wlr_output_commit_state(out->wlr_output, &st);
+				wlr_output_state_finish(&st);
+			}
+		}
 		il_outputs_damage_all(cfg->server);
 	}
 }
@@ -351,6 +380,13 @@ bool il_config_load(struct il_config *cfg)
 			cfg->border_active_w = clampd(atof(v), 1.0, 6.0);
 		} else if (strcmp(k, "border_idle_w") == 0) {
 			cfg->border_idle_w = clampd(atof(v), 0.0, 4.0);
+		} else if (strcmp(k, "corner_radius") == 0) {
+			cfg->corner_radius = clampd(atof(v), 0.0, 20.0);
+		} else if (strcmp(k, "resize_handle_size") == 0) {
+			cfg->resize_handle_size = clampd(atof(v), 12.0, 40.0);
+		} else if (strcmp(k, "output_scale") == 0) {
+			double sc = atof(v);
+			cfg->output_scale = (sc <= 0.05) ? 0.0 : clampd(sc, 1.0, 2.5);
 		} else if (strcmp(k, "bg_style") == 0) {
 			cfg->bg_style = clampi(atoi(v), 0, 10);
 		} else if (strcmp(k, "bg_strength") == 0) {
@@ -383,6 +419,16 @@ bool il_config_load(struct il_config *cfg)
 			cfg->pill_unfocus_swipe = clampd(atof(v), 16.0, 160.0);
 		} else if (strcmp(k, "pill_overview_swipe") == 0) {
 			cfg->pill_overview_swipe = clampd(atof(v), 80.0, 480.0);
+		} else if (strcmp(k, "pill_width") == 0) {
+			cfg->pill_width = clampd(atof(v), 100.0, 440.0);
+		} else if (strcmp(k, "pill_height") == 0) {
+			cfg->pill_height = clampd(atof(v), 4.0, 18.0);
+		} else if (strcmp(k, "bottom_edge_zone") == 0) {
+			cfg->bottom_edge_zone = clampd(atof(v), 12.0, 64.0);
+		} else if (strcmp(k, "window_snap_px") == 0) {
+			cfg->window_snap_px = clampd(atof(v), 0.0, 48.0);
+		} else if (strcmp(k, "magnetic_focus_snap") == 0) {
+			cfg->magnetic_focus_snap = parse_bool(v, cfg->magnetic_focus_snap);
 		} else if (strcmp(k, "palm_reject_ms") == 0) {
 			cfg->palm_reject_ms = (uint32_t)clampi(atoi(v), 0, 1500);
 		} else if (strcmp(k, "stylus_swap_buttons") == 0) {
@@ -470,7 +516,10 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "hud_bg_color=%s\n", hud);
 	fprintf(fp, "hud_bg_alpha=%.2f\n", cfg->hud_bg_color.a);
 	fprintf(fp, "border_active_w=%.1f\n", cfg->border_active_w);
-	fprintf(fp, "border_idle_w=%.1f\n\n", cfg->border_idle_w);
+	fprintf(fp, "border_idle_w=%.1f\n", cfg->border_idle_w);
+	fprintf(fp, "corner_radius=%.1f\n", cfg->corner_radius);
+	fprintf(fp, "resize_handle_size=%.0f\n", cfg->resize_handle_size);
+	fprintf(fp, "output_scale=%.2f\n\n", cfg->output_scale);
 
 	fprintf(fp, "[background]\n");
 	fprintf(fp, "bg_style=%d\n", cfg->bg_style);
@@ -493,6 +542,11 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "edge_swipe_dist=%.0f\n", cfg->edge_swipe_dist);
 	fprintf(fp, "pill_unfocus_swipe=%.0f\n", cfg->pill_unfocus_swipe);
 	fprintf(fp, "pill_overview_swipe=%.0f\n", cfg->pill_overview_swipe);
+	fprintf(fp, "pill_width=%.0f\n", cfg->pill_width);
+	fprintf(fp, "pill_height=%.1f\n", cfg->pill_height);
+	fprintf(fp, "bottom_edge_zone=%.0f\n", cfg->bottom_edge_zone);
+	fprintf(fp, "window_snap_px=%.0f\n", cfg->window_snap_px);
+	fprintf(fp, "magnetic_focus_snap=%d\n", cfg->magnetic_focus_snap ? 1 : 0);
 	fprintf(fp, "palm_reject_ms=%u\n", cfg->palm_reject_ms);
 	fprintf(fp, "stylus_swap_buttons=%d\n\n", cfg->stylus_swap_buttons ? 1 : 0);
 

@@ -785,11 +785,20 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 	il_render_add_rounded_outline(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 12.0, 1.5,
 			il_wlr_col_a(th->accent_border, 0.72f * op));
 
-	/* Top handle bar */
-	il_render_add_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, OSK_BAR_H,
-			il_wlr_col(th->osk_bar));
-	il_render_add_rect(pass, output->wlr_output,
-			kb.x + (kb.width - 72.0) * 0.5, kb.y + 11.5, 72.0, 5.0,
+	/* Top handle bar (rounded top corners, flat bottom seam) */
+	if (cfg->polish_rounded_corners) {
+		pixman_region32_t bar_clip;
+		const pixman_region32_t *prev = il_render_push_clip(output->wlr_output, &bar_clip,
+				kb.x, kb.y, kb.width, OSK_BAR_H);
+		il_render_add_rounded_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, OSK_BAR_H + 12.0, 12.0,
+				il_wlr_col(th->osk_bar));
+		il_render_pop_clip(&bar_clip, prev);
+	} else {
+		il_render_add_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, OSK_BAR_H,
+				il_wlr_col(th->osk_bar));
+	}
+	il_render_add_rounded_rect(pass, output->wlr_output,
+			kb.x + (kb.width - 72.0) * 0.5, kb.y + 11.5, 72.0, 5.0, 2.5,
 			il_wlr_col_a(th->fg_muted, 0.65f * op));
 
 	const char *lang_lbl = (osk->lang == 1) ? "FA" : "EN";
@@ -864,13 +873,16 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 		}
 	}
 
-	/* Resize corner indicator */
-	il_render_add_rect(pass, output->wlr_output,
-			kb.x + kb.width - 14.0, kb.y + kb.height - 6.0, 10.0, 3.0,
-			il_wlr_col_a(th->accent, 0.85f));
-	il_render_add_rect(pass, output->wlr_output,
-			kb.x + kb.width - 6.0, kb.y + kb.height - 14.0, 3.0, 10.0,
-			il_wlr_col_a(th->accent, 0.85f));
+	/* Resize corner indicator fitted to rounded bottom-right corner */
+	{
+		pixman_region32_t rc_clip;
+		const pixman_region32_t *prev = il_render_push_clip(output->wlr_output, &rc_clip,
+				kb.x + kb.width - 18.0, kb.y + kb.height - 18.0, 18.0, 18.0);
+		il_render_add_rounded_outline(pass, output->wlr_output,
+				kb.x, kb.y, kb.width, kb.height, 12.0, 3.5,
+				il_wlr_col_a(th->accent, 0.90f));
+		il_render_pop_clip(&rc_clip, prev);
+	}
 
 	/* Touch magnifying key preview bubble */
 	if (preview_lbl) {
@@ -879,9 +891,10 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 		double px = preview_box.x + (preview_box.width - pw) * 0.5;
 		double py = preview_box.y - ph - 6.0;
 		if (py < 4.0) py = preview_box.y + preview_box.height + 6.0;
-		il_render_add_rect(pass, output->wlr_output, px, py, pw, ph,
+		il_render_add_shadow(pass, output->wlr_output, px, py, pw, ph, 10.0, 0.65f);
+		il_render_add_rounded_rect(pass, output->wlr_output, px, py, pw, ph, 10.0,
 				il_wlr_col_a(th->surface_alt, 1.0f));
-		il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.8,
+		il_render_add_rounded_outline(pass, output->wlr_output, px, py, pw, ph, 10.0, 1.8,
 				il_wlr_col(th->accent_border));
 		double tw = il_font_measure_width(preview_lbl, 2.3);
 		double plh = il_font_line_height(2.3);

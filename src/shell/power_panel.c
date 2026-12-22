@@ -261,13 +261,25 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 			? il_wlr_col(items[i].col)
 			: il_wlr_col(th->border);
 
-		il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, fill);
-		il_render_add_outline(pass, output->wlr_output,
-				b.x, b.y, b.width, b.height, armed ? 2.5 : 1.5, bc);
+		double br = output->server->config.polish_rounded_corners
+			? fmin(output->server->config.corner_radius, fmin(b.width, b.height) * 0.28)
+			: 0.0;
+		il_render_add_rounded_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, br, fill);
+		il_render_add_rounded_outline(pass, output->wlr_output,
+				b.x, b.y, b.width, b.height, br, armed ? 2.5 : 1.5, bc);
 
-		/* Top accent stripe */
-		il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, 4.0,
-				il_wlr_col_a(items[i].col, 0.95f));
+		/* Top accent stripe clipped cleanly to rounded top corners */
+		if (br >= 2.0) {
+			pixman_region32_t sclip;
+			const pixman_region32_t *prev = il_render_push_clip(output->wlr_output, &sclip,
+					b.x, b.y, b.width, 4.5);
+			il_render_add_rounded_rect(pass, output->wlr_output, b.x, b.y, b.width, br * 2.0, br,
+					il_wlr_col_a(items[i].col, 0.95f));
+			il_render_pop_clip(&sclip, prev);
+		} else {
+			il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, 4.0,
+					il_wlr_col_a(items[i].col, 0.95f));
+		}
 
 		const char *text = armed ? "CONFIRM?" : items[i].label;
 		double fpx = 1.7;
@@ -279,9 +291,9 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 
 		if (armed) {
 			/* Shrinking countdown bar at bottom of armed button */
-			il_render_add_rect(pass, output->wlr_output,
-					b.x + 4, b.y + b.height - 8,
-					((double)b.width - 8.0) * rem, 4.0,
+			il_render_add_rounded_rect(pass, output->wlr_output,
+					b.x + 8, b.y + b.height - 9,
+					((double)b.width - 16.0) * rem, 4.0, 2.0,
 					il_wlr_col(items[i].col));
 		}
 	}

@@ -416,7 +416,7 @@ void il_overview_render(struct wlr_render_pass *pass, struct il_output *output,
 		double bw = (is_hov || is_focus) ? 2.5 : 1.5;
 
 		double ov_r = server->config.polish_rounded_corners
-			? fmin(8.0, fmin(w, h + tb_h) * 0.25)
+			? fmin(server->config.corner_radius, fmin(w, h + tb_h) * 0.25)
 			: 0.0;
 		il_render_add_shadow(pass, output->wlr_output, x - bw, y - tb_h - bw,
 				w + bw * 2.0, h + tb_h + bw * 2.0, ov_r,

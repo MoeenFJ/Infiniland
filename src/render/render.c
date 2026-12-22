@@ -580,14 +580,17 @@ static struct wlr_box hud_button_box(int vp_h, int index)
 	};
 }
 
-struct wlr_box il_render_gesture_pill_box(int vp_w, int vp_h)
+struct wlr_box il_render_gesture_pill_box(const struct il_server *server, int vp_w, int vp_h)
 {
-	int pw = (vp_w >= 540) ? 260 : (vp_w / 2);
+	double cfg_w = server ? server->config.pill_width : 240.0;
+	double cfg_h = server ? server->config.pill_height : 8.0;
+	int pw = (int)llround(fmin(cfg_w + 40.0, (double)vp_w * 0.72));
+	int ph = (int)llround(fmax(34.0, cfg_h + 24.0));
 	return (struct wlr_box){
 		.x = (vp_w - pw) / 2,
-		.y = vp_h - 30,
+		.y = vp_h - ph,
 		.width = pw,
-		.height = 30,
+		.height = ph,
 	};
 }
 
@@ -686,23 +689,26 @@ static void render_slider_row(struct wlr_render_pass *pass, struct wlr_output *w
 		? hud_fg_col(il_out->server)
 		: (struct wlr_render_color){0.88f, 0.92f, 0.98f, 0.95f};
 	const double th = 7.0;
-	add_logical_rect(pass, wlr_output, tx, ty, tw, th,
+	il_render_add_rounded_rect(pass, wlr_output, tx, ty, tw, th, th * 0.5,
 			(struct wlr_render_color){0.17f, 0.21f, 0.28f, 0.45f});
 	double fw = tw * ((double)pct / 100.0);
 	if (fw > 0.5) {
-		add_logical_rect(pass, wlr_output, tx, ty, fw, th, fill_col);
+		il_render_add_rounded_rect(pass, wlr_output, tx, ty, fw, th, th * 0.5, fill_col);
 	}
-	double kx = tx + fw - 4.0;
+	double kx = tx + fw - 4.5;
 	if (kx < tx - 2.0) kx = tx - 2.0;
-	if (kx > tx + tw - 6.0) kx = tx + tw - 6.0;
-	add_logical_rect(pass, wlr_output, kx, ty - 4.0, 8.0, 15.0, fg);
+	if (kx > tx + tw - 7.0) kx = tx + tw - 7.0;
+	il_render_add_rounded_rect(pass, wlr_output, kx, ty - 4.0, 9.0, 15.0, 4.5, fg);
 	il_font_draw(pass, wlr_output, txt, tx + tw + 8.0, row_y + 5.0, 1.45, 42.0, fg);
 }
 
 static void render_speaker_glyph(struct wlr_render_pass *pass, struct wlr_output *wlr_output,
 		double ix, double iy, bool muted, struct wlr_render_color vcol)
 {
-	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
+	struct il_output *il_out = wlr_output->data;
+	struct wlr_render_color fg = (il_out && il_out->server)
+		? il_wlr_col(il_out->server->config.theme.fg)
+		: (struct wlr_render_color){0.82f, 0.88f, 0.96f, 0.95f};
 	add_logical_rect(pass, wlr_output, ix, iy + 3.0, 5.0, 6.0, fg);
 	add_logical_rect(pass, wlr_output, ix + 5.0, iy + 1.0, 4.0, 10.0, fg);
 	if (muted) {
@@ -1082,7 +1088,7 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			: (IL_VIEW_BTN_W * canvas->zoom);
 
 		double win_r = server->config.polish_rounded_corners
-			? fmin(10.0, fmin(sw, sh + tb_h) * 0.25)
+			? fmin(server->config.corner_radius, fmin(sw, sh + tb_h) * 0.25)
 			: 0.0;
 
 		/* Elevation drop shadow + subtle active accent focus halo */
@@ -1221,36 +1227,56 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 		pixman_region32_fini(&clip_reg);
 
 		if (unfocused) {
-			/* Large square resize handles: TL/TR sit above the titlebar, BL/BR at bottom */
-			double cs = 18.0;
-			double top_y = sy - tb_h;
+			/* Flush rounded corner resize brackets that fit exact window corners */
+			double bx = sx - bw;
+			double by = sy - tb_h - bw;
+			double bw_tot = sw + 2.0 * bw;
+			double bh_tot = sh + tb_h + 2.0 * bw;
+			double cs = fmin(server->config.resize_handle_size,
+					fmin(bw_tot, bh_tot) * 0.42);
+			double grip_t = fmin(5.5, fmax(3.5, cs * 0.26));
 			struct wlr_render_color sq_fill = is_active
-				? il_wlr_col_a(th->accent, 0.92f)
-				: il_wlr_col_a(th->surface_alt, 0.92f);
+				? il_wlr_col_a(th->accent, 0.96f)
+				: il_wlr_col_a(th->fg_muted, 0.85f);
 			struct wlr_render_color sq_edge = is_active
-				? il_wlr_col(th->accent_fg)
-				: il_wlr_col(th->border_strong);
+				? il_wlr_col_a(th->bg, 0.72f)
+				: il_wlr_col_a(th->border_strong, 0.72f);
 			double corners[4][2] = {
-				{ sx - 2.0,           top_y - cs + 2.0 },
-				{ sx + sw - cs + 2.0, top_y - cs + 2.0 },
-				{ sx - 2.0,           sy + sh - cs + 2.0 },
-				{ sx + sw - cs + 2.0, sy + sh - cs + 2.0 },
+				{ bx,                by },
+				{ bx + bw_tot - cs,  by },
+				{ bx,                by + bh_tot - cs },
+				{ bx + bw_tot - cs,  by + bh_tot - cs },
 			};
 			for (int k = 0; k < 4; k++) {
-				double cx = corners[k][0], cy = corners[k][1];
-				il_render_add_rounded_rect(pass, output->wlr_output, cx, cy, cs, cs, 5.0, sq_fill);
-				il_render_add_rounded_outline(pass, output->wlr_output, cx, cy, cs, cs, 5.0, 1.5, sq_edge);
+				pixman_region32_t c_clip;
+				const pixman_region32_t *prev = il_render_push_clip(
+						output->wlr_output, &c_clip,
+						corners[k][0], corners[k][1], cs, cs);
+				il_render_add_rounded_outline(pass, output->wlr_output,
+						bx, by, bw_tot, bh_tot, win_r, grip_t + 1.5, sq_edge);
+				il_render_add_rounded_outline(pass, output->wlr_output,
+						bx, by, bw_tot, bh_tot, win_r, grip_t, sq_fill);
+				il_render_pop_clip(&c_clip, prev);
 			}
 		} else {
-			/* Subtle bottom-right corner resize grip indicator */
-			double grip = fmax(6.0, 14.0 * canvas->zoom);
+			/* Subtle bottom-right rounded corner resize grip tucked flush to the frame */
+			double bx = sx - bw;
+			double by = sy - tb_h - bw;
+			double bw_tot = sw + 2.0 * bw;
+			double bh_tot = sh + tb_h + 2.0 * bw;
+			double cs = fmin(fmax(12.0, server->config.resize_handle_size * 0.85),
+					fmin(bw_tot, bh_tot) * 0.35);
+			double grip_t = fmax(2.5, bw + 1.5);
 			struct wlr_render_color gcol = is_active
 				? il_wlr_col(th->accent)
 				: il_wlr_col(th->border_strong);
-			add_logical_rect(pass, output->wlr_output,
-					sx + sw - grip, sy + sh - 1.0, grip + 2.0, 3.0, gcol);
-			add_logical_rect(pass, output->wlr_output,
-					sx + sw - 1.0, sy + sh - grip, 3.0, grip + 2.0, gcol);
+			pixman_region32_t c_clip;
+			const pixman_region32_t *prev = il_render_push_clip(
+					output->wlr_output, &c_clip,
+					bx + bw_tot - cs, by + bh_tot - cs, cs, cs);
+			il_render_add_rounded_outline(pass, output->wlr_output,
+					bx, by, bw_tot, bh_tot, win_r, grip_t, gcol);
+			il_render_pop_clip(&c_clip, prev);
 		}
 	}
 }
@@ -1378,7 +1404,7 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	double vpw = fmax(6.0, vx_w * scale);
 	double vph = fmax(4.0, vy_h * scale);
 	struct wlr_render_color cam_col = {acc.r, acc.g, acc.b, 0.92f};
-	il_render_add_outline(pass, output->wlr_output, vpx, vpy, vpw, vph, 1.5, cam_col);
+	il_render_add_rounded_outline(pass, output->wlr_output, vpx, vpy, vpw, vph, 3.0, 1.5, cam_col);
 
 	/* Bottom zoom meter bar + percentage inside minimap */
 	double z_norm = (log2(c->zoom) - log2(IL_CANVAS_MIN_ZOOM)) /
@@ -1533,12 +1559,15 @@ static void draw_hud_pill(struct wlr_render_pass *pass,
 	struct il_output *il_out = wlr_output->data;
 	struct wlr_render_color bg = {0.06f, 0.08f, 0.12f, 0.82f};
 	struct wlr_render_color border = {0.26f, 0.32f, 0.44f, 0.80f};
+	double r = 10.0;
 	if (il_out && il_out->server) {
-		const struct il_theme *th = &il_out->server->config.theme;
+		const struct il_config *cfg = &il_out->server->config;
+		const struct il_theme *th = &cfg->theme;
 		bg = il_wlr_col(th->surface);
 		border = il_wlr_col(th->border);
+		r = cfg->corner_radius;
 	}
-	double r = fmin(10.0, ph * 0.45);
+	r = fmin(r, ph * 0.45);
 	il_render_add_shadow(pass, wlr_output, px, py, pw, ph, r, 0.55f);
 	il_render_add_rounded_rect(pass, wlr_output, px, py, pw, ph, r, bg);
 	il_render_add_rounded_outline(pass, wlr_output, px, py, pw, ph, r, 1.0, border);
@@ -1574,10 +1603,10 @@ static double draw_usage_pill(struct wlr_render_pass *pass,
 	struct wlr_render_color track_col = (il_out && il_out->server)
 		? il_wlr_col(il_out->server->config.theme.surface_alt)
 		: (struct wlr_render_color){0.14f, 0.17f, 0.24f, 0.95f};
-	add_logical_rect(pass, wlr_output, bx, by, bar_w, bar_h, track_col);
+	il_render_add_rounded_rect(pass, wlr_output, bx, by, bar_w, bar_h, bar_h * 0.5, track_col);
 	double fw = (bar_w * (double)pct) / 100.0;
 	if (fw > 0.5) {
-		add_logical_rect(pass, wlr_output, bx, by, fw, bar_h, usage_meter_color(pct));
+		il_render_add_rounded_rect(pass, wlr_output, bx, by, fw, bar_h, bar_h * 0.5, usage_meter_color(pct));
 	}
 
 	il_font_draw(pass, wlr_output, label, bx + bar_w + 7.0, py + 8.0, font_px,
@@ -1814,7 +1843,8 @@ static void render_world_islands(struct wlr_render_pass *pass,
 		draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
 		if (editing) {
 			struct wlr_render_color ac = cfg_col(output->server->config.accent_color);
-			il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.8, ac);
+			double er = fmin(output->server->config.corner_radius, ph * 0.45);
+			il_render_add_rounded_outline(pass, output->wlr_output, px, py, pw, ph, er, 1.8, ac);
 			il_font_draw(pass, output->wlr_output, label,
 					px + 12.0, py + 7.5, 1.65, pw - 26.0, hud_fg_col(output->server));
 			double cur_x = px + 12.0 + tw + 2.0;
@@ -1999,11 +2029,11 @@ static void render_ink_toolbar(struct wlr_render_pass *pass,
 	for (int i = 0; i < IL_INK_PALETTE_COUNT; i++) {
 		float r, g, b;
 		il_whiteboard_palette_color(i, &r, &g, &b);
-		add_logical_rect(pass, output->wlr_output, cx, py + 5.0, 20.0, 20.0,
+		il_render_add_rounded_rect(pass, output->wlr_output, cx, py + 5.0, 20.0, 20.0, 6.0,
 				(struct wlr_render_color){r, g, b, 1.0f});
 		if (!wb->eraser_mode && wb->color_idx == i) {
-			il_render_add_outline(pass, output->wlr_output,
-					cx - 2.0, py + 3.0, 24.0, 24.0, 2.0,
+			il_render_add_rounded_outline(pass, output->wlr_output,
+					cx - 2.0, py + 3.0, 24.0, 24.0, 7.0, 2.0,
 					(struct wlr_render_color){1.0f, 1.0f, 1.0f, 1.0f});
 		}
 		cx += 26.0;
@@ -2021,10 +2051,10 @@ static void render_ink_toolbar(struct wlr_render_pass *pass,
 		struct wlr_render_color bcol = btns[i].active
 			? il_wlr_col(th->warn)
 			: il_wlr_col(th->border);
-		add_logical_rect(pass, output->wlr_output, cx, py + 4.0, btns[i].w, 22.0,
+		il_render_add_rounded_rect(pass, output->wlr_output, cx, py + 4.0, btns[i].w, 22.0, 6.0,
 				btns[i].active ? il_wlr_col(th->warn_soft) : il_wlr_col(th->surface_alt));
-		il_render_add_outline(pass, output->wlr_output,
-				cx, py + 4.0, btns[i].w, 22.0, 1.5, bcol);
+		il_render_add_rounded_outline(pass, output->wlr_output,
+				cx, py + 4.0, btns[i].w, 22.0, 6.0, 1.5, bcol);
 		il_font_draw(pass, output->wlr_output, btns[i].lbl,
 				cx + 7.0, py + 10.0, 1.4, btns[i].w - 10.0, il_wlr_col(th->fg));
 		cx += btns[i].w + 6.0;
@@ -2058,7 +2088,8 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 			double lift = fmin(drag_up * 0.32, 42.0);
 			double by = (double)vp_h - 46.0 - lift;
 			draw_hud_pill(pass, output->wlr_output, bx, by, bw, 24.0);
-			il_render_add_outline(pass, output->wlr_output, bx, by, bw, 24.0, 1.2, ac);
+			il_render_add_rounded_outline(pass, output->wlr_output, bx, by, bw, 24.0,
+					fmin(server->config.corner_radius, 10.8), 1.2, ac);
 			il_font_draw_bold(pass, output->wlr_output, lbl,
 					bx + 12.0, by + 6.5, 1.45, tw + 4.0, hud_fg_col(server));
 		}
@@ -2069,16 +2100,23 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 	}
 
 	double drag_up = pill_drag ? fmax(0.0, -server->input.pill_drag_dy) : 0.0;
-	double pw = (vp_w >= 540) ? 200.0 : 120.0;
+	double pw = fmin(server->config.pill_width, (double)vp_w * 0.65);
+	double ph = server->config.pill_height;
+	double pr = ph * 0.5;
 	double px = ((double)vp_w - pw) * 0.5;
 	double lift = pill_drag ? fmin(drag_up * 0.32, 34.0) : 0.0;
-	double py = (double)vp_h - 11.0 - lift;
-	add_logical_rect(pass, output->wlr_output, px - 1.0, py - 1.0, pw + 2.0, 6.5,
-			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.45f});
+	double py = (double)vp_h - ph - 8.0 - lift;
+	const struct il_theme *th = &server->config.theme;
+	struct wlr_render_color halo = th->is_light
+		? (struct wlr_render_color){1.0f, 1.0f, 1.0f, 0.42f}
+		: (struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.45f};
+	il_render_add_shadow(pass, output->wlr_output, px, py, pw, ph, pr, 0.42f);
+	il_render_add_rounded_rect(pass, output->wlr_output, px - 1.5, py - 1.5,
+			pw + 3.0, ph + 3.0, (ph + 3.0) * 0.5, halo);
 	struct wlr_render_color col = pill_drag
 		? ac
-		: (struct wlr_render_color){0.86f, 0.91f, 0.98f, 0.52f};
-	add_logical_rect(pass, output->wlr_output, px, py, pw, 4.5, col);
+		: il_wlr_col_a(th->fg, 0.62f);
+	il_render_add_rounded_rect(pass, output->wlr_output, px, py, pw, ph, pr, col);
 
 	if (pill_drag && drag_up >= 16.0) {
 		const char *lbl = NULL;
@@ -2093,7 +2131,8 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 			double bx = ((double)vp_w - bw) * 0.5;
 			double by = py - 32.0;
 			draw_hud_pill(pass, output->wlr_output, bx, by, bw, 24.0);
-			il_render_add_outline(pass, output->wlr_output, bx, by, bw, 24.0, 1.2, ac);
+			il_render_add_rounded_outline(pass, output->wlr_output, bx, by, bw, 24.0,
+					fmin(server->config.corner_radius, 10.8), 1.2, ac);
 			il_font_draw_bold(pass, output->wlr_output, lbl,
 					bx + 12.0, by + 6.5, 1.45, tw + 4.0,
 					hud_fg_col(server));
@@ -2124,7 +2163,7 @@ static void render_edge_feedback(struct wlr_render_pass *pass,
 		struct wlr_render_color col = (p >= 1.0)
 			? il_wlr_col_a(th->accent, 0.95f)
 			: il_wlr_col_a(th->fg_muted, 0.65f);
-		add_logical_rect(pass, output->wlr_output, bx, by, bar_w, bar_h, col);
+		il_render_add_rounded_rect(pass, output->wlr_output, bx, by, bar_w, bar_h, bar_w * 0.5, col);
 	}
 }
 

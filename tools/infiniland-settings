@@ -26,6 +26,9 @@ DEFAULTS = {
     "hud_bg_alpha": 0.90,
     "border_active_w": 2.0,
     "border_idle_w": 1.0,
+    "corner_radius": 10.0,
+    "resize_handle_size": 22.0,
+    "output_scale": 0.0,
     # Background
     "bg_style": 0,
     "bg_strength": 0.55,
@@ -45,6 +48,11 @@ DEFAULTS = {
     "edge_swipe_dist": 42.0,
     "pill_unfocus_swipe": 55.0,
     "pill_overview_swipe": 220.0,
+    "pill_width": 240.0,
+    "pill_height": 8.0,
+    "bottom_edge_zone": 24.0,
+    "window_snap_px": 16.0,
+    "magnetic_focus_snap": True,
     "palm_reject_ms": 300,
     "stylus_swap_buttons": True,
     # OSK
@@ -210,6 +218,7 @@ BOOL_KEYS = {
     "polish_titlebar_icons",
     "polish_refined_origin",
     "polish_focus_glow",
+    "magnetic_focus_snap",
     "stylus_swap_buttons",
     "osk_floating",
     "osk_show_fn_row",
@@ -227,6 +236,9 @@ FLOAT_KEYS = {
     "hud_bg_alpha",
     "border_active_w",
     "border_idle_w",
+    "corner_radius",
+    "resize_handle_size",
+    "output_scale",
     "bg_strength",
     "zoom_unfocus_threshold",
     "zoom_min",
@@ -235,6 +247,10 @@ FLOAT_KEYS = {
     "edge_swipe_dist",
     "pill_unfocus_swipe",
     "pill_overview_swipe",
+    "pill_width",
+    "pill_height",
+    "bottom_edge_zone",
+    "window_snap_px",
     "osk_x",
     "osk_y",
     "osk_width_frac",
@@ -317,6 +333,9 @@ def save_config(cfg):
         f"hud_bg_alpha={cfg['hud_bg_alpha']:.2f}",
         f"border_active_w={cfg['border_active_w']:.1f}",
         f"border_idle_w={cfg['border_idle_w']:.1f}",
+        f"corner_radius={cfg['corner_radius']:.1f}",
+        f"resize_handle_size={cfg['resize_handle_size']:.0f}",
+        f"output_scale={cfg['output_scale']:.2f}",
         "",
         "[background]",
         f"bg_style={int(cfg['bg_style'])}",
@@ -339,6 +358,11 @@ def save_config(cfg):
         f"edge_swipe_dist={cfg['edge_swipe_dist']:.0f}",
         f"pill_unfocus_swipe={cfg['pill_unfocus_swipe']:.0f}",
         f"pill_overview_swipe={cfg['pill_overview_swipe']:.0f}",
+        f"pill_width={cfg['pill_width']:.0f}",
+        f"pill_height={cfg['pill_height']:.1f}",
+        f"bottom_edge_zone={cfg['bottom_edge_zone']:.0f}",
+        f"window_snap_px={cfg['window_snap_px']:.0f}",
+        f"magnetic_focus_snap={b('magnetic_focus_snap')}",
         f"palm_reject_ms={int(cfg['palm_reject_ms'])}",
         f"stylus_swap_buttons={b('stylus_swap_buttons')}",
         "",
@@ -606,10 +630,13 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._add_color(col_grp, "hud_bg_color", "HUD panel background")
         self._add_spin(col_grp, "hud_bg_alpha", "HUD opacity", None, 0.10, 1.0, 0.05, digits=2)
 
-        border_grp = Adw.PreferencesGroup(title="Window Borders")
+        border_grp = Adw.PreferencesGroup(title="Window Borders & Scaling")
         page.add(border_grp)
         self._add_spin(border_grp, "border_active_w", "Active border width (px)", None, 1.0, 6.0, 0.5, digits=1)
         self._add_spin(border_grp, "border_idle_w", "Inactive border width (px)", None, 0.0, 4.0, 0.5, digits=1)
+        self._add_spin(border_grp, "corner_radius", "Corner radius (px)", "Unified rounding for windows, panels, dock, and HUD pills", 0.0, 20.0, 1.0, digits=1)
+        self._add_spin(border_grp, "resize_handle_size", "Resize handle size (px)", "Corner resize bracket length in unfocused and focused modes", 12, 40, 2)
+        self._add_spin(border_grp, "output_scale", "Display DPI scale", "0.00 = Auto (1.5× on HiDPI tablets); or set 1.00–2.50 live", 0.0, 2.5, 0.25, digits=2)
 
         polish_grp = Adw.PreferencesGroup(
             title="Visual Polish",
@@ -774,8 +801,11 @@ class SettingsWindow(Adw.PreferencesWindow):
 
         gest_grp = Adw.PreferencesGroup(title="Edges & Gesture Pill")
         page.add(gest_grp)
-        self._add_spin(gest_grp, "edge_swipe_zone", "Edge swipe zone (px)", None, 10, 64, 2)
-        self._add_spin(gest_grp, "edge_swipe_dist", "Edge swipe distance (px)", None, 20, 140, 2)
+        self._add_spin(gest_grp, "pill_width", "Gesture pill width (px)", "Bottom home indicator bar width in focus mode", 100, 440, 10)
+        self._add_spin(gest_grp, "pill_height", "Gesture pill height (px)", "Thickness of the rounded bottom gesture pill", 4.0, 18.0, 0.5, digits=1)
+        self._add_spin(gest_grp, "bottom_edge_zone", "Bottom edge swipe zone (px)", "Touch zone height when unfocused (Launcher / All Windows)", 12, 64, 2)
+        self._add_spin(gest_grp, "edge_swipe_zone", "Side edge swipe zone (px)", None, 10, 64, 2)
+        self._add_spin(gest_grp, "edge_swipe_dist", "Side edge swipe distance (px)", None, 20, 140, 2)
         self._add_spin(
             gest_grp,
             "pill_unfocus_swipe",
@@ -793,6 +823,24 @@ class SettingsWindow(Adw.PreferencesWindow):
             80,
             480,
             10,
+        )
+
+        snap_grp = Adw.PreferencesGroup(title="Magnetic Snapping")
+        page.add(snap_grp)
+        self._add_spin(
+            snap_grp,
+            "window_snap_px",
+            "Window-to-window snap distance (px)",
+            "Set to 0 to disable edge snapping between windows",
+            0,
+            48,
+            2,
+        )
+        self._add_switch(
+            snap_grp,
+            "magnetic_focus_snap",
+            "Magnetic focus snap",
+            "Smoothly fit & focus when zooming close to a window",
         )
 
         pen_grp = Adw.PreferencesGroup(title="Stylus & Palm Rejection")

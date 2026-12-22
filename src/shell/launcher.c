@@ -1298,10 +1298,10 @@ static void render_launcher_tile(struct wlr_render_pass *pass,
 	double bx = tx + (double)tile_w - 18.0;
 	double by = ty + 8.0;
 	if (pinned) {
-		il_render_add_rect(pass, output->wlr_output, bx, by, 10.0, 10.0,
+		il_render_add_rounded_rect(pass, output->wlr_output, bx, by, 10.0, 10.0, 5.0,
 				il_wlr_col_a(th->accent, 0.94f * alpha));
 	} else {
-		il_render_add_outline(pass, output->wlr_output, bx, by, 10.0, 10.0, 1.2,
+		il_render_add_rounded_outline(pass, output->wlr_output, bx, by, 10.0, 10.0, 5.0, 1.2,
 				il_wlr_col_a(th->border, 0.55f * alpha));
 	}
 
@@ -1479,9 +1479,9 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		double thumb_h = fmax(32.0, track_h * (view_h / content_h));
 		double thumb_y = list_top + (track_h - thumb_h) * (l->scroll_y / l->max_scroll_y);
 		double track_x = (double)panel.x + (double)panel.width - 11.0;
-		il_render_add_rect(pass, output->wlr_output, track_x, list_top, 4.0, track_h,
+		il_render_add_rounded_rect(pass, output->wlr_output, track_x, list_top, 4.0, track_h, 2.0,
 				(struct wlr_render_color){0.20f, 0.25f, 0.34f, 0.45f * alpha});
-		il_render_add_rect(pass, output->wlr_output, track_x, thumb_y, 4.0, thumb_h,
+		il_render_add_rounded_rect(pass, output->wlr_output, track_x, thumb_y, 4.0, thumb_h, 2.0,
 				(struct wlr_render_color){acc.r, acc.g, acc.b, 0.85f * alpha});
 	}
 }

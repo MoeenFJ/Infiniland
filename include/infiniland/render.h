@@ -83,7 +83,7 @@ void il_render_clear_fx_cache(void);
 struct wlr_box il_render_minimap_box(int vp_w, int vp_h);
 
 /* Bottom-center Android-style gesture pill hit box. */
-struct wlr_box il_render_gesture_pill_box(int vp_w, int vp_h);
+struct wlr_box il_render_gesture_pill_box(const struct il_server *server, int vp_w, int vp_h);
 
 /* Hit-test touch-friendly quick action buttons on the HUD. */
 enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double sy);

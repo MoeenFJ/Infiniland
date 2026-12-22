@@ -80,6 +80,9 @@ struct il_config {
 	struct il_color hud_bg_color;
 	double border_active_w;
 	double border_idle_w;
+	double corner_radius;       /* unified UI corner rounding (px) */
+	double resize_handle_size;  /* corner resize bracket length (px) */
+	double output_scale;        /* 0 = auto HiDPI, else 1.0 .. 2.5 */
 
 	/* Background (patterns & procedural infinite chunks) */
 	int bg_style;         /* enum il_bg_style */
@@ -102,6 +105,11 @@ struct il_config {
 	double edge_swipe_dist;
 	double pill_unfocus_swipe;
 	double pill_overview_swipe;
+	double pill_width;          /* bottom gesture pill width (px) */
+	double pill_height;         /* bottom gesture pill height (px) */
+	double bottom_edge_zone;    /* bottom-edge swipe zone when unfocused (px) */
+	double window_snap_px;      /* window-to-window magnetic snap distance (px) */
+	bool magnetic_focus_snap;   /* snap camera onto nearly-fullscreen window */
 	uint32_t palm_reject_ms;
 
 	/* Input & OSK */

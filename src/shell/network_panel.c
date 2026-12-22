@@ -750,17 +750,17 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	double scan_x = close_x - 68.0;
 	double radio_x = scan_x - 102.0;
 
-	il_render_add_rect(pass, output->wlr_output, radio_x, hy, 96.0, hh,
+	il_render_add_rounded_rect(pass, output->wlr_output, radio_x, hy, 96.0, hh, 7.0,
 			p->wifi_enabled ? il_wlr_col(th->accent_soft) : il_wlr_col(th->danger_soft));
 	il_font_draw(pass, output->wlr_output, p->wifi_enabled ? "WIFI: ON" : "WIFI: OFF",
 			radio_x + 10.0, hy + 9.0, 1.45, 80.0, il_wlr_col(th->fg));
 
-	il_render_add_rect(pass, output->wlr_output, scan_x, hy, 62.0, hh,
+	il_render_add_rounded_rect(pass, output->wlr_output, scan_x, hy, 62.0, hh, 7.0,
 			il_wlr_col(th->surface_alt));
 	il_font_draw(pass, output->wlr_output, p->busy ? "..." : "SCAN",
 			scan_x + 12.0, hy + 9.0, 1.45, 48.0, il_wlr_col(th->fg));
 
-	il_render_add_rect(pass, output->wlr_output, close_x, hy, 28.0, hh,
+	il_render_add_rounded_rect(pass, output->wlr_output, close_x, hy, 28.0, hh, 7.0,
 			il_wlr_col(th->danger_soft));
 	il_font_draw(pass, output->wlr_output, "X",
 			close_x + 9.0, hy + 8.0, 1.6, 14.0, il_wlr_col(th->danger));
@@ -792,10 +792,10 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 			continue;
 		}
 		const struct il_wifi_entry *w = &p->wifis[i];
-		il_render_add_rect(pass, output->wlr_output, wifi_box.x, ry, wifi_box.width, wrow_h,
+		il_render_add_rounded_rect(pass, output->wlr_output, wifi_box.x, ry, wifi_box.width, wrow_h, 8.0,
 				w->active ? il_wlr_col(th->surface_active) : il_wlr_col(th->surface_alt));
 		if (w->active) {
-			il_render_add_rect(pass, output->wlr_output, wifi_box.x, ry, 4.0, wrow_h,
+			il_render_add_rounded_rect(pass, output->wlr_output, wifi_box.x + 2.0, ry + 6.0, 4.0, wrow_h - 12.0, 2.0,
 					il_wlr_col(th->accent));
 		}
 		char s_lbl[26];
@@ -836,10 +836,10 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 			continue;
 		}
 		const struct il_vpn_entry *v = &p->vpns[i];
-		il_render_add_rect(pass, output->wlr_output, vpn_box.x, ry, vpn_box.width, vrow_h,
+		il_render_add_rounded_rect(pass, output->wlr_output, vpn_box.x, ry, vpn_box.width, vrow_h, 8.0,
 				v->active ? il_wlr_col(th->success_soft) : il_wlr_col(th->surface_alt));
 		if (v->active) {
-			il_render_add_rect(pass, output->wlr_output, vpn_box.x, ry, 4.0, vrow_h,
+			il_render_add_rounded_rect(pass, output->wlr_output, vpn_box.x + 2.0, ry + 6.0, 4.0, vrow_h - 12.0, 2.0,
 					il_wlr_col(th->success));
 		}
 
@@ -866,10 +866,10 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	/* Password prompt overlay bar OR status footer */
 	if (p->prompt_active) {
 		double bar_y = (double)panel.y + (double)panel.height - 46.0;
-		il_render_add_rect(pass, output->wlr_output, panel.x + 12.0, bar_y,
-				(double)panel.width - 24.0, 36.0, il_wlr_col(th->surface_alt));
-		il_render_add_outline(pass, output->wlr_output, panel.x + 12.0, bar_y,
-				(double)panel.width - 24.0, 36.0, 1.2, il_wlr_col(th->accent_border));
+		il_render_add_rounded_rect(pass, output->wlr_output, panel.x + 12.0, bar_y,
+				(double)panel.width - 24.0, 36.0, 8.0, il_wlr_col(th->surface_alt));
+		il_render_add_rounded_outline(pass, output->wlr_output, panel.x + 12.0, bar_y,
+				(double)panel.width - 24.0, 36.0, 8.0, 1.2, il_wlr_col(th->accent_border));
 
 		char stars[68];
 		size_t n = (p->password_len < 24) ? p->password_len : 24;
@@ -885,11 +885,11 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 
 		double join_x = (double)panel.x + (double)panel.width - 146.0;
 		double cancel_x = (double)panel.x + (double)panel.width - 78.0;
-		il_render_add_rect(pass, output->wlr_output, join_x, bar_y + 4.0, 60.0, 28.0,
+		il_render_add_rounded_rect(pass, output->wlr_output, join_x, bar_y + 4.0, 60.0, 28.0, 6.0,
 				il_wlr_col(th->success_soft));
 		il_font_draw(pass, output->wlr_output, "JOIN", join_x + 12.0, bar_y + 12.0, 1.4, 42.0,
 				il_wlr_col(th->success));
-		il_render_add_rect(pass, output->wlr_output, cancel_x, bar_y + 4.0, 60.0, 28.0,
+		il_render_add_rounded_rect(pass, output->wlr_output, cancel_x, bar_y + 4.0, 60.0, 28.0, 6.0,
 				il_wlr_col(th->danger_soft));
 		il_font_draw(pass, output->wlr_output, "CANCEL", cancel_x + 6.0, bar_y + 12.0, 1.25, 50.0,
 				il_wlr_col(th->danger));

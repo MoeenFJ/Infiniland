@@ -507,7 +507,7 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 
 	/* Android-style bottom gesture pill (Focus mode only): swipe L/R cycles apps, up unfocuses/overview */
 	if (!server->osk.open && il_canvas_is_focused(&server->canvas)) {
-		struct wlr_box pill = il_render_gesture_pill_box(vp_w, vp_h);
+		struct wlr_box pill = il_render_gesture_pill_box(server, vp_w, vp_h);
 		if (sx >= pill.x && sx <= pill.x + pill.width &&
 		    sy >= pill.y && sy <= pill.y + pill.height) {
 			input->touch_mode = IL_TOUCH_GESTURE_PILL;
@@ -543,8 +543,9 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	/* Bottom-edge swipe up gesture to toggle OSK */
-	if (sy >= (double)vp_h - 24.0) {
+	/* Bottom-edge swipe up gesture to open launcher / overview (when unfocused) */
+	double bzone = fmax(12.0, server->config.bottom_edge_zone);
+	if (sy >= (double)vp_h - bzone) {
 		input->touch_mode = IL_TOUCH_BOTTOM_EDGE;
 		input->tap_candidate = false;
 		return;

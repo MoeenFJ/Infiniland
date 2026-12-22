@@ -580,17 +580,17 @@ void il_bluetooth_panel_render(struct wlr_render_pass *pass,
 	double scan_x = close_x - 68.0;
 	double radio_x = scan_x - 94.0;
 
-	il_render_add_rect(pass, output->wlr_output, radio_x, hy, 88.0, hh,
+	il_render_add_rounded_rect(pass, output->wlr_output, radio_x, hy, 88.0, hh, 7.0,
 			p->powered ? il_wlr_col(th->accent_soft) : il_wlr_col(th->danger_soft));
 	il_font_draw(pass, output->wlr_output, p->powered ? "BT: ON" : "BT: OFF",
 			radio_x + 10.0, hy + 9.0, 1.45, 72.0, il_wlr_col(th->fg));
 
-	il_render_add_rect(pass, output->wlr_output, scan_x, hy, 62.0, hh,
+	il_render_add_rounded_rect(pass, output->wlr_output, scan_x, hy, 62.0, hh, 7.0,
 			il_wlr_col(th->surface_alt));
 	il_font_draw(pass, output->wlr_output, (p->busy || p->discovering) ? "..." : "SCAN",
 			scan_x + 12.0, hy + 9.0, 1.45, 48.0, il_wlr_col(th->fg));
 
-	il_render_add_rect(pass, output->wlr_output, close_x, hy, 28.0, hh,
+	il_render_add_rounded_rect(pass, output->wlr_output, close_x, hy, 28.0, hh, 7.0,
 			il_wlr_col(th->danger_soft));
 	il_font_draw(pass, output->wlr_output, "X",
 			close_x + 9.0, hy + 8.0, 1.6, 14.0, il_wlr_col(th->danger));
@@ -623,13 +623,13 @@ void il_bluetooth_panel_render(struct wlr_render_pass *pass,
 			continue;
 		}
 		const struct il_bt_device *d = &p->devices[i];
-		il_render_add_rect(pass, output->wlr_output, list_box.x, ry, list_box.width, row_h,
+		il_render_add_rounded_rect(pass, output->wlr_output, list_box.x, ry, list_box.width, row_h, 8.0,
 				d->connected ? il_wlr_col(th->surface_active) : il_wlr_col(th->surface_alt));
 		if (d->connected) {
-			il_render_add_rect(pass, output->wlr_output, list_box.x, ry, 4.0, row_h,
+			il_render_add_rounded_rect(pass, output->wlr_output, list_box.x + 2.0, ry + 6.0, 4.0, row_h - 12.0, 2.0,
 					il_wlr_col(th->accent));
 		} else if (d->paired) {
-			il_render_add_rect(pass, output->wlr_output, list_box.x, ry, 3.0, row_h,
+			il_render_add_rounded_rect(pass, output->wlr_output, list_box.x + 2.0, ry + 8.0, 3.0, row_h - 16.0, 1.5,
 					il_wlr_col_a(th->accent, 0.55f));
 		}
 
@@ -645,7 +645,7 @@ void il_bluetooth_panel_render(struct wlr_render_pass *pass,
 
 		if (d->paired) {
 			double fx = (double)list_box.x + (double)list_box.width - 160.0;
-			il_render_add_rect(pass, output->wlr_output, fx, ry + 11.0, 58.0, 24.0,
+			il_render_add_rounded_rect(pass, output->wlr_output, fx, ry + 11.0, 58.0, 24.0, 6.0,
 					il_wlr_col(th->danger_soft));
 			il_font_draw(pass, output->wlr_output, "FORGET", fx + 6.0, ry + 18.0,
 					1.15, 50.0, il_wlr_col(th->danger));
