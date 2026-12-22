@@ -1,6 +1,7 @@
 #ifndef INFINILAND_WIDGETS_H
 #define INFINILAND_WIDGETS_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -88,21 +89,46 @@ struct il_widget_slot {
 	bool visible_last;
 };
 
-/* MPRIS2 Media widget state */
-struct il_media_state {
-	struct sd_bus *session_bus;
+/* Snapshot handed from MPRIS worker thread to compositor main thread */
+struct il_media_snapshot {
+	bool has_player;
+	bool playing;
 	char bus_name[192];
 	char title[192];
 	char artist[160];
-	char *art_url;
-	uint64_t art_hash;
-	size_t art_len;
-	uint64_t loaded_art_hash;
-	size_t loaded_art_len;
+	bool art_changed;
+	uint32_t *art_pixels; /* premultiplied ARGB8888, owned by consumer */
+	int art_w;
+	int art_h;
+};
+
+/* MPRIS2 Media widget state */
+struct il_media_state {
+	/* Main-thread owned UI state (read without lock in render) */
+	char bus_name[192];
+	char title[192];
+	char artist[160];
 	struct wlr_texture *art_tex;
 	bool playing;
 	bool has_player;
 	int poll_div;
+
+	/* Wakeup pipe from background worker -> wl_event_loop */
+	int wake_pipe_r;
+	int wake_pipe_w;
+	struct wl_event_source *wake_ev;
+
+	/* Background worker synchronization */
+	pthread_t worker_thread;
+	pthread_mutex_t mu;
+	pthread_cond_t cond;
+	bool mu_inited;
+	bool worker_started;
+	bool stop;
+	bool req_poll;
+	char req_method[32];
+	bool pending_ready;
+	struct il_media_snapshot pending;
 };
 
 struct il_widgets {

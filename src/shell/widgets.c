@@ -8,24 +8,33 @@
 #include "infiniland/server.h"
 #include "infiniland/system.h"
 
+#include <cairo.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <drm_fourcc.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <systemd/sd-bus.h>
+#include <time.h>
+#include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/log.h>
 
-#define WIDGET_POLL_MS 1000
-#define MEDIA_POLL_DIV 2
+#define WIDGET_POLL_MS        1000
+#define MEDIA_POLL_DIV        2
+#define MEDIA_DBUS_TIMEOUT_US 500000ULL /* 500 ms max per D-Bus call */
+#define MEDIA_META_FALLBACK_MS 10000LL  /* 10 s safety refresh if player skips PropertiesChanged */
+#define MEDIA_ART_SIZE        256
 
 /* ---- Helper API handed to all widgets (including external .so plugins) ---- */
 
@@ -91,7 +100,33 @@ static const struct il_widget_api g_widget_api = {
 	.measure_text = api_measure_text,
 };
 
-/* ---- MPRIS2 Media Control Built-in Widget ---- */
+/* ---- MPRIS2 Media Control Built-in Widget (async worker thread) ---- */
+
+struct media_worker_ctx {
+	struct sd_bus *bus;
+	struct sd_bus_slot *slot_props;
+	struct sd_bus_slot *slot_owner;
+	char bus_name[192];
+	char title[192];
+	char artist[160];
+	char *art_url;
+	uint64_t art_hash;
+	size_t art_len;
+	uint64_t decoded_art_hash;
+	size_t decoded_art_len;
+	bool has_player;
+	bool playing;
+	bool need_scan;
+	bool need_meta;
+	int64_t last_meta_ms;
+};
+
+static int64_t media_now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+}
 
 static uint64_t fnv1a_hash(const char *s, size_t n)
 {
@@ -103,22 +138,20 @@ static uint64_t fnv1a_hash(const char *s, size_t n)
 	return h;
 }
 
-static void media_free_art(struct il_media_state *m)
+static void media_free_art_tex(struct il_media_state *m)
 {
 	if (m->art_tex) {
 		wlr_texture_destroy(m->art_tex);
 		m->art_tex = NULL;
 	}
-	m->loaded_art_hash = 0;
-	m->loaded_art_len = 0;
 }
 
-static void media_free_url(struct il_media_state *m)
+static void mw_free_url(struct media_worker_ctx *w)
 {
-	free(m->art_url);
-	m->art_url = NULL;
-	m->art_hash = 0;
-	m->art_len = 0;
+	free(w->art_url);
+	w->art_url = NULL;
+	w->art_hash = 0;
+	w->art_len = 0;
 }
 
 static bool decode_url_path(const char *url, char *out, size_t sz)
@@ -145,31 +178,179 @@ static bool decode_url_path(const char *url, char *out, size_t sz)
 	return oi > 0;
 }
 
-static GdkPixbuf *crop_square_pixbuf(GdkPixbuf *pb, int target)
+static uint32_t *build_rounded_art_argb_from_rgba(const uint8_t *src, int sw, int sh,
+		int stride, int nch, bool is_bgra_premul, int *out_w, int *out_h)
 {
-	int sw = gdk_pixbuf_get_width(pb);
-	int sh = gdk_pixbuf_get_height(pb);
-	if (sw <= 0 || sh <= 0) {
+	if (!src || sw <= 0 || sh <= 0 || nch < 3) {
 		return NULL;
 	}
+	int tw = MEDIA_ART_SIZE;
+	int th = MEDIA_ART_SIZE;
+	uint32_t *argb = malloc((size_t)tw * (size_t)th * 4);
+	if (!argb) {
+		return NULL;
+	}
+
 	int side = (sw < sh) ? sw : sh;
-	int ox = (sw - side) / 2;
-	int oy = (sh - side) / 2;
-	GdkPixbuf *sub = gdk_pixbuf_new_subpixbuf(pb, ox, oy, side, side);
-	if (!sub) {
-		return NULL;
+	double ox = (double)(sw - side) * 0.5;
+	double oy = (double)(sh - side) * 0.5;
+	double rad = fmin(14.0, (double)tw * 0.08);
+
+	for (int y = 0; y < th; y++) {
+		double sy_f = oy + ((double)y + 0.5) * (double)side / (double)th - 0.5;
+		int sy0 = (int)floor(sy_f);
+		if (sy0 < 0) sy0 = 0;
+		if (sy0 >= sh) sy0 = sh - 1;
+		int sy1 = (sy0 + 1 < sh) ? (sy0 + 1) : sy0;
+		double fy = sy_f - (double)sy0;
+		if (fy < 0.0) fy = 0.0;
+		if (fy > 1.0) fy = 1.0;
+
+		const uint8_t *row0 = src + sy0 * stride;
+		const uint8_t *row1 = src + sy1 * stride;
+
+		for (int x = 0; x < tw; x++) {
+			double sx_f = ox + ((double)x + 0.5) * (double)side / (double)tw - 0.5;
+			int sx0 = (int)floor(sx_f);
+			if (sx0 < 0) sx0 = 0;
+			if (sx0 >= sw) sx0 = sw - 1;
+			int sx1 = (sx0 + 1 < sw) ? (sx0 + 1) : sx0;
+			double fx = sx_f - (double)sx0;
+			if (fx < 0.0) fx = 0.0;
+			if (fx > 1.0) fx = 1.0;
+
+			const uint8_t *p00 = row0 + sx0 * nch;
+			const uint8_t *p10 = row0 + sx1 * nch;
+			const uint8_t *p01 = row1 + sx0 * nch;
+			const uint8_t *p11 = row1 + sx1 * nch;
+
+			double c[4];
+			double w00 = (1.0 - fx) * (1.0 - fy);
+			double w10 = fx * (1.0 - fy);
+			double w01 = (1.0 - fx) * fy;
+			double w11 = fx * fy;
+			for (int k = 0; k < 3; k++) {
+				int idx = is_bgra_premul ? (2 - k) : k;
+				c[k] = p00[idx] * w00 + p10[idx] * w10 + p01[idx] * w01 + p11[idx] * w11;
+			}
+			c[3] = (nch >= 4)
+				? (p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11)
+				: 255.0;
+
+			double qx = fmax(0.0, fabs((double)x + 0.5 - (double)tw * 0.5) - ((double)tw * 0.5 - rad));
+			double qy = fmax(0.0, fabs((double)y + 0.5 - (double)th * 0.5) - ((double)th * 0.5 - rad));
+			double sdf = hypot(qx, qy) - rad;
+			double mask = 1.0;
+			if (sdf > 0.5) mask = 0.0;
+			else if (sdf > -0.5) mask = 0.5 - sdf;
+
+			uint8_t a = (uint8_t)llround(c[3] * mask);
+			uint8_t rp, gp, bp;
+			if (is_bgra_premul) {
+				rp = (uint8_t)llround(c[0] * mask);
+				gp = (uint8_t)llround(c[1] * mask);
+				bp = (uint8_t)llround(c[2] * mask);
+			} else {
+				rp = (uint8_t)llround((c[0] * a) / 255.0);
+				gp = (uint8_t)llround((c[1] * a) / 255.0);
+				bp = (uint8_t)llround((c[2] * a) / 255.0);
+			}
+			argb[y * tw + x] = ((uint32_t)a << 24) |
+			                   ((uint32_t)rp << 16) |
+			                   ((uint32_t)gp << 8) |
+			                   (uint32_t)bp;
+		}
 	}
-	GdkPixbuf *scaled = gdk_pixbuf_scale_simple(sub, target, target, GDK_INTERP_BILINEAR);
-	g_object_unref(sub);
-	return scaled;
+	*out_w = tw;
+	*out_h = th;
+	return argb;
 }
 
-static GdkPixbuf *load_art_pixbuf(const char *url)
+struct png_mem_reader {
+	const uint8_t *data;
+	size_t len;
+	size_t pos;
+};
+
+static cairo_status_t png_read_mem(void *closure, unsigned char *dst, unsigned int len)
 {
+	struct png_mem_reader *r = closure;
+	if (r->pos + len > r->len) {
+		return CAIRO_STATUS_READ_ERROR;
+	}
+	memcpy(dst, r->data + r->pos, len);
+	r->pos += len;
+	return CAIRO_STATUS_SUCCESS;
+}
+
+static bool is_png_magic(const uint8_t *buf, size_t len)
+{
+	static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+	return len >= 8 && memcmp(buf, sig, 8) == 0;
+}
+
+static uint32_t *decode_png_bytes(const uint8_t *buf, size_t len, int *out_w, int *out_h)
+{
+	struct png_mem_reader rd = { .data = buf, .len = len, .pos = 0 };
+	cairo_surface_t *surf = cairo_image_surface_create_from_png_stream(png_read_mem, &rd);
+	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(surf);
+		return NULL;
+	}
+	cairo_surface_flush(surf);
+	uint32_t *argb = build_rounded_art_argb_from_rgba(
+			cairo_image_surface_get_data(surf),
+			cairo_image_surface_get_width(surf),
+			cairo_image_surface_get_height(surf),
+			cairo_image_surface_get_stride(surf),
+			4, true, out_w, out_h);
+	cairo_surface_destroy(surf);
+	return argb;
+}
+
+static uint32_t *decode_pixbuf_to_argb(GdkPixbuf *pb, int *out_w, int *out_h)
+{
+	if (!pb) {
+		return NULL;
+	}
+	return build_rounded_art_argb_from_rgba(
+			gdk_pixbuf_get_pixels(pb),
+			gdk_pixbuf_get_width(pb),
+			gdk_pixbuf_get_height(pb),
+			gdk_pixbuf_get_rowstride(pb),
+			gdk_pixbuf_get_n_channels(pb),
+			false, out_w, out_h);
+}
+
+static uint32_t *decode_art_url(const char *url, int *out_w, int *out_h)
+{
+	*out_w = 0;
+	*out_h = 0;
+	if (!url || !url[0]) {
+		return NULL;
+	}
 	if (strncmp(url, "file://", 7) == 0) {
 		char local_path[512];
 		if (!decode_url_path(url, local_path, sizeof(local_path))) {
 			return NULL;
+		}
+		/* Fast in-process PNG path avoids spawning Glycin/bwrap */
+		size_t plen = strlen(local_path);
+		if (plen > 4 && strcasecmp(local_path + plen - 4, ".png") == 0) {
+			cairo_surface_t *surf = cairo_image_surface_create_from_png(local_path);
+			if (cairo_surface_status(surf) == CAIRO_STATUS_SUCCESS) {
+				cairo_surface_flush(surf);
+				uint32_t *argb = build_rounded_art_argb_from_rgba(
+						cairo_image_surface_get_data(surf),
+						cairo_image_surface_get_width(surf),
+						cairo_image_surface_get_height(surf),
+						cairo_image_surface_get_stride(surf),
+						4, true, out_w, out_h);
+				cairo_surface_destroy(surf);
+				if (argb) return argb;
+			} else {
+				cairo_surface_destroy(surf);
+			}
 		}
 		GError *err = NULL;
 		GdkPixbuf *raw = gdk_pixbuf_new_from_file(local_path, &err);
@@ -177,9 +358,9 @@ static GdkPixbuf *load_art_pixbuf(const char *url)
 			if (err) g_error_free(err);
 			return NULL;
 		}
-		GdkPixbuf *sq = crop_square_pixbuf(raw, 256);
+		uint32_t *argb = decode_pixbuf_to_argb(raw, out_w, out_h);
 		g_object_unref(raw);
-		return sq;
+		return argb;
 	}
 	if (strncmp(url, "data:", 5) == 0) {
 		const char *b64 = strstr(url, ";base64,");
@@ -193,6 +374,13 @@ static GdkPixbuf *load_art_pixbuf(const char *url)
 			g_free(raw_bytes);
 			return NULL;
 		}
+		if (is_png_magic(raw_bytes, out_len)) {
+			uint32_t *argb = decode_png_bytes(raw_bytes, out_len, out_w, out_h);
+			g_free(raw_bytes);
+			if (argb) return argb;
+			return NULL;
+		}
+		/* Runs strictly on the background worker thread, never blocking compositor */
 		GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
 		GError *err = NULL;
 		bool ok = gdk_pixbuf_loader_write(loader, raw_bytes, out_len, &err);
@@ -203,74 +391,17 @@ static GdkPixbuf *load_art_pixbuf(const char *url)
 		if (err) {
 			g_error_free(err);
 		}
-		GdkPixbuf *sq = NULL;
+		uint32_t *argb = NULL;
 		if (ok) {
 			GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf(loader);
 			if (pb) {
-				sq = crop_square_pixbuf(pb, 256);
+				argb = decode_pixbuf_to_argb(pb, out_w, out_h);
 			}
 		}
 		g_object_unref(loader);
-		return sq;
+		return argb;
 	}
 	return NULL;
-}
-
-static void media_ensure_art_tex(struct il_server *server, struct il_media_state *m)
-{
-	if (m->art_len == m->loaded_art_len && m->art_hash == m->loaded_art_hash) {
-		return;
-	}
-	media_free_art(m);
-	m->loaded_art_hash = m->art_hash;
-	m->loaded_art_len = m->art_len;
-	if (!m->art_url || m->art_len == 0 || !server->renderer) {
-		return;
-	}
-	GdkPixbuf *pb = load_art_pixbuf(m->art_url);
-	if (!pb) {
-		return;
-	}
-	int w = gdk_pixbuf_get_width(pb);
-	int h = gdk_pixbuf_get_height(pb);
-	int stride = gdk_pixbuf_get_rowstride(pb);
-	int nch = gdk_pixbuf_get_n_channels(pb);
-	const guchar *src = gdk_pixbuf_get_pixels(pb);
-
-	if (w > 0 && h > 0 && nch >= 3) {
-		uint32_t *argb = malloc((size_t)w * (size_t)h * 4);
-		if (argb) {
-			double rad = fmin(14.0, (double)w * 0.08);
-			for (int y = 0; y < h; y++) {
-				const guchar *row = src + y * stride;
-				for (int x = 0; x < w; x++) {
-					double qx = fmax(0.0, fabs((double)x + 0.5 - (double)w * 0.5) - ((double)w * 0.5 - rad));
-					double qy = fmax(0.0, fabs((double)y + 0.5 - (double)h * 0.5) - ((double)h * 0.5 - rad));
-					double sdf = hypot(qx, qy) - rad;
-					double mask = 1.0;
-					if (sdf > 0.5) mask = 0.0;
-					else if (sdf > -0.5) mask = 0.5 - sdf;
-
-					uint8_t r = row[x * nch + 0];
-					uint8_t g = row[x * nch + 1];
-					uint8_t b = row[x * nch + 2];
-					uint8_t a_src = (nch >= 4) ? row[x * nch + 3] : 255;
-					uint8_t a = (uint8_t)llround((double)a_src * mask);
-					uint8_t rp = (uint8_t)((r * a) / 255);
-					uint8_t gp = (uint8_t)((g * a) / 255);
-					uint8_t bp = (uint8_t)((b * a) / 255);
-					argb[y * w + x] = ((uint32_t)a << 24) |
-					                  ((uint32_t)rp << 16) |
-					                  ((uint32_t)gp << 8) |
-					                  (uint32_t)bp;
-				}
-			}
-			m->art_tex = wlr_texture_from_pixels(server->renderer, DRM_FORMAT_ARGB8888,
-					(uint32_t)(w * 4), (uint32_t)w, (uint32_t)h, argb);
-			free(argb);
-		}
-	}
-	g_object_unref(pb);
 }
 
 static bool mpris_read_status(struct sd_bus *bus, const char *name, bool *out_playing)
@@ -293,17 +424,18 @@ static bool mpris_read_status(struct sd_bus *bus, const char *name, bool *out_pl
 	return ok;
 }
 
-static void mpris_read_metadata(struct sd_bus *bus, struct il_media_state *m)
+static bool mpris_read_metadata(struct sd_bus *bus, struct media_worker_ctx *w)
 {
-	m->title[0] = '\0';
-	m->artist[0] = '\0';
-	media_free_url(m);
+	w->title[0] = '\0';
+	w->artist[0] = '\0';
+	mw_free_url(w);
 
 	sd_bus_error err = SD_BUS_ERROR_NULL;
 	sd_bus_message *reply = NULL;
-	int r = sd_bus_get_property(bus, m->bus_name, "/org/mpris/MediaPlayer2",
+	int r = sd_bus_get_property(bus, w->bus_name, "/org/mpris/MediaPlayer2",
 			"org.mpris.MediaPlayer2.Player", "Metadata",
 			&err, &reply, "a{sv}");
+	bool ok = (r >= 0);
 	if (r >= 0 && sd_bus_message_enter_container(reply, 'a', "{sv}") >= 0) {
 		while (sd_bus_message_enter_container(reply, 'e', "sv") > 0) {
 			const char *key = NULL;
@@ -312,7 +444,7 @@ static void mpris_read_metadata(struct sd_bus *bus, struct il_media_state *m)
 					const char *val = NULL;
 					if (sd_bus_message_enter_container(reply, 'v', "s") >= 0) {
 						if (sd_bus_message_read(reply, "s", &val) >= 0 && val) {
-							snprintf(m->title, sizeof(m->title), "%s", val);
+							snprintf(w->title, sizeof(w->title), "%s", val);
 						}
 						sd_bus_message_exit_container(reply);
 					} else {
@@ -324,12 +456,12 @@ static void mpris_read_metadata(struct sd_bus *bus, struct il_media_state *m)
 						if (sd_bus_message_read(reply, "s", &val) >= 0 && val) {
 							size_t vlen = strlen(val);
 							if (vlen > 0 && vlen < 4 * 1024 * 1024) {
-								media_free_url(m);
-								m->art_url = malloc(vlen + 1);
-								if (m->art_url) {
-									memcpy(m->art_url, val, vlen + 1);
-									m->art_len = vlen;
-									m->art_hash = fnv1a_hash(val, vlen);
+								mw_free_url(w);
+								w->art_url = malloc(vlen + 1);
+								if (w->art_url) {
+									memcpy(w->art_url, val, vlen + 1);
+									w->art_len = vlen;
+									w->art_hash = fnv1a_hash(val, vlen);
 								}
 							}
 						}
@@ -342,7 +474,7 @@ static void mpris_read_metadata(struct sd_bus *bus, struct il_media_state *m)
 						if (sd_bus_message_enter_container(reply, 'a', "s") >= 0) {
 							const char *val = NULL;
 							if (sd_bus_message_read(reply, "s", &val) > 0 && val) {
-								snprintf(m->artist, sizeof(m->artist), "%s", val);
+								snprintf(w->artist, sizeof(w->artist), "%s", val);
 							}
 							sd_bus_message_exit_container(reply);
 						}
@@ -360,33 +492,159 @@ static void mpris_read_metadata(struct sd_bus *bus, struct il_media_state *m)
 	}
 	sd_bus_error_free(&err);
 	sd_bus_message_unref(reply);
+	return ok;
 }
 
-static bool media_poll(struct il_server *server)
+static int on_mpris_props_changed(sd_bus_message *msg, void *userdata, sd_bus_error *err)
 {
-	struct il_media_state *m = &server->widgets.media;
-	if (!m->session_bus) {
-		if (sd_bus_open_user(&m->session_bus) < 0) {
-			m->session_bus = NULL;
-			return false;
+	(void)err;
+	struct media_worker_ctx *w = userdata;
+	const char *iface = NULL;
+	if (sd_bus_message_read(msg, "s", &iface) < 0 || !iface) {
+		w->need_scan = true;
+		w->need_meta = true;
+		return 0;
+	}
+	if (strcmp(iface, "org.mpris.MediaPlayer2.Player") != 0) {
+		return 0;
+	}
+	w->need_scan = true;
+	if (sd_bus_message_enter_container(msg, 'a', "{sv}") >= 0) {
+		while (sd_bus_message_enter_container(msg, 'e', "sv") > 0) {
+			const char *key = NULL;
+			if (sd_bus_message_read(msg, "s", &key) >= 0 && key) {
+				if (strcmp(key, "Metadata") == 0) {
+					w->need_meta = true;
+				}
+			}
+			sd_bus_message_skip(msg, "v");
+			sd_bus_message_exit_container(msg);
 		}
+		sd_bus_message_exit_container(msg);
+	}
+	if (sd_bus_message_enter_container(msg, 'a', "s") >= 0) {
+		const char *inv = NULL;
+		while (sd_bus_message_read(msg, "s", &inv) > 0 && inv) {
+			if (strcmp(inv, "Metadata") == 0) {
+				w->need_meta = true;
+			}
+		}
+		sd_bus_message_exit_container(msg);
+	}
+	return 0;
+}
+
+static int on_mpris_name_owner(sd_bus_message *msg, void *userdata, sd_bus_error *err)
+{
+	(void)err;
+	struct media_worker_ctx *w = userdata;
+	const char *name = NULL;
+	if (sd_bus_message_read(msg, "s", &name) >= 0 && name &&
+	    strncmp(name, "org.mpris.MediaPlayer2.", 23) == 0) {
+		w->need_scan = true;
+		w->need_meta = true;
+	}
+	return 0;
+}
+
+static void mw_close_bus(struct media_worker_ctx *w)
+{
+	if (w->slot_props) {
+		sd_bus_slot_unref(w->slot_props);
+		w->slot_props = NULL;
+	}
+	if (w->slot_owner) {
+		sd_bus_slot_unref(w->slot_owner);
+		w->slot_owner = NULL;
+	}
+	if (w->bus) {
+		sd_bus_flush_close_unref(w->bus);
+		w->bus = NULL;
+	}
+}
+
+static bool mw_ensure_bus(struct media_worker_ctx *w)
+{
+	if (w->bus) {
+		return true;
+	}
+	if (sd_bus_open_user(&w->bus) < 0 || !w->bus) {
+		w->bus = NULL;
+		return false;
+	}
+	/* Hard cap on every D-Bus round-trip so a hung player cannot stall polling */
+	sd_bus_set_method_call_timeout(w->bus, MEDIA_DBUS_TIMEOUT_US);
+	sd_bus_add_match(w->bus, &w->slot_props,
+			"type='signal',interface='org.freedesktop.DBus.Properties',"
+			"member='PropertiesChanged',path='/org/mpris/MediaPlayer2'",
+			on_mpris_props_changed, w);
+	sd_bus_add_match(w->bus, &w->slot_owner,
+			"type='signal',sender='org.freedesktop.DBus',"
+			"interface='org.freedesktop.DBus',member='NameOwnerChanged'",
+			on_mpris_name_owner, w);
+	w->need_meta = true;
+	return true;
+}
+
+static void mw_publish(struct il_media_state *m, const struct media_worker_ctx *w,
+		bool art_changed, uint32_t *art_pixels, int art_w, int art_h)
+{
+	pthread_mutex_lock(&m->mu);
+	m->pending.has_player = w->has_player;
+	m->pending.playing = w->playing;
+	snprintf(m->pending.bus_name, sizeof(m->pending.bus_name), "%s", w->bus_name);
+	snprintf(m->pending.title, sizeof(m->pending.title), "%s", w->title);
+	snprintf(m->pending.artist, sizeof(m->pending.artist), "%s", w->artist);
+	if (art_changed) {
+		free(m->pending.art_pixels);
+		m->pending.art_pixels = art_pixels;
+		m->pending.art_w = art_w;
+		m->pending.art_h = art_h;
+		m->pending.art_changed = true;
+	}
+	m->pending_ready = true;
+	int wfd = m->wake_pipe_w;
+	pthread_mutex_unlock(&m->mu);
+
+	if (wfd >= 0) {
+		char b = 1;
+		ssize_t ignored = write(wfd, &b, 1);
+		(void)ignored;
+	}
+}
+
+static void mw_poll_once(struct il_media_state *m, struct media_worker_ctx *w)
+{
+	if (!mw_ensure_bus(w)) {
+		return;
+	}
+	/* Drain any pending PropertiesChanged / NameOwnerChanged signals */
+	while (sd_bus_process(w->bus, NULL) > 0) {
 	}
 
-	char prev_title[192], prev_artist[160];
-	uint64_t prev_art_hash = m->art_hash;
-	size_t prev_art_len = m->art_len;
-	bool prev_playing = m->playing, prev_has = m->has_player;
-	snprintf(prev_title, sizeof(prev_title), "%s", m->title);
-	snprintf(prev_artist, sizeof(prev_artist), "%s", m->artist);
+	char prev_bus[192], prev_title[192], prev_artist[160];
+	bool prev_playing = w->playing;
+	bool prev_has = w->has_player;
+	snprintf(prev_bus, sizeof(prev_bus), "%s", w->bus_name);
+	snprintf(prev_title, sizeof(prev_title), "%s", w->title);
+	snprintf(prev_artist, sizeof(prev_artist), "%s", w->artist);
 
 	char first_name[192] = {0};
 	char playing_name[192] = {0};
 	sd_bus_error err = SD_BUS_ERROR_NULL;
 	sd_bus_message *reply = NULL;
-	if (sd_bus_call_method(m->session_bus, "org.freedesktop.DBus",
+	int r = sd_bus_call_method(w->bus, "org.freedesktop.DBus",
 			"/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames",
-			&err, &reply, "") >= 0 &&
-	    sd_bus_message_enter_container(reply, 'a', "s") >= 0) {
+			&err, &reply, "");
+	if (r < 0) {
+		sd_bus_error_free(&err);
+		sd_bus_message_unref(reply);
+		if (r == -ECONNRESET || r == -ENOTCONN || r == -EPIPE || r == -EBADF) {
+			mw_close_bus(w);
+		}
+		return;
+	}
+	if (sd_bus_message_enter_container(reply, 'a', "s") >= 0) {
 		const char *nm = NULL;
 		while (sd_bus_message_read(reply, "s", &nm) > 0 && nm) {
 			if (strncmp(nm, "org.mpris.MediaPlayer2.", 23) == 0) {
@@ -394,7 +652,7 @@ static bool media_poll(struct il_server *server)
 					snprintf(first_name, sizeof(first_name), "%s", nm);
 				}
 				bool pl = false;
-				if (mpris_read_status(m->session_bus, nm, &pl) && pl && !playing_name[0]) {
+				if (mpris_read_status(w->bus, nm, &pl) && pl && !playing_name[0]) {
 					snprintf(playing_name, sizeof(playing_name), "%s", nm);
 				}
 			}
@@ -405,44 +663,190 @@ static bool media_poll(struct il_server *server)
 	sd_bus_message_unref(reply);
 
 	const char *chosen = playing_name[0] ? playing_name : first_name;
+	bool art_changed = false;
+	uint32_t *art_pixels = NULL;
+	int art_w = 0, art_h = 0;
+
 	if (!chosen[0]) {
-		m->has_player = false;
-		m->bus_name[0] = '\0';
-		m->title[0] = '\0';
-		m->artist[0] = '\0';
-		media_free_url(m);
-		m->playing = false;
-		media_free_art(m);
+		w->has_player = false;
+		w->bus_name[0] = '\0';
+		w->title[0] = '\0';
+		w->artist[0] = '\0';
+		w->playing = false;
+		mw_free_url(w);
+		if (w->decoded_art_hash != 0 || w->decoded_art_len != 0) {
+			w->decoded_art_hash = 0;
+			w->decoded_art_len = 0;
+			art_changed = true;
+		}
+		w->need_meta = false;
 	} else {
-		m->has_player = true;
-		snprintf(m->bus_name, sizeof(m->bus_name), "%s", chosen);
-		m->playing = false;
-		mpris_read_status(m->session_bus, m->bus_name, &m->playing);
-		mpris_read_metadata(m->session_bus, m);
-		media_ensure_art_tex(server, m);
+		bool player_changed = (!prev_has || strcmp(chosen, prev_bus) != 0);
+		w->has_player = true;
+		snprintf(w->bus_name, sizeof(w->bus_name), "%s", chosen);
+		w->playing = (playing_name[0] != '\0');
+		if (!w->playing) {
+			mpris_read_status(w->bus, w->bus_name, &w->playing);
+		}
+
+		int64_t now = media_now_ms();
+		bool meta_due = player_changed || w->need_meta ||
+		                (now - w->last_meta_ms >= MEDIA_META_FALLBACK_MS);
+		if (meta_due) {
+			if (mpris_read_metadata(w->bus, w)) {
+				w->last_meta_ms = now;
+				w->need_meta = false;
+			}
+			if (w->art_len != w->decoded_art_len || w->art_hash != w->decoded_art_hash) {
+				w->decoded_art_hash = w->art_hash;
+				w->decoded_art_len = w->art_len;
+				if (w->art_url && w->art_len > 0) {
+					art_pixels = decode_art_url(w->art_url, &art_w, &art_h);
+				}
+				art_changed = true;
+			}
+		}
+	}
+	w->need_scan = false;
+
+	bool changed = art_changed ||
+	               (prev_has != w->has_player) ||
+	               (prev_playing != w->playing) ||
+	               (strcmp(prev_bus, w->bus_name) != 0) ||
+	               (strcmp(prev_title, w->title) != 0) ||
+	               (strcmp(prev_artist, w->artist) != 0);
+	if (changed) {
+		mw_publish(m, w, art_changed, art_pixels, art_w, art_h);
+	} else {
+		free(art_pixels);
+	}
+}
+
+static void *media_worker_main(void *arg)
+{
+	struct il_media_state *m = arg;
+	struct media_worker_ctx w;
+	memset(&w, 0, sizeof(w));
+
+	for (;;) {
+		char method[32] = {0};
+		bool do_poll = false;
+
+		pthread_mutex_lock(&m->mu);
+		while (!m->stop && !m->req_poll && !m->req_method[0]) {
+			pthread_cond_wait(&m->cond, &m->mu);
+		}
+		if (m->stop) {
+			pthread_mutex_unlock(&m->mu);
+			break;
+		}
+		if (m->req_method[0]) {
+			snprintf(method, sizeof(method), "%s", m->req_method);
+			m->req_method[0] = '\0';
+		}
+		if (m->req_poll) {
+			do_poll = true;
+			m->req_poll = false;
+		}
+		pthread_mutex_unlock(&m->mu);
+
+		if (method[0] && mw_ensure_bus(&w) && w.bus_name[0]) {
+			sd_bus_error err = SD_BUS_ERROR_NULL;
+			sd_bus_message *reply = NULL;
+			sd_bus_call_method(w.bus, w.bus_name, "/org/mpris/MediaPlayer2",
+					"org.mpris.MediaPlayer2.Player", method,
+					&err, &reply, "");
+			sd_bus_error_free(&err);
+			sd_bus_message_unref(reply);
+			w.need_meta = true;
+			w.need_scan = true;
+			if (strcmp(method, "Next") == 0 || strcmp(method, "Previous") == 0) {
+				struct timespec ts = { .tv_sec = 0, .tv_nsec = 80 * 1000 * 1000 };
+				nanosleep(&ts, NULL);
+			}
+			do_poll = true;
+		}
+
+		if (do_poll) {
+			mw_poll_once(m, &w);
+		}
 	}
 
-	return (prev_has != m->has_player || prev_playing != m->playing ||
-	        strcmp(prev_title, m->title) != 0 ||
-	        strcmp(prev_artist, m->artist) != 0 ||
-	        prev_art_hash != m->art_hash ||
-	        prev_art_len != m->art_len);
+	mw_free_url(&w);
+	mw_close_bus(&w);
+	return NULL;
+}
+
+static int on_media_wake(int fd, uint32_t mask, void *data)
+{
+	(void)mask;
+	struct il_server *server = data;
+	struct il_media_state *m = &server->widgets.media;
+
+	char drain[64];
+	while (read(fd, drain, sizeof(drain)) > 0) {
+	}
+
+	struct il_media_snapshot snap;
+	bool have = false;
+	pthread_mutex_lock(&m->mu);
+	if (m->pending_ready) {
+		snap = m->pending;
+		m->pending.art_changed = false;
+		m->pending.art_pixels = NULL;
+		m->pending.art_w = 0;
+		m->pending.art_h = 0;
+		m->pending_ready = false;
+		have = true;
+	}
+	pthread_mutex_unlock(&m->mu);
+
+	if (!have) {
+		return 0;
+	}
+	m->has_player = snap.has_player;
+	m->playing = snap.playing;
+	snprintf(m->bus_name, sizeof(m->bus_name), "%s", snap.bus_name);
+	snprintf(m->title, sizeof(m->title), "%s", snap.title);
+	snprintf(m->artist, sizeof(m->artist), "%s", snap.artist);
+
+	if (snap.art_changed) {
+		media_free_art_tex(m);
+		if (snap.art_pixels && snap.art_w > 0 && snap.art_h > 0 && server->renderer) {
+			m->art_tex = wlr_texture_from_pixels(server->renderer, DRM_FORMAT_ARGB8888,
+					(uint32_t)(snap.art_w * 4), (uint32_t)snap.art_w,
+					(uint32_t)snap.art_h, snap.art_pixels);
+		}
+		free(snap.art_pixels);
+	}
+	if (il_server_hud_visible(server)) {
+		il_outputs_damage_all(server);
+	}
+	return 0;
+}
+
+static void media_request_poll(struct il_media_state *m)
+{
+	if (!m->worker_started) {
+		return;
+	}
+	pthread_mutex_lock(&m->mu);
+	m->req_poll = true;
+	pthread_cond_signal(&m->cond);
+	pthread_mutex_unlock(&m->mu);
 }
 
 void il_widgets_media_action(struct il_server *server, const char *method)
 {
 	struct il_media_state *m = &server->widgets.media;
-	if (!m->session_bus || !m->bus_name[0]) {
+	if (!m->worker_started || !method || !method[0]) {
 		return;
 	}
-	sd_bus_error err = SD_BUS_ERROR_NULL;
-	sd_bus_message *reply = NULL;
-	sd_bus_call_method(m->session_bus, m->bus_name, "/org/mpris/MediaPlayer2",
-			"org.mpris.MediaPlayer2.Player", method, &err, &reply, "");
-	sd_bus_error_free(&err);
-	sd_bus_message_unref(reply);
-	media_poll(server);
-	il_outputs_damage_all(server);
+	pthread_mutex_lock(&m->mu);
+	snprintf(m->req_method, sizeof(m->req_method), "%s", method);
+	m->req_poll = true;
+	pthread_cond_signal(&m->cond);
+	pthread_mutex_unlock(&m->mu);
 }
 
 static void widget_media_render(struct il_widget_ctx *ctx, struct wlr_render_pass *pass,
@@ -722,9 +1126,8 @@ static int on_widget_poll(void *data)
 	struct il_widgets *ws = data;
 	if (++ws->media.poll_div >= MEDIA_POLL_DIV) {
 		ws->media.poll_div = 0;
-		if (il_widgets_is_enabled(ws, "media") && media_poll(ws->server) &&
-		    il_server_hud_visible(ws->server)) {
-			il_outputs_damage_all(ws->server);
+		if (il_widgets_is_enabled(ws, "media")) {
+			media_request_poll(&ws->media);
 		}
 	}
 	wl_event_source_timer_update(ws->poll_timer, WIDGET_POLL_MS);
@@ -736,6 +1139,8 @@ void il_widgets_init(struct il_widgets *ws, struct il_server *server)
 	memset(ws, 0, sizeof(*ws));
 	ws->server = server;
 	ws->drag_idx = -1;
+	ws->media.wake_pipe_r = -1;
+	ws->media.wake_pipe_w = -1;
 
 	const size_t nb = sizeof(g_builtins) / sizeof(g_builtins[0]);
 	for (size_t i = 0; i < nb && ws->count < IL_WIDGET_MAX; i++) {
@@ -757,6 +1162,27 @@ void il_widgets_init(struct il_widgets *ws, struct il_server *server)
 		il_widgets_save_config(ws);
 	}
 
+	/* Start async MPRIS2 + art-decoding worker thread with non-blocking wake pipe */
+	int fds[2];
+	if (pipe(fds) == 0) {
+		fcntl(fds[0], F_SETFL, O_NONBLOCK);
+		fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+		fcntl(fds[1], F_SETFL, O_NONBLOCK);
+		fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+		ws->media.wake_pipe_r = fds[0];
+		ws->media.wake_pipe_w = fds[1];
+		ws->media.wake_ev = wl_event_loop_add_fd(server->wl_event_loop,
+				ws->media.wake_pipe_r, WL_EVENT_READABLE, on_media_wake, server);
+	}
+	if (pthread_mutex_init(&ws->media.mu, NULL) == 0 &&
+	    pthread_cond_init(&ws->media.cond, NULL) == 0) {
+		ws->media.mu_inited = true;
+		if (pthread_create(&ws->media.worker_thread, NULL,
+				media_worker_main, &ws->media) == 0) {
+			ws->media.worker_started = true;
+		}
+	}
+
 	ws->poll_timer = wl_event_loop_add_timer(server->wl_event_loop, on_widget_poll, ws);
 	wl_event_source_timer_update(ws->poll_timer, WIDGET_POLL_MS);
 }
@@ -767,12 +1193,34 @@ void il_widgets_fini(struct il_widgets *ws)
 		wl_event_source_remove(ws->poll_timer);
 		ws->poll_timer = NULL;
 	}
-	media_free_art(&ws->media);
-	media_free_url(&ws->media);
-	if (ws->media.session_bus) {
-		sd_bus_unref(ws->media.session_bus);
-		ws->media.session_bus = NULL;
+	if (ws->media.worker_started) {
+		pthread_mutex_lock(&ws->media.mu);
+		ws->media.stop = true;
+		pthread_cond_signal(&ws->media.cond);
+		pthread_mutex_unlock(&ws->media.mu);
+		pthread_join(ws->media.worker_thread, NULL);
+		ws->media.worker_started = false;
 	}
+	if (ws->media.wake_ev) {
+		wl_event_source_remove(ws->media.wake_ev);
+		ws->media.wake_ev = NULL;
+	}
+	if (ws->media.wake_pipe_r >= 0) {
+		close(ws->media.wake_pipe_r);
+		ws->media.wake_pipe_r = -1;
+	}
+	if (ws->media.wake_pipe_w >= 0) {
+		close(ws->media.wake_pipe_w);
+		ws->media.wake_pipe_w = -1;
+	}
+	if (ws->media.mu_inited) {
+		free(ws->media.pending.art_pixels);
+		ws->media.pending.art_pixels = NULL;
+		pthread_cond_destroy(&ws->media.cond);
+		pthread_mutex_destroy(&ws->media.mu);
+		ws->media.mu_inited = false;
+	}
+	media_free_art_tex(&ws->media);
 	for (size_t i = 0; i < ws->count; i++) {
 		struct il_widget_slot *s = &ws->slots[i];
 		if (s->desc && s->desc->fini) {
