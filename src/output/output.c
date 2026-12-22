@@ -149,17 +149,17 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 	bool launcher_active = il_launcher_tick(server, anim_dt);
 	bool overview_active = il_overview_tick(server, anim_dt);
 
-	if (moved || edge_panning || launcher_active || overview_active) {
+	if (moved || edge_panning || launcher_active || overview_active || server->bg_pending) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
 	if (output->wlr_output->needs_frame && !output->needs_frame &&
-	    !moved && !edge_panning && !launcher_active && !overview_active) {
+	    !moved && !edge_panning && !launcher_active && !overview_active && !server->bg_pending) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
 	if (output->needs_frame || output->wlr_output->needs_frame ||
-	    moved || edge_panning || launcher_active || overview_active) {
+	    moved || edge_panning || launcher_active || overview_active || server->bg_pending) {
 		output->needs_frame = false;
 		il_render_output(output);
 	}

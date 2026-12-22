@@ -219,8 +219,8 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 	il_render_add_shadow(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0, 1.0f);
 	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0,
 			il_wlr_col_a(th->surface, 1.0f));
-	il_render_add_outline(pass, output->wlr_output,
-			panel.x, panel.y, panel.width, panel.height, 1.5,
+	il_render_add_rounded_outline(pass, output->wlr_output,
+			panel.x, panel.y, panel.width, panel.height, 12.0, 1.5,
 			il_wlr_col(th->border_strong));
 
 	const char *header = (p->armed == IL_POWER_NONE)

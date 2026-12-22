@@ -1264,8 +1264,8 @@ void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *out
 	il_render_add_shadow(pass, output->wlr_output, dock.x, dock.y, dock.width, dock.height, 12.0, 0.78f);
 	il_render_add_rounded_rect(pass, output->wlr_output, dock.x, dock.y, dock.width, dock.height, 12.0,
 			il_wlr_col(th->surface));
-	il_render_add_outline(pass, output->wlr_output,
-			dock.x, dock.y, dock.width, dock.height, 1.2, il_wlr_col(th->border));
+	il_render_add_rounded_outline(pass, output->wlr_output,
+			dock.x, dock.y, dock.width, dock.height, 12.0, 1.2, il_wlr_col(th->border));
 
 	for (size_t i = 0; i < count; i++) {
 		double x = (double)(dock.x + 7 + (int)i * (slot_sz + gap));
@@ -1291,7 +1291,7 @@ static void render_launcher_tile(struct wlr_render_pass *pass,
 	const struct il_theme *th = &server->config.theme;
 	il_render_add_rounded_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h, 10.0,
 			il_wlr_col_a(th->surface_alt, alpha));
-	il_render_add_outline(pass, output->wlr_output, tx, ty, tile_w, tile_h, 1.0,
+	il_render_add_rounded_outline(pass, output->wlr_output, tx, ty, tile_w, tile_h, 10.0, 1.0,
 			pinned ? il_wlr_col_a(th->accent_border, 0.55f * alpha)
 			       : il_wlr_col_a(th->border, 0.55f * alpha));
 
@@ -1353,8 +1353,8 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	il_render_add_shadow(pass, output->wlr_output, panel.x, py, panel.width, panel.height, 14.0, 1.0f * alpha);
 	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, py, panel.width, panel.height, 14.0,
 			(struct wlr_render_color){th->surface.r, th->surface.g, th->surface.b, 0.97f * alpha});
-	il_render_add_outline(pass, output->wlr_output,
-			panel.x, py, panel.width, panel.height, 1.5, pborder);
+	il_render_add_rounded_outline(pass, output->wlr_output,
+			panel.x, py, panel.width, panel.height, 14.0, 1.5, pborder);
 
 	il_font_draw_bold(pass, output->wlr_output, "Applications",
 			panel.x + 28, py + 24, 2.2, 165.0, fg);
@@ -1363,11 +1363,11 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	launcher_header_boxes(&panel, &search_box, sort_boxes);
 	double sy_off = slide_y;
 
-	il_render_add_rect(pass, output->wlr_output,
-			search_box.x, search_box.y + sy_off, search_box.width, search_box.height,
+	il_render_add_rounded_rect(pass, output->wlr_output,
+			search_box.x, search_box.y + sy_off, search_box.width, search_box.height, 8.0,
 			ctrl_bg);
-	il_render_add_outline(pass, output->wlr_output,
-			search_box.x, search_box.y + sy_off, search_box.width, search_box.height,
+	il_render_add_rounded_outline(pass, output->wlr_output,
+			search_box.x, search_box.y + sy_off, search_box.width, search_box.height, 8.0,
 			l->search_focused ? 1.8 : 1.1,
 			l->search_focused ? il_wlr_col_a(th->accent_border, alpha) : pborder);
 
@@ -1387,13 +1387,13 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	static const char *const sort_lbls[3] = { "Name", "Usage", "Newest" };
 	for (int i = 0; i < 3; i++) {
 		bool active = (l->sort_mode == i);
-		il_render_add_rect(pass, output->wlr_output,
+		il_render_add_rounded_rect(pass, output->wlr_output,
 				sort_boxes[i].x, sort_boxes[i].y + sy_off,
-				sort_boxes[i].width, sort_boxes[i].height,
+				sort_boxes[i].width, sort_boxes[i].height, 8.0,
 				active ? il_wlr_col_a(th->surface_active, alpha) : ctrl_bg);
-		il_render_add_outline(pass, output->wlr_output,
+		il_render_add_rounded_outline(pass, output->wlr_output,
 				sort_boxes[i].x, sort_boxes[i].y + sy_off,
-				sort_boxes[i].width, sort_boxes[i].height, 1.2,
+				sort_boxes[i].width, sort_boxes[i].height, 8.0, 1.2,
 				active ? il_wlr_col_a(th->accent_border, alpha) : pborder);
 		double tw = il_font_measure_width(sort_lbls[i], 1.45);
 		il_font_draw(pass, output->wlr_output, sort_lbls[i],

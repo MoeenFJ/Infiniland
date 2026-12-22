@@ -495,8 +495,8 @@ void il_bluetooth_panel_render_hud_button(struct wlr_render_pass *pass,
 	double px, py, pw, ph;
 	hud_button_rect(vp_w, &px, &py, &pw, &ph);
 
-	il_render_add_rect(pass, output->wlr_output, px, py, pw, ph, il_wlr_col(th->surface));
-	il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.2,
+	il_render_add_rounded_rect(pass, output->wlr_output, px, py, pw, ph, 8.0, il_wlr_col(th->surface));
+	il_render_add_rounded_outline(pass, output->wlr_output, px, py, pw, ph, 8.0, 1.2,
 			p->open ? il_wlr_col(th->accent_border) : il_wlr_col(th->border));
 
 	/* Small geometric Bluetooth icon on left */
@@ -566,8 +566,8 @@ void il_bluetooth_panel_render(struct wlr_render_pass *pass,
 	il_render_add_shadow(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0, 1.0f);
 	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0,
 			il_wlr_col_a(th->surface, 1.0f));
-	il_render_add_outline(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			1.5, il_wlr_col(th->border_strong));
+	il_render_add_rounded_outline(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
+			12.0, 1.5, il_wlr_col(th->border_strong));
 
 	il_font_draw(pass, output->wlr_output, "BLUETOOTH",
 			panel.x + 18, panel.y + 18, 2.0, 180.0, il_wlr_col(th->fg));

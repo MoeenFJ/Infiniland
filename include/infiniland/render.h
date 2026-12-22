@@ -67,7 +67,12 @@ void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output 
 		double lx, double ly, double lw, double lh, double radius,
 		struct wlr_render_color color);
 
-/* Soft layered drop shadow (no-op when polish_shadows is off). */
+/* Rounded-corner outline matching il_render_add_rounded_rect (falls back when off). */
+void il_render_add_rounded_outline(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double radius,
+		double thickness, struct wlr_render_color color);
+
+/* Smooth gradient drop shadow (no-op when polish_shadows is off). */
 void il_render_add_shadow(struct wlr_render_pass *pass, struct wlr_output *output,
 		double lx, double ly, double lw, double lh, double radius, float strength);
 

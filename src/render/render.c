@@ -130,13 +130,16 @@ void il_render_add_outline(struct wlr_render_pass *pass, struct wlr_output *outp
 
 struct rrect_cache_entry {
 	bool used;
+	bool hollow;
 	int r_px;
+	int t_px;
 	uint8_t r, g, b, a;
 	uint64_t last_use;
 	struct wlr_texture *tex;
 };
 
 static struct rrect_cache_entry g_rrect_cache[RRECT_CACHE_CAP];
+static struct wlr_texture *g_shadow_tex = NULL;
 static uint64_t g_rrect_seq = 0;
 
 void il_render_clear_fx_cache(void)
@@ -148,6 +151,10 @@ void il_render_clear_fx_cache(void)
 		}
 		g_rrect_cache[i].used = false;
 	}
+	if (g_shadow_tex) {
+		wlr_texture_destroy(g_shadow_tex);
+		g_shadow_tex = NULL;
+	}
 }
 
 static uint8_t col_u8(float v)
@@ -158,7 +165,7 @@ static uint8_t col_u8(float v)
 }
 
 static struct wlr_texture *get_rrect_disc(struct wlr_renderer *renderer,
-		int r_px, struct wlr_render_color color)
+		int r_px, int t_px, bool hollow, struct wlr_render_color color)
 {
 	uint8_t r8 = col_u8(color.r);
 	uint8_t g8 = col_u8(color.g);
@@ -174,7 +181,8 @@ static struct wlr_texture *get_rrect_disc(struct wlr_renderer *renderer,
 			if (free_idx == RRECT_CACHE_CAP) free_idx = i;
 			continue;
 		}
-		if (e->r_px == r_px && e->r == r8 && e->g == g8 && e->b == b8 && e->a == a8) {
+		if (e->hollow == hollow && e->r_px == r_px && e->t_px == t_px &&
+		    e->r == r8 && e->g == g8 && e->b == b8 && e->a == a8) {
 			e->last_use = ++g_rrect_seq;
 			return e->tex;
 		}
@@ -193,8 +201,16 @@ static struct wlr_texture *get_rrect_disc(struct wlr_renderer *renderer,
 	cairo_set_source_rgba(cr,
 			(double)r8 / 255.0, (double)g8 / 255.0,
 			(double)b8 / 255.0, (double)a8 / 255.0);
-	cairo_arc(cr, (double)r_px, (double)r_px, (double)r_px, 0.0, 6.283185307179586);
-	cairo_fill(cr);
+	if (hollow) {
+		double lw = fmax(1.0, (double)t_px);
+		double rr = fmax(0.5, (double)r_px - lw * 0.5);
+		cairo_set_line_width(cr, lw);
+		cairo_arc(cr, (double)r_px, (double)r_px, rr, 0.0, 6.283185307179586);
+		cairo_stroke(cr);
+	} else {
+		cairo_arc(cr, (double)r_px, (double)r_px, (double)r_px, 0.0, 6.283185307179586);
+		cairo_fill(cr);
+	}
 	cairo_surface_flush(surf);
 
 	struct wlr_texture *tex = wlr_texture_from_pixels(
@@ -214,11 +230,50 @@ static struct wlr_texture *get_rrect_disc(struct wlr_renderer *renderer,
 		wlr_texture_destroy(slot->tex);
 	}
 	slot->used = true;
+	slot->hollow = hollow;
 	slot->r_px = r_px;
+	slot->t_px = t_px;
 	slot->r = r8; slot->g = g8; slot->b = b8; slot->a = a8;
 	slot->last_use = ++g_rrect_seq;
 	slot->tex = tex;
 	return tex;
+}
+
+static struct wlr_texture *get_shadow_tex(struct wlr_renderer *renderer)
+{
+	if (g_shadow_tex) {
+		return g_shadow_tex;
+	}
+	/* Single 96x96 smooth radial-gradient falloff disc split into 9-slice shadow */
+	const int S = 96;
+	const int H = S / 2;
+	cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S, S);
+	unsigned char *px = cairo_image_surface_get_data(surf);
+	int stride = cairo_image_surface_get_stride(surf);
+	for (int y = 0; y < S; y++) {
+		uint32_t *row = (uint32_t *)(px + y * stride);
+		double dy = ((double)y + 0.5 - (double)H) / (double)H;
+		for (int x = 0; x < S; x++) {
+			double dx = ((double)x + 0.5 - (double)H) / (double)H;
+			double d = hypot(dx, dy);
+			double a = 0.0;
+			if (d < 1.0) {
+				/* Smooth cubic falloff — zero visible banding/steps */
+				double t = 1.0 - d;
+				a = t * t * t * 0.42;
+			}
+			unsigned int a8 = (unsigned int)(a * 255.0 + 0.5);
+			if (a8 > 255) a8 = 255;
+			/* Premultiplied black ARGB */
+			row[x] = (a8 << 24);
+		}
+	}
+	cairo_surface_mark_dirty(surf);
+	cairo_surface_flush(surf);
+	g_shadow_tex = wlr_texture_from_pixels(renderer, DRM_FORMAT_ARGB8888,
+			(uint32_t)stride, (uint32_t)S, (uint32_t)S, px);
+	cairo_surface_destroy(surf);
+	return g_shadow_tex;
 }
 
 void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output *output,
@@ -241,7 +296,7 @@ void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output 
 	int r_px = (int)llround(r * fmax(1.0, (double)output->scale));
 	if (r_px < 2) r_px = 2;
 	if (r_px > 24) r_px = 24;
-	struct wlr_texture *disc = get_rrect_disc(il_out->server->renderer, r_px, color);
+	struct wlr_texture *disc = get_rrect_disc(il_out->server->renderer, r_px, 0, false, color);
 	if (!disc) {
 		il_render_add_rect(pass, output, lx, ly, lw, lh, color);
 		return;
@@ -276,26 +331,117 @@ void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output 
 	}
 }
 
+void il_render_add_rounded_outline(struct wlr_render_pass *pass, struct wlr_output *output,
+		double lx, double ly, double lw, double lh, double radius,
+		double thickness, struct wlr_render_color color)
+{
+	if (lw <= 0.0 || lh <= 0.0 || thickness <= 0.0 || color.a <= 0.002f) {
+		return;
+	}
+	struct il_output *il_out = output->data;
+	bool enabled = (il_out && il_out->server)
+		? il_out->server->config.polish_rounded_corners
+		: true;
+	double r = fmin(radius, fmin(lw, lh) * 0.5);
+	if (!enabled || r < 2.0 || !il_out || !il_out->server || !il_out->server->renderer) {
+		il_render_add_outline(pass, output, lx, ly, lw, lh, thickness, color);
+		return;
+	}
+
+	float scale = fmaxf(1.0f, output->scale);
+	int r_px = (int)llround(r * scale);
+	if (r_px < 2) r_px = 2;
+	if (r_px > 24) r_px = 24;
+	int t_px = (int)llround(thickness * scale);
+	if (t_px < 1) t_px = 1;
+	struct wlr_texture *ring = get_rrect_disc(il_out->server->renderer, r_px, t_px, true, color);
+	if (!ring) {
+		il_render_add_outline(pass, output, lx, ly, lw, lh, thickness, color);
+		return;
+	}
+
+	/* 4 straight edges connecting the corner arc tangent points */
+	if (lw > r * 2.0) {
+		il_render_add_rect(pass, output, lx + r, ly, lw - r * 2.0, thickness, color);
+		il_render_add_rect(pass, output, lx + r, ly + lh - thickness, lw - r * 2.0, thickness, color);
+	}
+	if (lh > r * 2.0) {
+		il_render_add_rect(pass, output, lx, ly + r, thickness, lh - r * 2.0, color);
+		il_render_add_rect(pass, output, lx + lw - thickness, ly + r, thickness, lh - r * 2.0, color);
+	}
+
+	/* 4 anti-aliased quarter-circle arc corners */
+	double fr = (double)r_px;
+	struct { double dx, dy, sx, sy; } q[4] = {
+		{ lx,          ly,          0.0, 0.0 },
+		{ lx + lw - r, ly,          fr,  0.0 },
+		{ lx,          ly + lh - r, 0.0, fr  },
+		{ lx + lw - r, ly + lh - r, fr,  fr  },
+	};
+	for (int i = 0; i < 4; i++) {
+		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+			.texture = ring,
+			.src_box = { q[i].sx, q[i].sy, fr, fr },
+			.dst_box = il_render_to_buffer_box(output, q[i].dx, q[i].dy, r, r),
+			.clip = g_render_clip,
+			.transform = output->transform,
+			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+		});
+	}
+}
+
 void il_render_add_shadow(struct wlr_render_pass *pass, struct wlr_output *output,
 		double lx, double ly, double lw, double lh, double radius, float strength)
 {
+	(void)radius;
 	struct il_output *il_out = output->data;
 	if (!il_out || !il_out->server || !il_out->server->config.polish_shadows) {
 		return;
 	}
-	if (lw <= 0.0 || lh <= 0.0 || strength <= 0.01f) {
+	if (lw <= 0.0 || lh <= 0.0 || strength <= 0.01f || !il_out->server->renderer) {
 		return;
 	}
-	float s = strength;
-	bool light = il_out->server->config.theme.is_light;
-	if (light) s *= 0.65f;
-	/* Two soft translucent halo passes — crisp elevation with minimal GPU overdraw */
-	il_render_add_rounded_rect(pass, output,
-			lx - 5.0, ly - 1.0, lw + 10.0, lh + 12.0, radius + 5.0,
-			(struct wlr_render_color){0.0f, 0.0f, 0.0f, 0.14f * s});
-	il_render_add_rounded_rect(pass, output,
-			lx - 2.0, ly + 1.0, lw + 4.0, lh + 5.0, radius + 2.0,
-			(struct wlr_render_color){0.0f, 0.0f, 0.0f, 0.22f * s});
+	struct wlr_texture *tex = get_shadow_tex(il_out->server->renderer);
+	if (!tex) {
+		return;
+	}
+
+	/* Single smooth 9-slice diffused shadow — no stepped/layered edges */
+	double pad = fmin(20.0, fmax(10.0, 14.0 * strength));
+	double oy = 3.0;
+	double x = lx - pad;
+	double y = ly - pad + oy;
+	double w = lw + pad * 2.0;
+	double h = lh + pad * 2.0;
+	double c = pad;
+	double H = 48.0;
+	float alpha = fminf(1.0f, strength * (il_out->server->config.theme.is_light ? 0.58f : 0.85f));
+
+	struct { double dx, dy, dw, dh, sx, sy, sw, sh; } slices[8] = {
+		/* 4 smooth radial corners */
+		{ x,         y,         c,           c,           0.0, 0.0, H,   H   },
+		{ x + w - c, y,         c,           c,           H,   0.0, H,   H   },
+		{ x,         y + h - c, c,           c,           0.0, H,   H,   H   },
+		{ x + w - c, y + h - c, c,           c,           H,   H,   H,   H   },
+		/* 4 smooth stretched linear edge gradients */
+		{ x + c,     y,         w - c * 2.0, c,           H - 1.0, 0.0, 2.0, H   },
+		{ x + c,     y + h - c, w - c * 2.0, c,           H - 1.0, H,   2.0, H   },
+		{ x,         y + c,     c,           h - c * 2.0, 0.0, H - 1.0, H,   2.0 },
+		{ x + w - c, y + c,     c,           h - c * 2.0, H,   H - 1.0, H,   2.0 },
+	};
+	for (int i = 0; i < 8; i++) {
+		if (slices[i].dw <= 0.0 || slices[i].dh <= 0.0) continue;
+		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+			.texture = tex,
+			.src_box = { slices[i].sx, slices[i].sy, slices[i].sw, slices[i].sh },
+			.dst_box = il_render_to_buffer_box(output,
+					slices[i].dx, slices[i].dy, slices[i].dw, slices[i].dh),
+			.clip = g_render_clip,
+			.transform = output->transform,
+			.alpha = &alpha,
+			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+		});
+	}
 }
 
 #define to_buffer_box il_render_to_buffer_box
@@ -824,17 +970,12 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 
 		/* Elevation drop shadow + subtle active accent focus halo */
 		il_render_add_shadow(pass, output->wlr_output,
-				sx, sy - tb_h, sw, sh + tb_h, 8.0, is_active ? 1.15f : 0.72f);
+				sx, sy - tb_h, sw, sh + tb_h, 0.0, is_active ? 1.05f : 0.65f);
 		if (is_active && server->config.polish_focus_glow) {
-			double gpad = 4.0;
 			il_render_add_outline(pass, output->wlr_output,
-					sx - bw - gpad, sy - tb_h - bw - gpad,
-					sw + (bw + gpad) * 2.0, sh + tb_h + (bw + gpad) * 2.0,
-					2.5, il_wlr_col_a(th->accent, 0.22f));
-			il_render_add_outline(pass, output->wlr_output,
-					sx - bw - 1.5, sy - tb_h - bw - 1.5,
-					sw + (bw + 1.5) * 2.0, sh + tb_h + (bw + 1.5) * 2.0,
-					1.5, il_wlr_col_a(th->accent, 0.40f));
+					sx - bw - 2.5, sy - tb_h - bw - 2.5,
+					sw + (bw + 2.5) * 2.0, sh + tb_h + (bw + 2.5) * 2.0,
+					2.5, il_wlr_col_a(th->accent, 0.26f));
 		}
 
 		/* Touch-friendly titlebar above window */
@@ -1031,13 +1172,15 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	struct il_color hbg = th->surface;
 	struct il_color acc = th->accent;
 	struct wlr_render_color mm_border = il_wlr_col(th->border);
-	add_logical_rect(pass, output->wlr_output,
-			mm.x, mm.y, mm.width, mm.height,
+	il_render_add_shadow(pass, output->wlr_output,
+			mm.x, mm.y, mm.width, mm.height, 8.0, 0.60f);
+	il_render_add_rounded_rect(pass, output->wlr_output,
+			mm.x, mm.y, mm.width, mm.height, 8.0,
 			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, fminf(hbg.a, 0.92f)});
 	struct wlr_render_color frame_col = c->locked
 		? il_wlr_col(th->warn)
 		: mm_border;
-	il_render_add_outline(pass, output->wlr_output, mm.x, mm.y, mm.width, mm.height, 1.0, frame_col);
+	il_render_add_rounded_outline(pass, output->wlr_output, mm.x, mm.y, mm.width, mm.height, 8.0, 1.0, frame_col);
 
 	double min_x, min_y, scale;
 	compute_minimap_bounds(server, vp_w, vp_h, &min_x, &min_y, &scale);
@@ -1166,9 +1309,9 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			bc = (struct wlr_render_color){0.94f, 0.42f, 0.46f, 0.95f};
 		}
 
-	il_render_add_shadow(pass, output->wlr_output, b.x, b.y, b.width, b.height, 8.0, 0.70f);
+	il_render_add_shadow(pass, output->wlr_output, b.x, b.y, b.width, b.height, 8.0, 0.55f);
 		il_render_add_rounded_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, 8.0, bg);
-		il_render_add_outline(pass, output->wlr_output, b.x, b.y, b.width, b.height, 1.5, bc);
+		il_render_add_rounded_outline(pass, output->wlr_output, b.x, b.y, b.width, b.height, 8.0, 1.5, bc);
 
 		double cx = b.x + b.width * 0.5;
 		double cy = b.y + b.height * 0.5;
@@ -1270,10 +1413,9 @@ static void draw_hud_pill(struct wlr_render_pass *pass,
 		border = il_wlr_col(th->border);
 	}
 	double r = fmin(10.0, ph * 0.45);
-	il_render_add_shadow(pass, wlr_output, px, py, pw, ph, r, 0.65f);
+	il_render_add_shadow(pass, wlr_output, px, py, pw, ph, r, 0.55f);
 	il_render_add_rounded_rect(pass, wlr_output, px, py, pw, ph, r, bg);
-	il_render_add_rect(pass, wlr_output, px + r * 0.5, py, fmax(1.0, pw - r), 1.0, border);
-	il_render_add_rect(pass, wlr_output, px + r * 0.5, py + ph - 1.0, fmax(1.0, pw - r), 1.0, border);
+	il_render_add_rounded_outline(pass, wlr_output, px, py, pw, ph, r, 1.0, border);
 }
 
 static struct wlr_render_color usage_meter_color(int pct)

@@ -17,8 +17,8 @@
 
 #define BG_PATTERN_PX 256
 #define BG_CHUNK_PX 128
-#define BG_CHUNK_CACHE_CAP 32
-#define BG_CHUNKS_PER_FRAME 2
+#define BG_CHUNK_CACHE_CAP 48
+#define BG_CHUNKS_PER_FRAME 4
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -572,14 +572,9 @@ bool il_background_render(struct wlr_render_pass *pass, struct il_output *output
 		if (!g_pattern_tex) {
 			return false;
 		}
-		/* Subtle 0.45x parallax keeps paper/patterns grounded while preventing swim/shimmer */
-		double off_x = fmod(canvas->cam_x * 0.45, (double)BG_PATTERN_PX);
-		double off_y = fmod(canvas->cam_y * 0.45, (double)BG_PATTERN_PX);
-		if (off_x < 0.0) off_x += (double)BG_PATTERN_PX;
-		if (off_y < 0.0) off_y += (double)BG_PATTERN_PX;
-
-		for (double sy = -off_y; sy < (double)vp_h; sy += (double)BG_PATTERN_PX) {
-			for (double sx = -off_x; sx < (double)vp_w; sx += (double)BG_PATTERN_PX) {
+		/* Viewport-fixed tiling avoids dizzying parallax swimming when zooming out */
+		for (double sy = 0.0; sy < (double)vp_h; sy += (double)BG_PATTERN_PX) {
+			for (double sx = 0.0; sx < (double)vp_w; sx += (double)BG_PATTERN_PX) {
 				struct wlr_box dst = il_render_to_buffer_box(
 						output->wlr_output, sx, sy,
 						(double)BG_PATTERN_PX, (double)BG_PATTERN_PX);
@@ -611,10 +606,12 @@ bool il_background_render(struct wlr_render_pass *pass, struct il_output *output
 		g_chunk_strength = cfg->bg_strength;
 	}
 
-	/* Adaptive chunk world-size tier keeps chunk count bounded even zoomed way out */
+	/* Adaptive chunk world-size tier keeps visible count <= ~15 even at 12% zoom */
 	int tier = 0;
-	if (canvas->zoom < 0.28) tier = 2;
-	else if (canvas->zoom < 0.56) tier = 1;
+	if (canvas->zoom < 0.14) tier = 4;
+	else if (canvas->zoom < 0.24) tier = 3;
+	else if (canvas->zoom < 0.42) tier = 2;
+	else if (canvas->zoom < 0.72) tier = 1;
 	double world_span = 512.0 * (double)(1 << tier);
 
 	double wl, wt, wr, wb;
