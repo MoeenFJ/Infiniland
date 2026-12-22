@@ -853,8 +853,9 @@ bool il_widgets_handle_motion(struct il_server *server, int vp_w, int vp_h,
 	}
 	struct il_widget_slot *s = &ws->slots[ws->drag_idx];
 	double grid = fmax(4.0, server->config.widget_grid_px);
-	double nx = round((sx - ws->drag_off_x) / grid) * grid;
-	double ny = round((sy - ws->drag_off_y) / grid) * grid;
+	double step = fmax(2.0, grid * 0.5); /* Allow half-step placement between grid lines */
+	double nx = round((sx - ws->drag_off_x) / step) * step;
+	double ny = round((sy - ws->drag_off_y) / step) * step;
 	if (nx < 0.0) nx = 0.0;
 	if (ny < 0.0) ny = 0.0;
 	if (s->rw > 0.0 && nx + s->rw > (double)vp_w) nx = fmax(0.0, (double)vp_w - s->rw);

@@ -14,6 +14,7 @@
 #include "infiniland/server.h"
 #include "infiniland/system.h"
 #include "infiniland/view.h"
+#include "infiniland/widgets.h"
 
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -44,6 +45,7 @@ enum il_stylus_mode {
 	IL_STYLUS_VIEW_RESIZE,
 	IL_STYLUS_PAN_CANVAS,
 	IL_STYLUS_INK,
+	IL_STYLUS_WIDGET_EDIT,
 };
 
 struct il_tablet {
@@ -350,6 +352,12 @@ static void finish_tip_down_state(struct il_tablet *tablet, struct il_tablet_too
 		il_whiteboard_end_stroke(&server->whiteboard);
 		il_persistence_mark_dirty(server);
 		break;
+	case IL_STYLUS_WIDGET_EDIT: {
+		int vp_w = 1280, vp_h = 800;
+		il_input_primary_viewport(server, &vp_w, &vp_h);
+		il_widgets_handle_up(server, vp_w, vp_h, input->stylus_sx, input->stylus_sy);
+		break;
+	}
 	default:
 		break;
 	}
@@ -551,6 +559,10 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 		il_osk_handle_touch_motion(server, vp_w, vp_h, sx, sy);
 		full_damage = true;
 		break;
+	case IL_STYLUS_WIDGET_EDIT:
+		il_widgets_handle_motion(server, vp_w, vp_h, sx, sy);
+		full_damage = true;
+		break;
 	case IL_STYLUS_UI_SWALLOW:
 	default:
 		break;
@@ -595,6 +607,11 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
+	if (server->widgets.edit_mode) {
+		il_widgets_handle_down(server, vp_w, vp_h, sx, sy);
+		tool->mode = IL_STYLUS_WIDGET_EDIT;
+		return;
+	}
 	if (server->osk.open &&
 	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, time_msec)) {
 		tool->mode = IL_STYLUS_OSK;
@@ -632,6 +649,10 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		}
 	}
 	if (il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
+	if (il_widgets_handle_down(server, vp_w, vp_h, sx, sy)) {
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
