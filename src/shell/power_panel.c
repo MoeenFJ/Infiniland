@@ -208,35 +208,38 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 		return;
 	}
 
+	const struct il_theme *th = &output->server->config.theme;
 	struct wlr_box panel;
 	int btn_w, btn_h;
 	panel_geometry(vp_w, vp_h, &panel, &btn_w, &btn_h);
 
-	/* Backdrop panel */
+	/* Modal scrim + backdrop panel */
+	il_render_add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
+			il_wlr_col(th->scrim));
 	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			(struct wlr_render_color){0.06f, 0.08f, 0.12f, 0.96f});
+			il_wlr_col_a(th->surface, 1.0f));
 	il_render_add_outline(pass, output->wlr_output,
 			panel.x, panel.y, panel.width, panel.height, 1.5,
-			(struct wlr_render_color){0.30f, 0.36f, 0.48f, 0.95f});
+			il_wlr_col(th->border_strong));
 
 	const char *header = (p->armed == IL_POWER_NONE)
 		? "SESSION & POWER  (TAP TO ARM)"
 		: "TAP ARMED BUTTON AGAIN TO CONFIRM";
 	struct wlr_render_color hcol = (p->armed == IL_POWER_NONE)
-		? (struct wlr_render_color){0.74f, 0.82f, 0.94f, 1.0f}
-		: (struct wlr_render_color){0.98f, 0.72f, 0.28f, 1.0f};
+		? il_wlr_col(th->fg_muted)
+		: il_wlr_col(th->warn);
 	il_font_draw(pass, output->wlr_output, header,
 			panel.x + 16, panel.y + 15, 1.8, panel.width - 32, hcol);
 
 	struct {
 		enum il_power_action action;
 		const char *label;
-		float r, g, b;
+		struct il_color col;
 	} items[4] = {
-		{IL_POWER_LOGOUT,   "LOGOUT",   0.38f, 0.62f, 0.96f},
-		{IL_POWER_RESTART,  "RESTART",  0.30f, 0.82f, 0.76f},
-		{IL_POWER_REBOOT,   "REBOOT",   0.95f, 0.64f, 0.24f},
-		{IL_POWER_SHUTDOWN, "SHUTDOWN", 0.92f, 0.34f, 0.40f},
+		{IL_POWER_LOGOUT,   "LOGOUT",   th->info},
+		{IL_POWER_RESTART,  "RESTART",  th->accent},
+		{IL_POWER_REBOOT,   "REBOOT",   th->warn},
+		{IL_POWER_SHUTDOWN, "SHUTDOWN", th->danger},
 	};
 
 	double rem = armed_remaining_frac(p);
@@ -246,11 +249,16 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 		bool armed = (p->armed == items[i].action && rem > 0.0);
 
 		struct wlr_render_color fill = armed
-			? (struct wlr_render_color){items[i].r * 0.38f, items[i].g * 0.38f, items[i].b * 0.38f, 0.98f}
-			: (struct wlr_render_color){0.11f, 0.14f, 0.20f, 0.95f};
+			? (struct wlr_render_color){
+				th->surface.r + (items[i].col.r - th->surface.r) * (th->is_light ? 0.24f : 0.34f),
+				th->surface.g + (items[i].col.g - th->surface.g) * (th->is_light ? 0.24f : 0.34f),
+				th->surface.b + (items[i].col.b - th->surface.b) * (th->is_light ? 0.24f : 0.34f),
+				0.98f,
+			}
+			: il_wlr_col(th->surface_alt);
 		struct wlr_render_color bc = armed
-			? (struct wlr_render_color){items[i].r, items[i].g, items[i].b, 1.0f}
-			: (struct wlr_render_color){0.24f, 0.29f, 0.38f, 0.90f};
+			? il_wlr_col(items[i].col)
+			: il_wlr_col(th->border);
 
 		il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, fill);
 		il_render_add_outline(pass, output->wlr_output,
@@ -258,23 +266,22 @@ void il_power_panel_render(struct wlr_render_pass *pass, struct il_output *outpu
 
 		/* Top accent stripe */
 		il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, 4.0,
-				(struct wlr_render_color){items[i].r, items[i].g, items[i].b, 0.95f});
+				il_wlr_col_a(items[i].col, 0.95f));
 
 		const char *text = armed ? "CONFIRM?" : items[i].label;
 		double fpx = 1.7;
 		double tw = il_font_measure_width(text, fpx);
 		double tx = b.x + fmax(6.0, ((double)b.width - tw) * 0.5);
-		double ty = b.y + ((double)b.height - 7.0 * fpx) * 0.5;
+		double ty = b.y + ((double)b.height - il_font_line_height(fpx)) * 0.5 + 1.5;
 		il_font_draw(pass, output->wlr_output, text, tx, ty, fpx,
-				(double)b.width - 12.0,
-				(struct wlr_render_color){0.95f, 0.97f, 1.0f, 1.0f});
+				(double)b.width - 12.0, il_wlr_col(th->fg));
 
 		if (armed) {
 			/* Shrinking countdown bar at bottom of armed button */
 			il_render_add_rect(pass, output->wlr_output,
 					b.x + 4, b.y + b.height - 8,
 					((double)b.width - 8.0) * rem, 4.0,
-					(struct wlr_render_color){items[i].r, items[i].g, items[i].b, 1.0f});
+					il_wlr_col(items[i].col));
 		}
 	}
 }

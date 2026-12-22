@@ -11,6 +11,58 @@ struct il_color {
 	float r, g, b, a;
 };
 
+/*
+ * Semantic theme palette derived from il_config.
+ * Every compositor UI surface (HUD, panels, dock, launcher, overview, OSK,
+ * window chrome, controls, minimap) reads from cfg->theme so changing a theme
+ * updates the entire DE consistently with readable light/dark contrast.
+ */
+struct il_theme {
+	bool is_light;
+
+	/* Canvas */
+	struct il_color bg;
+	struct il_color grid;
+	struct il_color grid_major;
+	struct il_color origin;
+
+	/* Brand / active accent */
+	struct il_color accent;
+	struct il_color accent_soft;
+	struct il_color accent_border;
+	struct il_color accent_fg;
+
+	/* Surfaces & borders */
+	struct il_color surface;        /* HUD pills, panels, dock, minimap, launcher */
+	struct il_color surface_alt;    /* buttons, cards, inputs, list rows */
+	struct il_color surface_active; /* active/selected rows & chips */
+	struct il_color scrim;          /* modal backdrop dim */
+	struct il_color border;
+	struct il_color border_strong;
+
+	/* Typography */
+	struct il_color fg;
+	struct il_color fg_muted;
+
+	/* Harmonized status colors */
+	struct il_color danger;
+	struct il_color danger_soft;
+	struct il_color danger_fg;
+	struct il_color warn;
+	struct il_color warn_soft;
+	struct il_color success;
+	struct il_color success_soft;
+	struct il_color success_fg;
+	struct il_color info;
+
+	/* On-screen keyboard */
+	struct il_color osk_bg;
+	struct il_color osk_bar;
+	struct il_color osk_key;
+	struct il_color osk_key_mod;
+	struct il_color osk_key_fg;
+};
+
 struct il_config {
 	struct il_server *server;
 	int inotify_fd;
@@ -62,8 +114,12 @@ struct il_config {
 	int launcher_cols;
 	bool launcher_auto_osk;
 	bool launcher_show_pinned;
+
+	/* Derived runtime palette (rebuilt by il_config_apply / il_theme_rebuild) */
+	struct il_theme theme;
 };
 
+void il_theme_rebuild(struct il_config *cfg);
 void il_config_set_defaults(struct il_config *cfg);
 void il_config_init(struct il_config *cfg, struct il_server *server);
 void il_config_fini(struct il_config *cfg);

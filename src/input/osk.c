@@ -774,49 +774,30 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 	}
 
 	const struct il_config *cfg = &server->config;
+	const struct il_theme *th = &cfg->theme;
 	struct wlr_box kb;
 	il_osk_get_box(server, vp_w, vp_h, &kb);
 	float op = (float)cfg->osk_opacity;
-	struct il_color acc = cfg->accent_color;
-	struct il_color bg = cfg->osk_bg_color;
-	struct il_color kc = cfg->osk_key_color;
 
 	il_render_add_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height,
-			(struct wlr_render_color){bg.r, bg.g, bg.b, op});
+			il_wlr_col(th->osk_bg));
 	il_render_add_outline(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 1.5,
-			(struct wlr_render_color){acc.r * 0.65f, acc.g * 0.65f, acc.b * 0.65f, 0.85f * op});
+			il_wlr_col_a(th->accent_border, 0.72f * op));
 
 	/* Top handle bar */
-	float bar_r = (bg.r > 0.5f) ? (bg.r - 0.05f) : (bg.r + 0.03f);
-	float bar_g = (bg.g > 0.5f) ? (bg.g - 0.05f) : (bg.g + 0.03f);
-	float bar_b = (bg.b > 0.5f) ? (bg.b - 0.05f) : (bg.b + 0.04f);
-	bar_r = fmaxf(0.0f, fminf(1.0f, bar_r));
-	bar_g = fmaxf(0.0f, fminf(1.0f, bar_g));
-	bar_b = fmaxf(0.0f, fminf(1.0f, bar_b));
-	bool light_bg = (0.299f * bg.r + 0.587f * bg.g + 0.114f * bg.b) > 0.55f;
-	bool light_key = (0.299f * kc.r + 0.587f * kc.g + 0.114f * kc.b) > 0.55f;
-	struct wlr_render_color key_fg = light_key
-		? (struct wlr_render_color){0.14f, 0.14f, 0.16f, 1.0f}
-		: (struct wlr_render_color){0.94f, 0.96f, 1.0f, 1.0f};
-	struct wlr_render_color bar_fg = light_bg
-		? (struct wlr_render_color){0.22f, 0.22f, 0.26f, 0.92f}
-		: (struct wlr_render_color){0.74f, 0.80f, 0.90f, 0.95f};
-
 	il_render_add_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, OSK_BAR_H,
-			(struct wlr_render_color){bar_r, bar_g, bar_b, op});
+			il_wlr_col(th->osk_bar));
 	il_render_add_rect(pass, output->wlr_output,
 			kb.x + (kb.width - 72.0) * 0.5, kb.y + 11.5, 72.0, 5.0,
-			(struct wlr_render_color){0.55f, 0.62f, 0.74f, 0.75f * op});
+			il_wlr_col_a(th->fg_muted, 0.65f * op));
 
 	const char *lang_lbl = (osk->lang == 1) ? "FA" : "EN";
 	il_font_draw_bold(pass, output->wlr_output, lang_lbl,
-			kb.x + 16.0, kb.y + 8.5, 1.35, 50.0,
-			(struct wlr_render_color){acc.r, acc.g, acc.b, 1.0f});
+			kb.x + 16.0, kb.y + 8.5, 1.35, 50.0, il_wlr_col(th->accent));
 	il_font_draw(pass, output->wlr_output, "DOCK",
-			kb.x + kb.width - 102.0, kb.y + 9.0, 1.25, 48.0, bar_fg);
+			kb.x + kb.width - 102.0, kb.y + 9.0, 1.25, 48.0, il_wlr_col(th->fg_muted));
 	il_font_draw_bold(pass, output->wlr_output, "×",
-			kb.x + kb.width - 30.0, kb.y + 7.0, 1.65, 24.0,
-			(struct wlr_render_color){0.92f, 0.42f, 0.46f, 0.96f});
+			kb.x + kb.width - 30.0, kb.y + 7.0, 1.65, 24.0, il_wlr_col(th->danger));
 
 	const struct osk_key *rows[OSK_MAX_ROWS];
 	int nrows = collect_rows(server, rows);
@@ -841,18 +822,18 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 				(k->kind == OSK_KEY_LANG && osk->lang == 1);
 
 			struct wlr_render_color col = pressed
-				? (struct wlr_render_color){acc.r * 0.65f, acc.g * 0.65f, acc.b * 0.65f, 0.98f}
+				? il_wlr_col_a(th->accent, 0.96f)
 				: latched
-					? (struct wlr_render_color){acc.r * 0.35f, acc.g * 0.35f, acc.b * 0.35f, 0.95f * op}
+					? il_wlr_col_a(th->accent_soft, op)
 					: (k->kind == OSK_KEY_CHAR || k->kind == OSK_KEY_UTF8)
-						? (struct wlr_render_color){kc.r, kc.g, kc.b, op}
-						: (struct wlr_render_color){kc.r * 0.78f, kc.g * 0.78f, kc.b * 0.82f, op};
+						? il_wlr_col(th->osk_key)
+						: il_wlr_col(th->osk_key_mod);
 
 			il_render_add_rect(pass, output->wlr_output, b.x, b.y, b.width, b.height, col);
 			il_render_add_outline(pass, output->wlr_output, b.x, b.y, b.width, b.height, 1.0,
 					(pressed || latched)
-						? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f}
-						: (struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.55f * op});
+						? il_wlr_col(th->accent_border)
+						: il_wlr_col_a(th->border, 0.65f * op));
 
 			bool is_alpha = (k->label && k->label[0] >= 'a' && k->label[0] <= 'z' && k->label[1] == '\0');
 			bool show_sh = is_alpha ? (osk->shift != osk->caps) : osk->shift;
@@ -870,9 +851,8 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 					b.x + (b.width - tw) * 0.5,
 					b.y + (b.height - lh) * 0.5 + y_nudge,
 					fpx, b.width - 4.0,
-					(pressed || latched)
-						? (struct wlr_render_color){0.98f, 0.99f, 1.0f, 1.0f}
-						: key_fg);
+					pressed ? il_wlr_col(th->accent_fg)
+					        : (latched ? il_wlr_col(th->fg) : il_wlr_col(th->osk_key_fg)));
 
 			if (pressed && cfg->osk_key_preview &&
 			    (k->kind == OSK_KEY_CHAR || k->kind == OSK_KEY_UTF8) &&
@@ -886,10 +866,10 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 	/* Resize corner indicator */
 	il_render_add_rect(pass, output->wlr_output,
 			kb.x + kb.width - 14.0, kb.y + kb.height - 6.0, 10.0, 3.0,
-			(struct wlr_render_color){acc.r, acc.g, acc.b, 0.80f});
+			il_wlr_col_a(th->accent, 0.85f));
 	il_render_add_rect(pass, output->wlr_output,
 			kb.x + kb.width - 6.0, kb.y + kb.height - 14.0, 3.0, 10.0,
-			(struct wlr_render_color){acc.r, acc.g, acc.b, 0.80f});
+			il_wlr_col_a(th->accent, 0.85f));
 
 	/* Touch magnifying key preview bubble */
 	if (preview_lbl) {
@@ -899,13 +879,13 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 		double py = preview_box.y - ph - 6.0;
 		if (py < 4.0) py = preview_box.y + preview_box.height + 6.0;
 		il_render_add_rect(pass, output->wlr_output, px, py, pw, ph,
-				(struct wlr_render_color){0.18f, 0.22f, 0.32f, 0.98f});
+				il_wlr_col_a(th->surface_alt, 1.0f));
 		il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.8,
-				(struct wlr_render_color){acc.r, acc.g, acc.b, 0.98f});
+				il_wlr_col(th->accent_border));
 		double tw = il_font_measure_width(preview_lbl, 2.3);
 		double plh = il_font_line_height(2.3);
 		il_font_draw_bold(pass, output->wlr_output, preview_lbl,
 				px + (pw - tw) * 0.5, py + (ph - plh) * 0.5 + 1.5, 2.3, pw - 8.0,
-				(struct wlr_render_color){0.98f, 0.99f, 1.0f, 1.0f});
+				il_wlr_col(th->fg));
 	}
 }

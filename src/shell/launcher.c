@@ -1238,32 +1238,24 @@ void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *out
 		return;
 	}
 
-	struct il_color hbg = server->config.hud_bg_color;
-	struct il_color acc = server->config.accent_color;
-	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
-	struct wlr_render_color border = light
-		? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.42f}
-		: (struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.90f};
-	struct wlr_render_color slot_bg = light
-		? (struct wlr_render_color){fmaxf(0.0f, hbg.r - 0.06f), fmaxf(0.0f, hbg.g - 0.06f), fmaxf(0.0f, hbg.b - 0.06f), 0.72f}
-		: (struct wlr_render_color){fminf(1.0f, hbg.r + 0.05f), fminf(1.0f, hbg.g + 0.05f), fminf(1.0f, hbg.b + 0.06f), 0.80f};
+	const struct il_theme *th = &server->config.theme;
 	il_render_add_rect(pass, output->wlr_output, dock.x, dock.y, dock.width, dock.height,
-			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, hbg.a});
+			il_wlr_col(th->surface));
 	il_render_add_outline(pass, output->wlr_output,
-			dock.x, dock.y, dock.width, dock.height, 1.2, border);
+			dock.x, dock.y, dock.width, dock.height, 1.2, il_wlr_col(th->border));
 
 	for (size_t i = 0; i < count; i++) {
 		double x = (double)(dock.x + 7 + (int)i * (slot_sz + gap));
 		double y = (double)(dock.y + 3);
-		il_render_add_rect(pass, output->wlr_output, x, y, slot_sz, slot_sz, slot_bg);
+		il_render_add_rect(pass, output->wlr_output, x, y, slot_sz, slot_sz,
+				il_wlr_col_a(th->surface_alt, 0.85f));
 		render_app_icon(pass, output->wlr_output, server, entries[i],
 				x + 5.0, y + 4.0, 32.0, 1.0f);
 		if (app_has_open_view(server, entries[i])) {
 			il_render_add_rect(pass, output->wlr_output,
 					x + ((double)slot_sz - 14.0) * 0.5,
 					y + (double)slot_sz - 1.0,
-					14.0, 2.5,
-					(struct wlr_render_color){acc.r, acc.g, acc.b, 0.96f});
+					14.0, 2.5, il_wlr_col(th->accent));
 		}
 	}
 }
@@ -1273,31 +1265,21 @@ static void render_launcher_tile(struct wlr_render_pass *pass,
 		struct il_app_entry *e, double tx, double ty,
 		int tile_w, int tile_h, float alpha, bool pinned)
 {
-	struct il_color acc = server->config.accent_color;
-	struct il_color hbg = server->config.hud_bg_color;
-	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
-	struct wlr_render_color tile_bg = light
-		? (struct wlr_render_color){fminf(1.0f, hbg.r + 0.05f), fminf(1.0f, hbg.g + 0.05f), fminf(1.0f, hbg.b + 0.05f), 0.90f * alpha}
-		: (struct wlr_render_color){fminf(1.0f, hbg.r + 0.045f), fminf(1.0f, hbg.g + 0.05f), fminf(1.0f, hbg.b + 0.06f), 0.82f * alpha};
-	struct wlr_render_color fg = light
-		? (struct wlr_render_color){0.14f, 0.14f, 0.16f, alpha}
-		: (struct wlr_render_color){0.93f, 0.96f, 1.0f, alpha};
-	struct wlr_render_color border_idle = light
-		? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.30f * alpha}
-		: (struct wlr_render_color){0.24f, 0.29f, 0.40f, 0.45f * alpha};
-	il_render_add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h, tile_bg);
+	const struct il_theme *th = &server->config.theme;
+	il_render_add_rect(pass, output->wlr_output, tx, ty, tile_w, tile_h,
+			il_wlr_col_a(th->surface_alt, alpha));
 	il_render_add_outline(pass, output->wlr_output, tx, ty, tile_w, tile_h, 1.0,
-			pinned
-				? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.55f * alpha}
-				: border_idle);
+			pinned ? il_wlr_col_a(th->accent_border, 0.55f * alpha)
+			       : il_wlr_col_a(th->border, 0.55f * alpha));
 
 	double bx = tx + (double)tile_w - 18.0;
 	double by = ty + 8.0;
 	if (pinned) {
 		il_render_add_rect(pass, output->wlr_output, bx, by, 10.0, 10.0,
-				(struct wlr_render_color){acc.r, acc.g, acc.b, 0.94f * alpha});
+				il_wlr_col_a(th->accent, 0.94f * alpha));
 	} else {
-		il_render_add_outline(pass, output->wlr_output, bx, by, 10.0, 10.0, 1.2, border_idle);
+		il_render_add_outline(pass, output->wlr_output, bx, by, 10.0, 10.0, 1.2,
+				il_wlr_col_a(th->border, 0.55f * alpha));
 	}
 
 	const double icon_draw = 54.0;
@@ -1311,7 +1293,7 @@ static void render_launcher_tile(struct wlr_render_pass *pass,
 	if (tw > max_lbl) tw = max_lbl;
 	double lx = tx + ((double)tile_w - tw) * 0.5;
 	il_font_draw(pass, output->wlr_output, e->name,
-			lx, ty + 80.0, fpx, max_lbl, fg);
+			lx, ty + 80.0, fpx, max_lbl, il_wlr_col_a(th->fg, alpha));
 }
 
 void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
@@ -1330,32 +1312,23 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	float alpha = (float)(0.25 + 0.75 * ease);
 	double slide_y = (1.0 - ease) * 18.0;
 
+	const struct il_theme *th = &server->config.theme;
 	il_render_add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.65f * (float)ease});
+			il_wlr_col_a(th->scrim, (float)ease));
 
 	struct wlr_box panel;
 	int cols, tile_w, tile_h;
 	panel_geometry(server, vp_w, vp_h, &panel, &cols, &tile_w, &tile_h);
 	double py = (double)panel.y + slide_y;
 
-	struct il_color acc = server->config.accent_color;
-	struct il_color hbg = server->config.hud_bg_color;
-	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
-	struct wlr_render_color fg = light
-		? (struct wlr_render_color){0.14f, 0.14f, 0.16f, alpha}
-		: (struct wlr_render_color){0.94f, 0.96f, 1.0f, alpha};
-	struct wlr_render_color muted = light
-		? (struct wlr_render_color){0.36f, 0.34f, 0.30f, 0.92f * alpha}
-		: (struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.92f * alpha};
-	struct wlr_render_color pborder = light
-		? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.45f * alpha}
-		: (struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f * alpha};
-	struct wlr_render_color ctrl_bg = light
-		? (struct wlr_render_color){fmaxf(0.0f, hbg.r - 0.05f), fmaxf(0.0f, hbg.g - 0.05f), fmaxf(0.0f, hbg.b - 0.05f), 0.94f * alpha}
-		: (struct wlr_render_color){fminf(1.0f, hbg.r + 0.04f), fminf(1.0f, hbg.g + 0.04f), fminf(1.0f, hbg.b + 0.05f), 0.95f * alpha};
+	struct il_color acc = th->accent;
+	struct wlr_render_color fg = il_wlr_col_a(th->fg, alpha);
+	struct wlr_render_color muted = il_wlr_col_a(th->fg_muted, alpha);
+	struct wlr_render_color pborder = il_wlr_col_a(th->border_strong, alpha);
+	struct wlr_render_color ctrl_bg = il_wlr_col_a(th->surface_alt, alpha);
 
 	il_render_add_rect(pass, output->wlr_output, panel.x, py, panel.width, panel.height,
-			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, 0.97f * alpha});
+			(struct wlr_render_color){th->surface.r, th->surface.g, th->surface.b, 0.97f * alpha});
 	il_render_add_outline(pass, output->wlr_output,
 			panel.x, py, panel.width, panel.height, 1.5, pborder);
 
@@ -1372,9 +1345,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	il_render_add_outline(pass, output->wlr_output,
 			search_box.x, search_box.y + sy_off, search_box.width, search_box.height,
 			l->search_focused ? 1.8 : 1.1,
-			l->search_focused
-				? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f * alpha}
-				: pborder);
+			l->search_focused ? il_wlr_col_a(th->accent_border, alpha) : pborder);
 
 	if (l->search_query[0] != '\0') {
 		il_font_draw(pass, output->wlr_output, l->search_query,
@@ -1382,7 +1353,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 				search_box.width - 48.0, fg);
 		il_font_draw(pass, output->wlr_output, "×",
 				search_box.x + search_box.width - 24.0, search_box.y + sy_off + 11.0,
-				1.7, 20.0, (struct wlr_render_color){0.85f, 0.42f, 0.46f, alpha});
+				1.7, 20.0, il_wlr_col_a(th->danger, alpha));
 	} else {
 		il_font_draw(pass, output->wlr_output, "Search apps...",
 				search_box.x + 14.0, search_box.y + sy_off + 12.0, 1.6,
@@ -1395,15 +1366,11 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		il_render_add_rect(pass, output->wlr_output,
 				sort_boxes[i].x, sort_boxes[i].y + sy_off,
 				sort_boxes[i].width, sort_boxes[i].height,
-				active
-					? (struct wlr_render_color){acc.r, acc.g, acc.b, (light ? 0.25f : 0.35f) * alpha}
-					: ctrl_bg);
+				active ? il_wlr_col_a(th->surface_active, alpha) : ctrl_bg);
 		il_render_add_outline(pass, output->wlr_output,
 				sort_boxes[i].x, sort_boxes[i].y + sy_off,
 				sort_boxes[i].width, sort_boxes[i].height, 1.2,
-				active
-					? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f * alpha}
-					: pborder);
+				active ? il_wlr_col_a(th->accent_border, alpha) : pborder);
 		double tw = il_font_measure_width(sort_lbls[i], 1.45);
 		il_font_draw(pass, output->wlr_output, sort_lbls[i],
 				sort_boxes[i].x + (sort_boxes[i].width - tw) * 0.5,

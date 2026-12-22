@@ -678,34 +678,20 @@ void il_network_panel_render_hud_button(struct wlr_render_pass *pass,
 	if (!hud_button_visible(server, vp_w)) {
 		return;
 	}
+	const struct il_theme *th = &server->config.theme;
 	const struct il_network_panel *p = &server->network_panel;
 	double px, py, pw, ph;
 	hud_button_rect(vp_w, &px, &py, &pw, &ph);
 
-	struct il_color hbg = server->config.hud_bg_color;
-	struct il_color acc = server->config.accent_color;
-	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
-	struct wlr_render_color fg = light
-		? (struct wlr_render_color){0.14f, 0.14f, 0.16f, 0.98f}
-		: (struct wlr_render_color){0.92f, 0.95f, 1.0f, 0.96f};
-	struct wlr_render_color muted = light
-		? (struct wlr_render_color){0.36f, 0.34f, 0.30f, 0.90f}
-		: (struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.88f};
-	struct wlr_render_color border = light
-		? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.45f}
-		: (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f};
-	il_render_add_rect(pass, output->wlr_output, px, py, pw, ph,
-			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, hbg.a});
+	il_render_add_rect(pass, output->wlr_output, px, py, pw, ph, il_wlr_col(th->surface));
 	il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.2,
-			p->open ? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f}
-			        : border);
+			p->open ? il_wlr_col(th->accent_border) : il_wlr_col(th->border));
 
 	/* 3 rising Wi-Fi bars on the left */
 	bool online = (p->wifi_enabled && p->active_ssid[0] != '\0');
 	struct wlr_render_color wcol = !p->wifi_enabled
-		? (struct wlr_render_color){0.88f, 0.40f, 0.44f, 0.95f}
-		: (online ? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f}
-		          : muted);
+		? il_wlr_col(th->danger)
+		: (online ? il_wlr_col(th->accent) : il_wlr_col(th->fg_muted));
 	double ix = px + 11.0, base_y = py + 21.0;
 	il_render_add_rect(pass, output->wlr_output, ix, base_y - 5.0, 3.0, 5.0, wcol);
 	il_render_add_rect(pass, output->wlr_output, ix + 5.0, base_y - 9.0, 3.0, 9.0, wcol);
@@ -715,19 +701,18 @@ void il_network_panel_render_hud_button(struct wlr_render_pass *pass,
 		: (p->active_ssid[0] ? p->active_ssid : "NETWORK");
 	char short_lbl[18];
 	snprintf(short_lbl, sizeof(short_lbl), "%.14s", lbl);
-	il_font_draw(pass, output->wlr_output, short_lbl, px + 32.0, py + 9.0, 1.45, 118.0, fg);
+	il_font_draw(pass, output->wlr_output, short_lbl, px + 32.0, py + 9.0, 1.45, 118.0,
+			il_wlr_col(th->fg));
 
 	/* Right VPN status pill */
 	double vx = px + pw - 50.0;
 	double vy = py + 5.0;
 	struct wlr_render_color vbg = p->any_vpn_active
-		? (struct wlr_render_color){0.16f, 0.44f, 0.32f, 0.92f}
-		: (light
-			? (struct wlr_render_color){fmaxf(0.0f, hbg.r - 0.08f), fmaxf(0.0f, hbg.g - 0.08f), fmaxf(0.0f, hbg.b - 0.08f), 0.90f}
-			: (struct wlr_render_color){0.15f, 0.19f, 0.27f, 0.90f});
+		? il_wlr_col(th->success_soft)
+		: il_wlr_col(th->surface_alt);
 	struct wlr_render_color vfg = p->any_vpn_active
-		? (struct wlr_render_color){0.42f, 0.96f, 0.66f, 1.0f}
-		: muted;
+		? il_wlr_col(th->success)
+		: il_wlr_col(th->fg_muted);
 	il_render_add_rect(pass, output->wlr_output, vx, vy, 42.0, 20.0, vbg);
 	il_font_draw(pass, output->wlr_output, "VPN", vx + 8.0, vy + 5.0, 1.35, 32.0, vfg);
 }
@@ -739,28 +724,22 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	if (!p->open) {
 		return;
 	}
+	const struct il_theme *th = &output->server->config.theme;
 
 	il_render_add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.58f});
+			il_wlr_col(th->scrim));
 
 	struct wlr_box panel, wifi_box, vpn_box;
 	bool split = false;
 	panel_geometry(vp_w, vp_h, &panel, &split, &wifi_box, &vpn_box);
 
-	struct il_color hbg = output->server->config.hud_bg_color;
-	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
 	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, 0.96f});
+			il_wlr_col_a(th->surface, 1.0f));
 	il_render_add_outline(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			1.5, light
-				? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.45f}
-				: (struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
+			1.5, il_wlr_col(th->border_strong));
 
 	il_font_draw(pass, output->wlr_output, "NETWORK & VPN",
-			panel.x + 18, panel.y + 18, 2.0, 210.0,
-			light
-				? (struct wlr_render_color){0.14f, 0.14f, 0.16f, 1.0f}
-				: (struct wlr_render_color){0.86f, 0.91f, 0.98f, 1.0f});
+			panel.x + 18, panel.y + 18, 2.0, 210.0, il_wlr_col(th->fg));
 
 	/* Header buttons */
 	double hy = (double)panel.y + 12.0;
@@ -770,31 +749,25 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	double radio_x = scan_x - 102.0;
 
 	il_render_add_rect(pass, output->wlr_output, radio_x, hy, 96.0, hh,
-			p->wifi_enabled ? (struct wlr_render_color){0.16f, 0.38f, 0.42f, 0.95f}
-			                : (struct wlr_render_color){0.34f, 0.18f, 0.22f, 0.95f});
+			p->wifi_enabled ? il_wlr_col(th->accent_soft) : il_wlr_col(th->danger_soft));
 	il_font_draw(pass, output->wlr_output, p->wifi_enabled ? "WIFI: ON" : "WIFI: OFF",
-			radio_x + 10.0, hy + 9.0, 1.45, 80.0,
-			(struct wlr_render_color){0.92f, 0.96f, 1.0f, 1.0f});
+			radio_x + 10.0, hy + 9.0, 1.45, 80.0, il_wlr_col(th->fg));
 
 	il_render_add_rect(pass, output->wlr_output, scan_x, hy, 62.0, hh,
-			(struct wlr_render_color){0.14f, 0.18f, 0.25f, 0.95f});
+			il_wlr_col(th->surface_alt));
 	il_font_draw(pass, output->wlr_output, p->busy ? "..." : "SCAN",
-			scan_x + 12.0, hy + 9.0, 1.45, 48.0,
-			(struct wlr_render_color){0.82f, 0.90f, 1.0f, 1.0f});
+			scan_x + 12.0, hy + 9.0, 1.45, 48.0, il_wlr_col(th->fg));
 
 	il_render_add_rect(pass, output->wlr_output, close_x, hy, 28.0, hh,
-			(struct wlr_render_color){0.22f, 0.14f, 0.18f, 0.95f});
+			il_wlr_col(th->danger_soft));
 	il_font_draw(pass, output->wlr_output, "X",
-			close_x + 9.0, hy + 8.0, 1.6, 14.0,
-			(struct wlr_render_color){0.96f, 0.62f, 0.66f, 1.0f});
+			close_x + 9.0, hy + 8.0, 1.6, 14.0, il_wlr_col(th->danger));
 
 	/* Section labels */
 	il_font_draw(pass, output->wlr_output, "WI-FI NETWORKS",
-			wifi_box.x, wifi_box.y - 18, 1.4, (double)wifi_box.width,
-			(struct wlr_render_color){0.62f, 0.72f, 0.88f, 0.95f});
+			wifi_box.x, wifi_box.y - 18, 1.4, (double)wifi_box.width, il_wlr_col(th->fg_muted));
 	il_font_draw(pass, output->wlr_output, "VPNS & TAILSCALE",
-			vpn_box.x, vpn_box.y - 18, 1.4, (double)vpn_box.width,
-			(struct wlr_render_color){0.62f, 0.72f, 0.88f, 0.95f});
+			vpn_box.x, vpn_box.y - 18, 1.4, (double)vpn_box.width, il_wlr_col(th->fg_muted));
 
 	/* Wi-Fi list (clipped) */
 	const double wrow_h = 42.0, wgap = 6.0;
@@ -809,7 +782,7 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 		il_font_draw(pass, output->wlr_output,
 				p->wifi_enabled ? "No networks found" : "Wi-Fi radio is off",
 				wifi_box.x + 8, wifi_box.y + 12, 1.5, (double)wifi_box.width - 16.0,
-				(struct wlr_render_color){0.65f, 0.72f, 0.84f, 0.85f});
+				il_wlr_col(th->fg_muted));
 	}
 	for (size_t i = 0; i < p->wifi_count; i++) {
 		double ry = (double)wifi_box.y + (double)i * (wrow_h + wgap) - p->wifi_scroll_y;
@@ -818,29 +791,24 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 		}
 		const struct il_wifi_entry *w = &p->wifis[i];
 		il_render_add_rect(pass, output->wlr_output, wifi_box.x, ry, wifi_box.width, wrow_h,
-				w->active ? (struct wlr_render_color){0.14f, 0.24f, 0.28f, 0.94f}
-				          : (struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.88f});
+				w->active ? il_wlr_col(th->surface_active) : il_wlr_col(th->surface_alt));
 		if (w->active) {
 			il_render_add_rect(pass, output->wlr_output, wifi_box.x, ry, 4.0, wrow_h,
-					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f});
+					il_wlr_col(th->accent));
 		}
 		char s_lbl[26];
 		snprintf(s_lbl, sizeof(s_lbl), "%.22s", w->ssid);
 		il_font_draw(pass, output->wlr_output, s_lbl, wifi_box.x + 12.0, ry + 7.0,
-				1.55, (double)wifi_box.width - 96.0,
-				(struct wlr_render_color){0.94f, 0.97f, 1.0f, 1.0f});
+				1.55, (double)wifi_box.width - 96.0, il_wlr_col(th->fg));
 
 		char meta[40];
 		snprintf(meta, sizeof(meta), "%s %d%%",
 				w->security[0] ? w->security : "OPEN", w->signal);
 		il_font_draw(pass, output->wlr_output, meta, wifi_box.x + 12.0, ry + 25.0,
-				1.2, (double)wifi_box.width - 104.0,
-				(struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.90f});
+				1.2, (double)wifi_box.width - 104.0, il_wlr_col(th->fg_muted));
 
 		const char *act = w->active ? "CONNECTED" : (w->saved ? "JOIN" : "CONNECT");
-		struct wlr_render_color acol = w->active
-			? (struct wlr_render_color){0.35f, 0.90f, 0.58f, 0.95f}
-			: (struct wlr_render_color){0.55f, 0.78f, 0.96f, 0.95f};
+		struct wlr_render_color acol = w->active ? il_wlr_col(th->success) : il_wlr_col(th->accent);
 		il_font_draw(pass, output->wlr_output, act,
 				wifi_box.x + wifi_box.width - 86.0, ry + 14.0, 1.35, 80.0, acol);
 	}
@@ -858,7 +826,7 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	if (p->vpn_count == 0) {
 		il_font_draw(pass, output->wlr_output, "No VPN profiles",
 				vpn_box.x + 8, vpn_box.y + 12, 1.5, (double)vpn_box.width - 16.0,
-				(struct wlr_render_color){0.65f, 0.72f, 0.84f, 0.85f});
+				il_wlr_col(th->fg_muted));
 	}
 	for (size_t i = 0; i < p->vpn_count; i++) {
 		double ry = (double)vpn_box.y + (double)i * (vrow_h + vgap) - p->vpn_scroll_y;
@@ -867,18 +835,16 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 		}
 		const struct il_vpn_entry *v = &p->vpns[i];
 		il_render_add_rect(pass, output->wlr_output, vpn_box.x, ry, vpn_box.width, vrow_h,
-				v->active ? (struct wlr_render_color){0.14f, 0.27f, 0.22f, 0.94f}
-				          : (struct wlr_render_color){0.12f, 0.15f, 0.21f, 0.88f});
+				v->active ? il_wlr_col(th->success_soft) : il_wlr_col(th->surface_alt));
 		if (v->active) {
 			il_render_add_rect(pass, output->wlr_output, vpn_box.x, ry, 4.0, vrow_h,
-					(struct wlr_render_color){0.35f, 0.90f, 0.58f, 0.95f});
+					il_wlr_col(th->success));
 		}
 
 		char n_lbl[24];
 		snprintf(n_lbl, sizeof(n_lbl), "%.20s", v->name);
 		il_font_draw(pass, output->wlr_output, n_lbl, vpn_box.x + 12.0, ry + 8.0,
-				1.5, (double)vpn_box.width - 68.0,
-				(struct wlr_render_color){0.94f, 0.97f, 1.0f, 1.0f});
+				1.5, (double)vpn_box.width - 68.0, il_wlr_col(th->fg));
 
 		char sub[36];
 		if (v->active && v->detail[0] != '\0') {
@@ -887,13 +853,11 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 			snprintf(sub, sizeof(sub), "%s", v->type);
 		}
 		il_font_draw(pass, output->wlr_output, sub, vpn_box.x + 12.0, ry + 26.0,
-				1.2, (double)vpn_box.width - 68.0,
-				(struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.90f});
+				1.2, (double)vpn_box.width - 68.0, il_wlr_col(th->fg_muted));
 
 		il_font_draw(pass, output->wlr_output, v->active ? "ON" : "OFF",
 				vpn_box.x + vpn_box.width - 42.0, ry + 15.0, 1.45, 36.0,
-				v->active ? (struct wlr_render_color){0.35f, 0.90f, 0.58f, 1.0f}
-				          : (struct wlr_render_color){0.68f, 0.74f, 0.84f, 0.85f});
+				v->active ? il_wlr_col(th->success) : il_wlr_col(th->fg_muted));
 	}
 	il_render_pop_clip(&vclip, prev);
 
@@ -901,11 +865,9 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	if (p->prompt_active) {
 		double bar_y = (double)panel.y + (double)panel.height - 46.0;
 		il_render_add_rect(pass, output->wlr_output, panel.x + 12.0, bar_y,
-				(double)panel.width - 24.0, 36.0,
-				(struct wlr_render_color){0.11f, 0.14f, 0.20f, 0.98f});
+				(double)panel.width - 24.0, 36.0, il_wlr_col(th->surface_alt));
 		il_render_add_outline(pass, output->wlr_output, panel.x + 12.0, bar_y,
-				(double)panel.width - 24.0, 36.0, 1.2,
-				(struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.92f});
+				(double)panel.width - 24.0, 36.0, 1.2, il_wlr_col(th->accent_border));
 
 		char stars[68];
 		size_t n = (p->password_len < 24) ? p->password_len : 24;
@@ -917,22 +879,21 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 		snprintf(prompt_txt, sizeof(prompt_txt), "PASS (%.12s): %s", p->prompt_ssid, stars);
 		il_font_draw(pass, output->wlr_output, prompt_txt,
 				panel.x + 22.0, bar_y + 11.0, 1.45, (double)panel.width - 180.0,
-				(struct wlr_render_color){0.94f, 0.97f, 1.0f, 1.0f});
+				il_wlr_col(th->fg));
 
 		double join_x = (double)panel.x + (double)panel.width - 146.0;
 		double cancel_x = (double)panel.x + (double)panel.width - 78.0;
 		il_render_add_rect(pass, output->wlr_output, join_x, bar_y + 4.0, 60.0, 28.0,
-				(struct wlr_render_color){0.18f, 0.44f, 0.36f, 0.95f});
+				il_wlr_col(th->success_soft));
 		il_font_draw(pass, output->wlr_output, "JOIN", join_x + 12.0, bar_y + 12.0, 1.4, 42.0,
-				(struct wlr_render_color){0.92f, 1.0f, 0.96f, 1.0f});
+				il_wlr_col(th->success));
 		il_render_add_rect(pass, output->wlr_output, cancel_x, bar_y + 4.0, 60.0, 28.0,
-				(struct wlr_render_color){0.34f, 0.18f, 0.22f, 0.95f});
+				il_wlr_col(th->danger_soft));
 		il_font_draw(pass, output->wlr_output, "CANCEL", cancel_x + 6.0, bar_y + 12.0, 1.25, 50.0,
-				(struct wlr_render_color){0.98f, 0.78f, 0.82f, 1.0f});
+				il_wlr_col(th->danger));
 	} else if (p->status_msg[0] != '\0') {
 		il_font_draw(pass, output->wlr_output, p->status_msg,
 				panel.x + 18.0, panel.y + panel.height - 22.0, 1.35,
-				(double)panel.width - 36.0,
-				(struct wlr_render_color){0.72f, 0.86f, 0.98f, 0.95f});
+				(double)panel.width - 36.0, il_wlr_col(th->accent));
 	}
 }

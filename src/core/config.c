@@ -7,6 +7,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,6 +118,124 @@ static bool resolve_paths(struct il_config *cfg)
 	return true;
 }
 
+static float clampf01(float v)
+{
+	if (v < 0.0f) return 0.0f;
+	if (v > 1.0f) return 1.0f;
+	return v;
+}
+
+static float lum_rgb(struct il_color c)
+{
+	return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+}
+
+static struct il_color mix_col(struct il_color a, struct il_color b, float t, float alpha)
+{
+	return (struct il_color){
+		clampf01(a.r + (b.r - a.r) * t),
+		clampf01(a.g + (b.g - a.g) * t),
+		clampf01(a.b + (b.b - a.b) * t),
+		clampf01(alpha),
+	};
+}
+
+static struct il_color shift_col(struct il_color c, float delta, float alpha)
+{
+	return (struct il_color){
+		clampf01(c.r + delta),
+		clampf01(c.g + delta),
+		clampf01(c.b + delta),
+		clampf01(alpha),
+	};
+}
+
+void il_theme_rebuild(struct il_config *cfg)
+{
+	struct il_theme *th = &cfg->theme;
+	struct il_color hbg = cfg->hud_bg_color;
+	struct il_color acc = cfg->accent_color;
+	struct il_color grd = cfg->grid_color;
+	bool light = lum_rgb(hbg) > 0.55f;
+	th->is_light = light;
+
+	th->bg = (struct il_color){cfg->bg_color.r, cfg->bg_color.g, cfg->bg_color.b, 1.0f};
+	th->grid = (struct il_color){grd.r, grd.g, grd.b, clampf01(grd.a)};
+	th->grid_major = light
+		? mix_col(th->bg, grd, 0.55f, 1.0f)
+		: mix_col(th->bg, grd, 0.45f, 1.0f);
+	th->origin = (struct il_color){acc.r, acc.g, acc.b, 0.85f};
+
+	th->accent = (struct il_color){acc.r, acc.g, acc.b, 1.0f};
+	th->accent_soft = mix_col(hbg, acc, light ? 0.22f : 0.30f, 0.96f);
+	th->accent_border = (struct il_color){acc.r, acc.g, acc.b, 0.95f};
+	th->accent_fg = (lum_rgb(acc) > 0.55f)
+		? (struct il_color){0.10f, 0.11f, 0.13f, 1.0f}
+		: (struct il_color){0.98f, 0.99f, 1.0f, 1.0f};
+
+	th->surface = (struct il_color){hbg.r, hbg.g, hbg.b, clampf01(hbg.a)};
+	th->surface_alt = light
+		? shift_col(hbg, -0.055f, 0.94f)
+		: shift_col(hbg, 0.055f, 0.92f);
+	th->surface_active = light
+		? mix_col(hbg, acc, 0.20f, 0.95f)
+		: mix_col(hbg, acc, 0.24f, 0.95f);
+	th->scrim = light
+		? (struct il_color){0.12f, 0.11f, 0.10f, 0.42f}
+		: (struct il_color){0.02f, 0.03f, 0.05f, 0.64f};
+
+	th->border = light
+		? mix_col(hbg, (struct il_color){0.20f, 0.18f, 0.15f, 1.0f}, 0.28f, 0.60f)
+		: mix_col(hbg, (struct il_color){0.75f, 0.82f, 0.92f, 1.0f}, 0.24f, 0.72f);
+	th->border_strong = light
+		? mix_col(hbg, (struct il_color){0.18f, 0.16f, 0.14f, 1.0f}, 0.45f, 0.78f)
+		: mix_col(hbg, (struct il_color){0.80f, 0.86f, 0.96f, 1.0f}, 0.36f, 0.85f);
+
+	th->fg = light
+		? (struct il_color){0.15f, 0.14f, 0.13f, 1.0f}
+		: (struct il_color){0.93f, 0.95f, 0.99f, 1.0f};
+	th->fg_muted = light
+		? (struct il_color){0.38f, 0.36f, 0.32f, 0.92f}
+		: (struct il_color){0.64f, 0.71f, 0.82f, 0.92f};
+
+	/* Slightly deeper semantic tones on light themes for strong contrast */
+	th->danger = light
+		? (struct il_color){0.78f, 0.22f, 0.26f, 1.0f}
+		: (struct il_color){0.94f, 0.40f, 0.44f, 1.0f};
+	th->danger_soft = mix_col(hbg, th->danger, light ? 0.20f : 0.28f, 0.95f);
+	th->danger_fg = th->fg;
+
+	th->warn = light
+		? (struct il_color){0.76f, 0.48f, 0.08f, 1.0f}
+		: (struct il_color){0.96f, 0.72f, 0.26f, 1.0f};
+	th->warn_soft = mix_col(hbg, th->warn, light ? 0.20f : 0.28f, 0.95f);
+
+	th->success = light
+		? (struct il_color){0.16f, 0.56f, 0.32f, 1.0f}
+		: (struct il_color){0.34f, 0.88f, 0.58f, 1.0f};
+	th->success_soft = mix_col(hbg, th->success, light ? 0.22f : 0.28f, 0.95f);
+	th->success_fg = th->fg;
+
+	th->info = th->accent;
+
+	float osk_op = clampf01((float)cfg->osk_opacity);
+	struct il_color obg = cfg->osk_bg_color;
+	struct il_color okey = cfg->osk_key_color;
+	bool osk_light = lum_rgb(obg) > 0.55f;
+	bool key_light = lum_rgb(okey) > 0.55f;
+	th->osk_bg = (struct il_color){obg.r, obg.g, obg.b, osk_op};
+	th->osk_bar = osk_light
+		? shift_col(obg, -0.05f, osk_op)
+		: shift_col(obg, 0.035f, osk_op);
+	th->osk_key = (struct il_color){okey.r, okey.g, okey.b, osk_op};
+	th->osk_key_mod = key_light
+		? shift_col(okey, -0.08f, osk_op)
+		: shift_col(okey, -0.03f, osk_op);
+	th->osk_key_fg = key_light
+		? (struct il_color){0.15f, 0.14f, 0.13f, 1.0f}
+		: (struct il_color){0.94f, 0.96f, 1.0f, 1.0f};
+}
+
 void il_config_set_defaults(struct il_config *cfg)
 {
 	snprintf(cfg->font_family, sizeof(cfg->font_family), "Sans");
@@ -159,10 +278,12 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->launcher_cols = 6;
 	cfg->launcher_auto_osk = true;
 	cfg->launcher_show_pinned = true;
+	il_theme_rebuild(cfg);
 }
 
 void il_config_apply(struct il_config *cfg)
 {
+	il_theme_rebuild(cfg);
 	il_font_set_family(cfg->font_family);
 	il_font_set_size_scale(cfg->font_scale);
 	if (cfg->server) {

@@ -376,26 +376,26 @@ void il_overview_render(struct wlr_render_pass *pass, struct il_output *output,
 		return;
 	}
 
+	const struct il_theme *th = &server->config.theme;
 	double t = ov->anim_t;
-	float dim = (float)(0.78 * t);
+	float dim = (float)(0.82 * t);
 	il_render_add_rect(pass, output->wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			(struct wlr_render_color){0.04f, 0.05f, 0.08f, dim});
+			(struct wlr_render_color){th->bg.r, th->bg.g, th->bg.b, dim});
 
 	char hdr[64];
 	snprintf(hdr, sizeof(hdr), "ALL WINDOWS (%zu)", ov->count);
 	double hw = il_font_measure_width(hdr, 2.0);
 	il_font_draw_bold(pass, output->wlr_output, hdr,
 			((double)vp_w - hw) * 0.5, 22.0, 2.0, (double)vp_w - 40.0,
-			(struct wlr_render_color){0.92f, 0.95f, 1.0f, (float)t});
+			il_wlr_col_a(th->fg, (float)t));
 
 	const char *hint = "Tap window to focus  ·  Tap empty space to return";
 	double htw = il_font_measure_width(hint, 1.35);
 	il_font_draw(pass, output->wlr_output, hint,
 			((double)vp_w - htw) * 0.5, (double)vp_h - 30.0, 1.35, (double)vp_w - 40.0,
-			(struct wlr_render_color){0.64f, 0.72f, 0.84f, (float)(0.9 * t)});
+			il_wlr_col_a(th->fg_muted, (float)(0.95 * t)));
 
 	struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
-	struct il_color acc = server->config.accent_color;
 
 	for (size_t i = ov->count; i-- > 0;) {
 		const struct il_overview_item *it = &ov->items[i];
@@ -410,22 +410,22 @@ void il_overview_render(struct wlr_render_pass *pass, struct il_output *output,
 		bool is_focus = (focused && focused == il_view_surface(v));
 		bool is_hov = ((int)i == ov->hovered_idx);
 		struct wlr_render_color bcol = (is_hov || is_focus)
-			? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f}
-			: (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f};
+			? il_wlr_col(th->accent_border)
+			: il_wlr_col(th->border_strong);
 		double bw = (is_hov || is_focus) ? 2.5 : 1.5;
 
 		il_render_add_rect(pass, output->wlr_output, x, y - tb_h, w, tb_h,
-				(struct wlr_render_color){0.11f, 0.14f, 0.21f, 0.96f});
+				(is_hov || is_focus) ? il_wlr_col(th->surface_active) : il_wlr_col(th->surface));
 
 		const char *title = il_view_title(v);
 		if (!title || !title[0]) title = il_view_app_id(v);
 		if (!title || !title[0]) title = "Window";
 		il_font_draw(pass, output->wlr_output, title,
-				x + 8.0, y - tb_h + 6.0, 1.45, fmax(16.0, w - 38.0),
-				(struct wlr_render_color){0.94f, 0.96f, 1.0f, 1.0f});
+				x + 8.0, y - tb_h + 7.0, 1.45, fmax(16.0, w - 38.0),
+				il_wlr_col(th->fg));
 		il_font_draw(pass, output->wlr_output, "×",
 				x + w - 20.0, y - tb_h + 6.0, 1.6, 18.0,
-				(struct wlr_render_color){0.94f, 0.45f, 0.50f, 0.96f});
+				il_wlr_col(th->danger));
 
 		double ww, wh, wx, wy;
 		il_view_get_world_box(v, &wx, &wy, &ww, &wh);
@@ -449,12 +449,12 @@ void il_overview_render(struct wlr_render_pass *pass, struct il_output *output,
 			wlr_surface_for_each_surface(root, render_ov_surface_cb, &ctx);
 		} else {
 			il_render_add_rect(pass, output->wlr_output, x, y, w, h,
-					(struct wlr_render_color){0.08f, 0.10f, 0.14f, 0.92f});
+					il_wlr_col(th->surface_alt));
 			const char *mtxt = "Minimized";
 			double mw = il_font_measure_width(mtxt, 1.5);
 			il_font_draw(pass, output->wlr_output, mtxt,
 					x + (w - mw) * 0.5, y + h * 0.5 - 8.0, 1.5, w - 12.0,
-					(struct wlr_render_color){0.72f, 0.78f, 0.88f, 0.95f});
+					il_wlr_col(th->fg_muted));
 		}
 		pixman_region32_fini(&clip_reg);
 

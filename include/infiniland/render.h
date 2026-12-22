@@ -6,9 +6,21 @@
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
+#include "infiniland/config.h"
+
 struct il_output;
 struct il_server;
 struct wlr_output;
+
+static inline struct wlr_render_color il_wlr_col(struct il_color c)
+{
+	return (struct wlr_render_color){c.r, c.g, c.b, c.a};
+}
+
+static inline struct wlr_render_color il_wlr_col_a(struct il_color c, float a)
+{
+	return (struct wlr_render_color){c.r, c.g, c.b, c.a * a};
+}
 
 enum il_hud_action {
 	IL_HUD_NONE = 0,
