@@ -415,10 +415,25 @@ void il_overview_render(struct wlr_render_pass *pass, struct il_output *output,
 			: il_wlr_col(th->border_strong);
 		double bw = (is_hov || is_focus) ? 2.5 : 1.5;
 
-		il_render_add_shadow(pass, output->wlr_output, x, y - tb_h, w, h + tb_h, 8.0,
+		double ov_r = server->config.polish_rounded_corners
+			? fmin(8.0, fmin(w, h + tb_h) * 0.25)
+			: 0.0;
+		il_render_add_shadow(pass, output->wlr_output, x - bw, y - tb_h - bw,
+				w + bw * 2.0, h + tb_h + bw * 2.0, ov_r,
 				(is_hov || is_focus) ? 1.15f : 0.72f);
-		il_render_add_rect(pass, output->wlr_output, x, y - tb_h, w, tb_h,
-				(is_hov || is_focus) ? il_wlr_col(th->surface_active) : il_wlr_col(th->surface));
+		struct wlr_render_color tb_bg = (is_hov || is_focus)
+			? il_wlr_col(th->surface_active)
+			: il_wlr_col(th->surface);
+		if (ov_r >= 2.0) {
+			pixman_region32_t tb_clip;
+			const pixman_region32_t *prev_clip = il_render_push_clip(
+					output->wlr_output, &tb_clip, x, y - tb_h, w, tb_h);
+			il_render_add_rounded_rect(pass, output->wlr_output,
+					x, y - tb_h, w, tb_h + ov_r, ov_r, tb_bg);
+			il_render_pop_clip(&tb_clip, prev_clip);
+		} else {
+			il_render_add_rect(pass, output->wlr_output, x, y - tb_h, w, tb_h, tb_bg);
+		}
 
 		double icon_off = 0.0;
 		if (server->config.polish_titlebar_icons) {
@@ -478,7 +493,7 @@ void il_overview_render(struct wlr_render_pass *pass, struct il_output *output,
 		}
 		pixman_region32_fini(&clip_reg);
 
-		il_render_add_outline(pass, output->wlr_output,
-				x - bw, y - tb_h - bw, w + bw * 2.0, h + tb_h + bw * 2.0, bw, bcol);
+		il_render_add_rounded_outline(pass, output->wlr_output,
+				x - bw, y - tb_h - bw, w + bw * 2.0, h + tb_h + bw * 2.0, ov_r, bw, bcol);
 	}
 }

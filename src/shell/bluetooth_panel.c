@@ -495,6 +495,7 @@ void il_bluetooth_panel_render_hud_button(struct wlr_render_pass *pass,
 	double px, py, pw, ph;
 	hud_button_rect(vp_w, &px, &py, &pw, &ph);
 
+	il_render_add_shadow(pass, output->wlr_output, px, py, pw, ph, 8.0, 0.55f);
 	il_render_add_rounded_rect(pass, output->wlr_output, px, py, pw, ph, 8.0, il_wlr_col(th->surface));
 	il_render_add_rounded_outline(pass, output->wlr_output, px, py, pw, ph, 8.0, 1.2,
 			p->open ? il_wlr_col(th->accent_border) : il_wlr_col(th->border));
@@ -544,7 +545,7 @@ void il_bluetooth_panel_render_hud_button(struct wlr_render_pass *pass,
 	} else {
 		snprintf(badge, sizeof(badge), "ON");
 	}
-	il_render_add_rect(pass, output->wlr_output, vx, vy, 42.0, 20.0, vbg);
+	il_render_add_rounded_rect(pass, output->wlr_output, vx, vy, 42.0, 20.0, 5.0, vbg);
 	il_font_draw(pass, output->wlr_output, badge, vx + 10.0, vy + 5.0, 1.35, 30.0, vfg);
 }
 

@@ -99,6 +99,44 @@ struct wlr_box il_render_to_buffer_box(struct wlr_output *output,
 	return out_box;
 }
 
+static struct wlr_box buf_box_from_edges(struct wlr_output *output,
+		int x1, int y1, int x2, int y2)
+{
+	struct wlr_box box = {
+		.x = x1,
+		.y = y1,
+		.width = (x2 > x1) ? (x2 - x1) : 1,
+		.height = (y2 > y1) ? (y2 - y1) : 1,
+	};
+	int trans_w, trans_h;
+	wlr_output_transformed_resolution(output, &trans_w, &trans_h);
+	enum wl_output_transform inv = wlr_output_transform_invert(output->transform);
+	struct wlr_box out_box;
+	wlr_box_transform(&out_box, &box, inv, trans_w, trans_h);
+	return out_box;
+}
+
+static inline struct wlr_render_color premul_color(struct wlr_render_color c)
+{
+	float a = c.a;
+	if (a < 0.0f) a = 0.0f;
+	if (a > 1.0f) a = 1.0f;
+	return (struct wlr_render_color){c.r * a, c.g * a, c.b * a, a};
+}
+
+static void add_buf_rect(struct wlr_render_pass *pass, struct wlr_output *output,
+		int x1, int y1, int x2, int y2, struct wlr_render_color color)
+{
+	if (x2 <= x1 || y2 <= y1) {
+		return;
+	}
+	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+		.box = buf_box_from_edges(output, x1, y1, x2, y2),
+		.clip = g_render_clip,
+		.color = premul_color(color),
+	});
+}
+
 void il_render_add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
 		double lx, double ly, double lw, double lh,
 		struct wlr_render_color color)
@@ -109,7 +147,7 @@ void il_render_add_rect(struct wlr_render_pass *pass, struct wlr_output *output,
 	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
 		.box = il_render_to_buffer_box(output, lx, ly, lw, lh),
 		.clip = g_render_clip,
-		.color = color,
+		.color = premul_color(color),
 	});
 }
 
@@ -341,37 +379,48 @@ void il_render_add_rounded_rect(struct wlr_render_pass *pass, struct wlr_output 
 		return;
 	}
 
-	int r_px = (int)llround(r * fmax(1.0, (double)output->scale));
-	if (r_px < 2) r_px = 2;
-	if (r_px > 24) r_px = 24;
+	double scale = fmax(1.0, (double)output->scale);
+	int x1 = (int)llround(lx * scale);
+	int y1 = (int)llround(ly * scale);
+	int x2 = (int)llround((lx + lw) * scale);
+	int y2 = (int)llround((ly + lh) * scale);
+	int w_px = x2 - x1;
+	int h_px = y2 - y1;
+	if (w_px <= 0 || h_px <= 0) {
+		return;
+	}
+	int r_px = (int)llround(r * scale);
+	int max_r = (w_px < h_px ? w_px : h_px) / 2;
+	if (r_px > max_r) r_px = max_r;
+	if (r_px > 32) r_px = 32;
+	if (r_px < 2) {
+		add_buf_rect(pass, output, x1, y1, x2, y2, color);
+		return;
+	}
 	struct wlr_texture *disc = get_rrect_disc(il_out->server->renderer, r_px, 0, false, color);
 	if (!disc) {
-		il_render_add_rect(pass, output, lx, ly, lw, lh, color);
+		add_buf_rect(pass, output, x1, y1, x2, y2, color);
 		return;
 	}
 
-	/* 3 solid interior rects (no overlap with rounded corner cutouts) */
-	if (lw > r * 2.0) {
-		il_render_add_rect(pass, output, lx + r, ly, lw - r * 2.0, lh, color);
-	}
-	if (lh > r * 2.0) {
-		il_render_add_rect(pass, output, lx, ly + r, r, lh - r * 2.0, color);
-		il_render_add_rect(pass, output, lx + lw - r, ly + r, r, lh - r * 2.0, color);
-	}
+	/* 3 exact buffer-pixel interior strips (zero seam overlap or gap) */
+	add_buf_rect(pass, output, x1 + r_px, y1, x2 - r_px, y2, color);
+	add_buf_rect(pass, output, x1, y1 + r_px, x1 + r_px, y2 - r_px, color);
+	add_buf_rect(pass, output, x2 - r_px, y1 + r_px, x2, y2 - r_px, color);
 
-	/* 4 anti-aliased quarter-circle corners sampled from the cached disc */
+	/* 4 anti-aliased quarter-circle corners sampled 1:1 from the cached disc */
 	double fr = (double)r_px;
-	struct { double dx, dy, sx, sy; } q[4] = {
-		{ lx,          ly,          0.0, 0.0 },
-		{ lx + lw - r, ly,          fr,  0.0 },
-		{ lx,          ly + lh - r, 0.0, fr  },
-		{ lx + lw - r, ly + lh - r, fr,  fr  },
+	struct { int dx1, dy1, dx2, dy2; double sx, sy; } q[4] = {
+		{ x1,        y1,        x1 + r_px, y1 + r_px, 0.0, 0.0 },
+		{ x2 - r_px, y1,        x2,        y1 + r_px, fr,  0.0 },
+		{ x1,        y2 - r_px, x1 + r_px, y2,        0.0, fr  },
+		{ x2 - r_px, y2 - r_px, x2,        y2,        fr,  fr  },
 	};
 	for (int i = 0; i < 4; i++) {
 		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
 			.texture = disc,
 			.src_box = { q[i].sx, q[i].sy, fr, fr },
-			.dst_box = il_render_to_buffer_box(output, q[i].dx, q[i].dy, r, r),
+			.dst_box = buf_box_from_edges(output, q[i].dx1, q[i].dy1, q[i].dx2, q[i].dy2),
 			.clip = g_render_clip,
 			.transform = output->transform,
 			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
@@ -396,41 +445,54 @@ void il_render_add_rounded_outline(struct wlr_render_pass *pass, struct wlr_outp
 		return;
 	}
 
-	float scale = fmaxf(1.0f, output->scale);
+	double scale = fmax(1.0, (double)output->scale);
+	int x1 = (int)llround(lx * scale);
+	int y1 = (int)llround(ly * scale);
+	int x2 = (int)llround((lx + lw) * scale);
+	int y2 = (int)llround((ly + lh) * scale);
+	int w_px = x2 - x1;
+	int h_px = y2 - y1;
+	if (w_px <= 0 || h_px <= 0) {
+		return;
+	}
 	int r_px = (int)llround(r * scale);
-	if (r_px < 2) r_px = 2;
-	if (r_px > 24) r_px = 24;
+	int max_r = (w_px < h_px ? w_px : h_px) / 2;
+	if (r_px > max_r) r_px = max_r;
+	if (r_px > 32) r_px = 32;
 	int t_px = (int)llround(thickness * scale);
 	if (t_px < 1) t_px = 1;
+	if (r_px < 2) {
+		add_buf_rect(pass, output, x1, y1, x2, y1 + t_px, color);
+		add_buf_rect(pass, output, x1, y2 - t_px, x2, y2, color);
+		add_buf_rect(pass, output, x1, y1 + t_px, x1 + t_px, y2 - t_px, color);
+		add_buf_rect(pass, output, x2 - t_px, y1 + t_px, x2, y2 - t_px, color);
+		return;
+	}
 	struct wlr_texture *ring = get_rrect_disc(il_out->server->renderer, r_px, t_px, true, color);
 	if (!ring) {
 		il_render_add_outline(pass, output, lx, ly, lw, lh, thickness, color);
 		return;
 	}
 
-	/* 4 straight edges connecting the corner arc tangent points */
-	if (lw > r * 2.0) {
-		il_render_add_rect(pass, output, lx + r, ly, lw - r * 2.0, thickness, color);
-		il_render_add_rect(pass, output, lx + r, ly + lh - thickness, lw - r * 2.0, thickness, color);
-	}
-	if (lh > r * 2.0) {
-		il_render_add_rect(pass, output, lx, ly + r, thickness, lh - r * 2.0, color);
-		il_render_add_rect(pass, output, lx + lw - thickness, ly + r, thickness, lh - r * 2.0, color);
-	}
+	/* 4 straight edges aligned to exact buffer-pixel corner tangent points */
+	add_buf_rect(pass, output, x1 + r_px, y1, x2 - r_px, y1 + t_px, color);
+	add_buf_rect(pass, output, x1 + r_px, y2 - t_px, x2 - r_px, y2, color);
+	add_buf_rect(pass, output, x1, y1 + r_px, x1 + t_px, y2 - r_px, color);
+	add_buf_rect(pass, output, x2 - t_px, y1 + r_px, x2, y2 - r_px, color);
 
-	/* 4 anti-aliased quarter-circle arc corners */
+	/* 4 anti-aliased quarter-circle arc corners sampled 1:1 */
 	double fr = (double)r_px;
-	struct { double dx, dy, sx, sy; } q[4] = {
-		{ lx,          ly,          0.0, 0.0 },
-		{ lx + lw - r, ly,          fr,  0.0 },
-		{ lx,          ly + lh - r, 0.0, fr  },
-		{ lx + lw - r, ly + lh - r, fr,  fr  },
+	struct { int dx1, dy1, dx2, dy2; double sx, sy; } q[4] = {
+		{ x1,        y1,        x1 + r_px, y1 + r_px, 0.0, 0.0 },
+		{ x2 - r_px, y1,        x2,        y1 + r_px, fr,  0.0 },
+		{ x1,        y2 - r_px, x1 + r_px, y2,        0.0, fr  },
+		{ x2 - r_px, y2 - r_px, x2,        y2,        fr,  fr  },
 	};
 	for (int i = 0; i < 4; i++) {
 		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
 			.texture = ring,
 			.src_box = { q[i].sx, q[i].sy, fr, fr },
-			.dst_box = il_render_to_buffer_box(output, q[i].dx, q[i].dy, r, r),
+			.dst_box = buf_box_from_edges(output, q[i].dx1, q[i].dy1, q[i].dx2, q[i].dy2),
 			.clip = g_render_clip,
 			.transform = output->transform,
 			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
@@ -1019,21 +1081,35 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			? fmax(IL_VIEW_BTN_W * canvas->zoom, 28.0)
 			: (IL_VIEW_BTN_W * canvas->zoom);
 
+		double win_r = server->config.polish_rounded_corners
+			? fmin(10.0, fmin(sw, sh + tb_h) * 0.25)
+			: 0.0;
+
 		/* Elevation drop shadow + subtle active accent focus halo */
 		il_render_add_shadow(pass, output->wlr_output,
-				sx, sy - tb_h, sw, sh + tb_h, 0.0, is_active ? 1.05f : 0.65f);
+				sx - bw, sy - tb_h - bw, sw + 2.0 * bw, sh + tb_h + 2.0 * bw,
+				win_r, is_active ? 1.05f : 0.65f);
 		if (is_active && server->config.polish_focus_glow) {
-			il_render_add_outline(pass, output->wlr_output,
+			il_render_add_rounded_outline(pass, output->wlr_output,
 					sx - bw - 2.5, sy - tb_h - bw - 2.5,
 					sw + (bw + 2.5) * 2.0, sh + tb_h + (bw + 2.5) * 2.0,
-					2.5, il_wlr_col_a(th->accent, 0.26f));
+					win_r + 2.5, 2.5, il_wlr_col_a(th->accent, 0.26f));
 		}
 
-		/* Touch-friendly titlebar above window */
+		/* Touch-friendly titlebar above window (rounded top corners, flat bottom seam) */
 		struct wlr_render_color tb_bg = is_active
 			? il_wlr_col_a(th->surface_active, 1.0f)
 			: il_wlr_col_a(th->surface, 0.96f);
-		add_logical_rect(pass, output->wlr_output, sx, sy - tb_h, sw, tb_h, tb_bg);
+		if (win_r >= 2.0) {
+			pixman_region32_t tb_clip;
+			const pixman_region32_t *prev_clip = il_render_push_clip(
+					output->wlr_output, &tb_clip, sx, sy - tb_h, sw, tb_h);
+			il_render_add_rounded_rect(pass, output->wlr_output,
+					sx, sy - tb_h, sw, tb_h + win_r, win_r, tb_bg);
+			il_render_pop_clip(&tb_clip, prev_clip);
+		} else {
+			add_logical_rect(pass, output->wlr_output, sx, sy - tb_h, sw, tb_h, tb_bg);
+		}
 
 		double text_pad = 10.0 * canvas->zoom;
 		double reserve_btns = (sw >= btn_w * 2.5) ? (btn_w * 2.0) : btn_w;
@@ -1097,11 +1173,10 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			}
 		}
 
-		/* Subtle border enclosing titlebar + window frame */
-		add_logical_rect(pass, output->wlr_output, sx - bw, sy - tb_h - bw, sw + 2 * bw, bw, border_col);
-		add_logical_rect(pass, output->wlr_output, sx - bw, sy + sh, sw + 2 * bw, bw, border_col);
-		add_logical_rect(pass, output->wlr_output, sx - bw, sy - tb_h, bw, sh + tb_h, border_col);
-		add_logical_rect(pass, output->wlr_output, sx + sw, sy - tb_h, bw, sh + tb_h, border_col);
+		/* Border enclosing titlebar + window frame */
+		il_render_add_rounded_outline(pass, output->wlr_output,
+				sx - bw, sy - tb_h - bw, sw + 2.0 * bw, sh + tb_h + 2.0 * bw,
+				win_r, bw, border_col);
 
 		/* Clip client surface + subsurfaces to window geometry so CSD shadows don't bleed */
 		struct wlr_box clip_buf = to_buffer_box(output->wlr_output, sx, sy, sw, sh);
@@ -1163,8 +1238,8 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			};
 			for (int k = 0; k < 4; k++) {
 				double cx = corners[k][0], cy = corners[k][1];
-				add_logical_rect(pass, output->wlr_output, cx, cy, cs, cs, sq_fill);
-				il_render_add_outline(pass, output->wlr_output, cx, cy, cs, cs, 1.5, sq_edge);
+				il_render_add_rounded_rect(pass, output->wlr_output, cx, cy, cs, cs, 5.0, sq_fill);
+				il_render_add_rounded_outline(pass, output->wlr_output, cx, cy, cs, cs, 5.0, 1.5, sq_edge);
 			}
 		} else {
 			/* Subtle bottom-right corner resize grip indicator */
