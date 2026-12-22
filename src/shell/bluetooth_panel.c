@@ -494,18 +494,30 @@ void il_bluetooth_panel_render_hud_button(struct wlr_render_pass *pass,
 	double px, py, pw, ph;
 	hud_button_rect(vp_w, &px, &py, &pw, &ph);
 
+	struct il_color hbg = server->config.hud_bg_color;
+	struct il_color acc = server->config.accent_color;
+	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
+	struct wlr_render_color fg = light
+		? (struct wlr_render_color){0.14f, 0.14f, 0.16f, 0.98f}
+		: (struct wlr_render_color){0.92f, 0.95f, 1.0f, 0.96f};
+	struct wlr_render_color muted = light
+		? (struct wlr_render_color){0.36f, 0.34f, 0.30f, 0.90f}
+		: (struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.88f};
+	struct wlr_render_color border = light
+		? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.45f}
+		: (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f};
 	il_render_add_rect(pass, output->wlr_output, px, py, pw, ph,
-			(struct wlr_render_color){0.07f, 0.09f, 0.13f, 0.86f});
+			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, hbg.a});
 	il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.2,
-			p->open ? (struct wlr_render_color){0.35f, 0.72f, 0.98f, 0.95f}
-			        : (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f});
+			p->open ? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f}
+			        : border);
 
 	/* Small geometric Bluetooth icon on left */
 	struct wlr_render_color bcol = (!p->has_adapter || !p->powered)
-		? (struct wlr_render_color){0.55f, 0.62f, 0.74f, 0.75f}
+		? muted
 		: (p->connected_count > 0
-			? (struct wlr_render_color){0.38f, 0.78f, 0.98f, 0.98f}
-			: (struct wlr_render_color){0.64f, 0.74f, 0.90f, 0.90f});
+			? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.98f}
+			: fg);
 	double ix = px + 15.0, iy = py + 7.0;
 	il_render_add_rect(pass, output->wlr_output, ix + 3.0, iy, 2.2, 16.0, bcol);
 	il_render_add_rect(pass, output->wlr_output, ix + 5.0, iy + 2.0, 4.0, 2.2, bcol);
@@ -527,8 +539,7 @@ void il_bluetooth_panel_render_hud_button(struct wlr_render_pass *pass,
 	} else {
 		snprintf(lbl, sizeof(lbl), "BLUETOOTH");
 	}
-	il_font_draw(pass, output->wlr_output, lbl, px + 32.0, py + 9.0, 1.45, 118.0,
-			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 0.96f});
+	il_font_draw(pass, output->wlr_output, lbl, px + 32.0, py + 9.0, 1.45, 118.0, fg);
 
 	/* Right pill badge showing active count / state */
 	double vx = px + pw - 50.0;
@@ -536,13 +547,15 @@ void il_bluetooth_panel_render_hud_button(struct wlr_render_pass *pass,
 	struct wlr_render_color vbg = (!p->has_adapter || !p->powered)
 		? (struct wlr_render_color){0.22f, 0.16f, 0.20f, 0.90f}
 		: (p->connected_count > 0
-			? (struct wlr_render_color){0.15f, 0.34f, 0.46f, 0.94f}
-			: (struct wlr_render_color){0.15f, 0.19f, 0.27f, 0.90f});
+			? (struct wlr_render_color){acc.r * 0.45f, acc.g * 0.45f, acc.b * 0.45f, 0.94f}
+			: (light
+				? (struct wlr_render_color){fmaxf(0.0f, hbg.r - 0.08f), fmaxf(0.0f, hbg.g - 0.08f), fmaxf(0.0f, hbg.b - 0.08f), 0.90f}
+				: (struct wlr_render_color){0.15f, 0.19f, 0.27f, 0.90f}));
 	struct wlr_render_color vfg = (!p->has_adapter || !p->powered)
 		? (struct wlr_render_color){0.86f, 0.56f, 0.62f, 0.92f}
 		: (p->connected_count > 0
-			? (struct wlr_render_color){0.50f, 0.90f, 1.0f, 1.0f}
-			: (struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.88f});
+			? (struct wlr_render_color){0.98f, 0.99f, 1.0f, 1.0f}
+			: muted);
 	char badge[24];
 	if (!p->has_adapter || !p->powered) {
 		snprintf(badge, sizeof(badge), "OFF");
@@ -569,10 +582,14 @@ void il_bluetooth_panel_render(struct wlr_render_pass *pass,
 	struct wlr_box panel, list_box;
 	panel_geometry(vp_w, vp_h, &panel, &list_box);
 
+	struct il_color hbg = output->server->config.hud_bg_color;
+	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
 	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			(struct wlr_render_color){0.08f, 0.10f, 0.14f, 0.96f});
+			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, 0.96f});
 	il_render_add_outline(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			1.5, (struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
+			1.5, light
+				? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.45f}
+				: (struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
 
 	il_font_draw(pass, output->wlr_output, "BLUETOOTH",
 			panel.x + 18, panel.y + 18, 2.0, 180.0,

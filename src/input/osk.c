@@ -790,9 +790,9 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 	float bar_r = (bg.r > 0.5f) ? (bg.r - 0.05f) : (bg.r + 0.03f);
 	float bar_g = (bg.g > 0.5f) ? (bg.g - 0.05f) : (bg.g + 0.03f);
 	float bar_b = (bg.b > 0.5f) ? (bg.b - 0.05f) : (bg.b + 0.04f);
-	if (bar_r < 0.0f) bar_r = 0.0f; if (bar_r > 1.0f) bar_r = 1.0f;
-	if (bar_g < 0.0f) bar_g = 0.0f; if (bar_g > 1.0f) bar_g = 1.0f;
-	if (bar_b < 0.0f) bar_b = 0.0f; if (bar_b > 1.0f) bar_b = 1.0f;
+	bar_r = fmaxf(0.0f, fminf(1.0f, bar_r));
+	bar_g = fmaxf(0.0f, fminf(1.0f, bar_g));
+	bar_b = fmaxf(0.0f, fminf(1.0f, bar_b));
 	bool light_bg = (0.299f * bg.r + 0.587f * bg.g + 0.114f * bg.b) > 0.55f;
 	bool light_key = (0.299f * kc.r + 0.587f * kc.g + 0.114f * kc.b) > 0.55f;
 	struct wlr_render_color key_fg = light_key

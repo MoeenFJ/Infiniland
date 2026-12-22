@@ -803,12 +803,18 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	struct wlr_box mm = il_render_minimap_box(vp_w, vp_h);
 
 	/* Panel backdrop + border */
+	struct il_color hbg = server->config.hud_bg_color;
+	struct il_color acc = server->config.accent_color;
+	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
+	struct wlr_render_color mm_border = light
+		? (struct wlr_render_color){0.35f, 0.34f, 0.32f, 0.45f}
+		: (struct wlr_render_color){0.26f, 0.31f, 0.42f, 0.80f};
 	add_logical_rect(pass, output->wlr_output,
 			mm.x, mm.y, mm.width, mm.height,
-			(struct wlr_render_color){0.05f, 0.06f, 0.09f, 0.78f});
+			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, fminf(hbg.a, 0.90f)});
 	struct wlr_render_color frame_col = c->locked
 		? (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.85f}
-		: (struct wlr_render_color){0.26f, 0.31f, 0.42f, 0.80f};
+		: mm_border;
 	il_render_add_outline(pass, output->wlr_output, mm.x, mm.y, mm.width, mm.height, 1.0, frame_col);
 
 	double min_x, min_y, scale;
@@ -820,7 +826,7 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	if (ox >= mm.x + 2 && ox <= mm.x + mm.width - 4 &&
 	    oy >= mm.y + 2 && oy <= mm.y + mm.height - 8) {
 		add_logical_rect(pass, output->wlr_output, ox - 2.0, oy - 2.0, 4.0, 4.0,
-				(struct wlr_render_color){0.35f, 0.65f, 0.95f, 0.90f});
+				(struct wlr_render_color){acc.r, acc.g, acc.b, 0.90f});
 	}
 
 	/* Whiteboard ink strokes & Island markers in minimap */
@@ -866,8 +872,10 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 		double rw = fmax(4.0, ww * scale);
 		double rh = fmax(3.0, wh * scale);
 		struct wlr_render_color vcol = (focused == il_view_surface(view))
-			? (struct wlr_render_color){0.36f, 0.62f, 1.0f, 0.95f}
-			: (struct wlr_render_color){0.48f, 0.54f, 0.66f, 0.75f};
+			? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.92f}
+			: (light
+				? (struct wlr_render_color){0.42f, 0.40f, 0.36f, 0.55f}
+				: (struct wlr_render_color){0.48f, 0.54f, 0.66f, 0.75f});
 		add_logical_rect(pass, output->wlr_output, rx, ry, rw, rh, vcol);
 	}
 
@@ -878,7 +886,7 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	double vpy = (double)(mm.y + 6) + (c->cam_y - vy_h * 0.5 - min_y) * scale;
 	double vpw = fmax(6.0, vx_w * scale);
 	double vph = fmax(4.0, vy_h * scale);
-	struct wlr_render_color cam_col = {0.35f, 0.88f, 0.86f, 0.90f};
+	struct wlr_render_color cam_col = {acc.r, acc.g, acc.b, 0.92f};
 	il_render_add_outline(pass, output->wlr_output, vpx, vpy, vpw, vph, 1.5, cam_col);
 
 	/* Bottom zoom meter bar + percentage inside minimap */
@@ -888,16 +896,20 @@ static void render_minimap_hud(struct wlr_render_pass *pass,
 	if (z_norm > 1.0) z_norm = 1.0;
 	add_logical_rect(pass, output->wlr_output,
 			mm.x + 6, mm.y + mm.height - 6, mm.width - 12, 2.0,
-			(struct wlr_render_color){0.18f, 0.21f, 0.28f, 0.9f});
+			light
+				? (struct wlr_render_color){0.55f, 0.52f, 0.46f, 0.50f}
+				: (struct wlr_render_color){0.18f, 0.21f, 0.28f, 0.9f});
 	add_logical_rect(pass, output->wlr_output,
 			mm.x + 6 + z_norm * (double)(mm.width - 18), mm.y + mm.height - 7, 6.0, 4.0,
-			(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+			(struct wlr_render_color){acc.r, acc.g, acc.b, 1.0f});
 
 	char zlabel[16];
 	snprintf(zlabel, sizeof(zlabel), "%d%%", (int)llround(c->zoom * 100.0));
 	il_font_draw(pass, output->wlr_output, zlabel,
 			mm.x + 8, mm.y + 6, 1.5, 60.0,
-			(struct wlr_render_color){0.62f, 0.72f, 0.86f, 0.90f});
+			light
+				? (struct wlr_render_color){0.24f, 0.22f, 0.20f, 0.90f}
+				: (struct wlr_render_color){0.62f, 0.72f, 0.86f, 0.90f});
 }
 
 static void render_hud_buttons(struct wlr_render_pass *pass,
@@ -911,19 +923,25 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 	const bool launcher_on = output->server->launcher.open;
 	const bool ink_on = output->server->whiteboard.ink_mode;
 	const bool power_on = output->server->power_panel.open;
-	const struct wlr_render_color bg = {0.07f, 0.09f, 0.13f, 0.86f};
-	const struct wlr_render_color border = {0.28f, 0.34f, 0.45f, 0.85f};
-	const struct wlr_render_color fg = {0.82f, 0.88f, 0.96f, 0.95f};
+	struct il_color hbg = output->server->config.hud_bg_color;
+	struct il_color acc = output->server->config.accent_color;
+	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
+	const struct wlr_render_color bg = {hbg.r, hbg.g, hbg.b, hbg.a};
+	const struct wlr_render_color border = light
+		? (struct wlr_render_color){0.35f, 0.34f, 0.32f, 0.45f}
+		: (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f};
+	const struct wlr_render_color fg = hud_fg_col(output->server);
+	const struct wlr_render_color ac = {acc.r, acc.g, acc.b, 0.98f};
 
 	for (int i = 0; i < 7; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		struct wlr_render_color bc = border;
 		if (i == 0 && launcher_on) {
-			bc = (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
+			bc = ac;
 		} else if (i == 2 && c->locked) {
 			bc = (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f};
 		} else if (i == 4 && osk_on) {
-			bc = (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f};
+			bc = ac;
 		} else if (i == 5 && ink_on) {
 			bc = (struct wlr_render_color){0.96f, 0.72f, 0.24f, 0.95f};
 		} else if (i == 6 && power_on) {
@@ -945,8 +963,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 16.0, 2.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 8.0, 2.0, 16.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx + 6.0, cy - 8.0, 2.0, 16.0, fg);
-			add_logical_rect(pass, output->wlr_output, cx - 2.0, cy - 2.0, 4.0, 4.0,
-					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+			add_logical_rect(pass, output->wlr_output, cx - 2.0, cy - 2.0, 4.0, 4.0, ac);
 		} else if (i == 2) {
 			/* Lock icon: toggle canvas pan/zoom lock */
 			struct wlr_render_color lc = c->locked
@@ -964,15 +981,11 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			add_logical_rect(pass, output->wlr_output, cx + 6.0, cy - 8.0, 2.0, 14.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 12.0, 2.0, fg);
 			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 2.0, 2.0, 8.0, fg);
-			add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 11.0, 5.0, 3.0,
-					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+			add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 11.0, 5.0, 3.0, ac);
 		} else if (i == 4) {
 			/* Keyboard icon: toggle OSK */
-			struct wlr_render_color kc = osk_on
-				? (struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f}
-				: fg;
-			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy - 6.0, 20.0, 12.0,
-					(struct wlr_render_color){0.15f, 0.19f, 0.26f, 1.0f});
+			struct wlr_render_color kc = osk_on ? ac : fg;
+			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy - 6.0, 20.0, 12.0, bg);
 			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy - 6.0, 20.0, 1.5, kc);
 			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy + 4.5, 20.0, 1.5, kc);
 			add_logical_rect(pass, output->wlr_output, cx - 10.0, cy - 6.0, 1.5, 12.0, kc);
@@ -992,8 +1005,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 						cx + (double)k * 2.0 - 1.5, cy - (double)k * 2.0 - 1.5,
 						3.5, 3.5, ic);
 			}
-			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 4.0, 3.0,
-					(struct wlr_render_color){0.35f, 0.88f, 0.86f, 1.0f});
+			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 4.0, 3.0, ac);
 		} else {
 			/* Power icon: open ring + top vertical stem */
 			struct wlr_render_color pc = power_on
@@ -1032,14 +1044,17 @@ static void draw_hud_pill(struct wlr_render_pass *pass,
 {
 	struct il_output *il_out = wlr_output->data;
 	struct wlr_render_color bg = {0.06f, 0.08f, 0.12f, 0.82f};
+	bool light = false;
 	if (il_out && il_out->server) {
 		bg = cfg_col(il_out->server->config.hud_bg_color);
+		light = (0.299f * bg.r + 0.587f * bg.g + 0.114f * bg.b) > 0.55f;
 	}
+	struct wlr_render_color border = light
+		? (struct wlr_render_color){0.32f, 0.30f, 0.26f, 0.38f}
+		: (struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f};
 	add_logical_rect(pass, wlr_output, px, py, pw, ph, bg);
-	add_logical_rect(pass, wlr_output, px, py, pw, 1.0,
-			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
-	add_logical_rect(pass, wlr_output, px, py + ph - 1.0, pw, 1.0,
-			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
+	add_logical_rect(pass, wlr_output, px, py, pw, 1.0, border);
+	add_logical_rect(pass, wlr_output, px, py + ph - 1.0, pw, 1.0, border);
 }
 
 static struct wlr_render_color usage_meter_color(int pct)
@@ -1529,25 +1544,52 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
 	struct il_server *server = output->server;
-	if (!il_canvas_is_focused(&server->canvas) || server->osk.open ||
-	    server->overview.active || vp_w < 300) {
+	if (server->osk.open || server->overview.active || vp_w < 300) {
 		return;
 	}
-	bool active = (server->input.touch_mode == IL_TOUCH_GESTURE_PILL);
-	double drag_up = active ? fmax(0.0, -server->input.pill_drag_dy) : 0.0;
+	bool unfocused = il_canvas_is_unfocused(&server->canvas);
+	bool edge_drag = unfocused && (server->input.touch_mode == IL_TOUCH_BOTTOM_EDGE);
+	bool pill_drag = !unfocused && (server->input.touch_mode == IL_TOUCH_GESTURE_PILL);
+	struct wlr_render_color ac = cfg_col(server->config.accent_color);
+
+	if (edge_drag) {
+		double drag_up = fmax(0.0, -server->input.pill_drag_dy);
+		const char *lbl = NULL;
+		if (drag_up >= server->config.pill_overview_swipe) {
+			lbl = "ALL WINDOWS";
+		} else if (drag_up >= server->config.pill_unfocus_swipe) {
+			lbl = "LAUNCHER";
+		}
+		if (lbl) {
+			double tw = il_font_measure_width(lbl, 1.45);
+			double bw = tw + 24.0;
+			double bx = ((double)vp_w - bw) * 0.5;
+			double lift = fmin(drag_up * 0.32, 42.0);
+			double by = (double)vp_h - 46.0 - lift;
+			draw_hud_pill(pass, output->wlr_output, bx, by, bw, 24.0);
+			il_render_add_outline(pass, output->wlr_output, bx, by, bw, 24.0, 1.2, ac);
+			il_font_draw_bold(pass, output->wlr_output, lbl,
+					bx + 12.0, by + 6.5, 1.45, tw + 4.0, hud_fg_col(server));
+		}
+		return;
+	}
+	if (unfocused) {
+		return;
+	}
+
+	double drag_up = pill_drag ? fmax(0.0, -server->input.pill_drag_dy) : 0.0;
 	double pw = (vp_w >= 540) ? 200.0 : 120.0;
 	double px = ((double)vp_w - pw) * 0.5;
-	double lift = active ? fmin(drag_up * 0.32, 34.0) : 0.0;
+	double lift = pill_drag ? fmin(drag_up * 0.32, 34.0) : 0.0;
 	double py = (double)vp_h - 11.0 - lift;
-	struct wlr_render_color ac = cfg_col(server->config.accent_color);
 	add_logical_rect(pass, output->wlr_output, px - 1.0, py - 1.0, pw + 2.0, 6.5,
 			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.45f});
-	struct wlr_render_color col = active
+	struct wlr_render_color col = pill_drag
 		? ac
 		: (struct wlr_render_color){0.86f, 0.91f, 0.98f, 0.52f};
 	add_logical_rect(pass, output->wlr_output, px, py, pw, 4.5, col);
 
-	if (active && drag_up >= 16.0) {
+	if (pill_drag && drag_up >= 16.0) {
 		const char *lbl = NULL;
 		if (drag_up >= server->config.pill_overview_swipe) {
 			lbl = "ALL WINDOWS";
@@ -1677,19 +1719,20 @@ void il_render_output(struct il_output *output)
 	if (server->input.stylus_in_proximity) {
 		double sx = server->input.stylus_sx;
 		double sy = server->input.stylus_sy;
+		struct wlr_render_color ac = cfg_col(server->config.accent_color);
 		if (server->input.stylus_tip_down) {
-			add_logical_rect(pass, wlr_output, sx - 2.0, sy - 2.0, 4.0, 4.0,
-					(struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.90f});
+			add_logical_rect(pass, wlr_output, sx - 2.0, sy - 2.0, 4.0, 4.0, ac);
 		} else {
-			il_render_add_outline(pass, wlr_output, sx - 5.0, sy - 5.0, 10.0, 10.0, 1.5,
-					(struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.90f});
+			il_render_add_outline(pass, wlr_output, sx - 5.0, sy - 5.0, 10.0, 10.0, 1.5, ac);
 			add_logical_rect(pass, wlr_output, sx - 1.0, sy - 1.0, 2.0, 2.0,
 					(struct wlr_render_color){0.95f, 0.98f, 1.0f, 0.95f});
 		}
 	}
 
 	g_render_clip = NULL;
-	wlr_output_add_software_cursors_to_render_pass(wlr_output, pass, &frame_damage);
+	if (!server->input.stylus_in_proximity) {
+		wlr_output_add_software_cursors_to_render_pass(wlr_output, pass, &frame_damage);
+	}
 	wlr_render_pass_submit(pass);
 	il_screencast_on_output_frame(&server->screencast, output, state.buffer);
 	wlr_output_state_set_damage(&state, &output->damage_ring.current);

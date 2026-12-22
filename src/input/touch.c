@@ -878,8 +878,13 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 		input->pill_drag_dy = sy - slot->start_sy;
 		il_outputs_damage_all(server);
 		return;
-	case IL_TOUCH_IDLE:
 	case IL_TOUCH_BOTTOM_EDGE:
+		if (il_canvas_is_unfocused(&server->canvas)) {
+			input->pill_drag_dy = sy - slot->start_sy;
+			il_outputs_damage_all(server);
+		}
+		return;
+	case IL_TOUCH_IDLE:
 	default:
 		return;
 	}
@@ -996,13 +1001,19 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			int vp_w = 1280, vp_h = 800;
 			il_input_primary_viewport(server, &vp_w, &vp_h);
 			il_power_panel_handle_tap(server, vp_w, vp_h, up_sx, up_sy);
-		} else if (input->touch_mode == IL_TOUCH_BOTTOM_EDGE && slot &&
-		           (slot->start_sy - up_sy) > 42.0) {
+		} else if (input->touch_mode == IL_TOUCH_BOTTOM_EDGE && slot) {
+			double up_dist = slot->start_sy - up_sy;
+			input->pill_drag_dy = 0.0;
 			if (il_canvas_is_unfocused(&server->canvas)) {
-				il_launcher_toggle(server);
-			} else {
+				if (up_dist >= server->config.pill_overview_swipe) {
+					il_overview_open(server);
+				} else if (up_dist >= server->config.pill_unfocus_swipe) {
+					il_launcher_toggle(server);
+				}
+			} else if (up_dist > 42.0) {
 				il_osk_toggle(server);
 			}
+			il_outputs_damage_all(server);
 		} else if (input->touch_mode == IL_TOUCH_CANVAS_PAN) {
 			if (input->tap_candidate) {
 				uint32_t gap = ev->time_msec - input->last_canvas_tap_msec;

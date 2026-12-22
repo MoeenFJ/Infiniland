@@ -135,8 +135,12 @@ double il_font_measure_width(const char *text, double px_size)
 		return (double)strlen(text) * 6.0 * px_size;
 	}
 
+	int size_q = (int)llround(px_size * 4.0);
+	if (size_q < 2) size_q = 2;
+	double q_px_size = (double)size_q * 0.25;
+
 	PangoLayout *layout = pango_cairo_create_layout(g_measure_cr);
-	PangoFontDescription *desc = make_font_desc(px_size, false);
+	PangoFontDescription *desc = make_font_desc(q_px_size, false);
 	pango_layout_set_font_description(layout, desc);
 	pango_layout_set_auto_dir(layout, TRUE);
 	pango_layout_set_single_paragraph_mode(layout, TRUE);

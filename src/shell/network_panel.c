@@ -682,18 +682,30 @@ void il_network_panel_render_hud_button(struct wlr_render_pass *pass,
 	double px, py, pw, ph;
 	hud_button_rect(vp_w, &px, &py, &pw, &ph);
 
+	struct il_color hbg = server->config.hud_bg_color;
+	struct il_color acc = server->config.accent_color;
+	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
+	struct wlr_render_color fg = light
+		? (struct wlr_render_color){0.14f, 0.14f, 0.16f, 0.98f}
+		: (struct wlr_render_color){0.92f, 0.95f, 1.0f, 0.96f};
+	struct wlr_render_color muted = light
+		? (struct wlr_render_color){0.36f, 0.34f, 0.30f, 0.90f}
+		: (struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.88f};
+	struct wlr_render_color border = light
+		? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.45f}
+		: (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f};
 	il_render_add_rect(pass, output->wlr_output, px, py, pw, ph,
-			(struct wlr_render_color){0.07f, 0.09f, 0.13f, 0.86f});
+			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, hbg.a});
 	il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.2,
-			p->open ? (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f}
-			        : (struct wlr_render_color){0.28f, 0.34f, 0.45f, 0.85f});
+			p->open ? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f}
+			        : border);
 
 	/* 3 rising Wi-Fi bars on the left */
 	bool online = (p->wifi_enabled && p->active_ssid[0] != '\0');
 	struct wlr_render_color wcol = !p->wifi_enabled
 		? (struct wlr_render_color){0.88f, 0.40f, 0.44f, 0.95f}
-		: (online ? (struct wlr_render_color){0.35f, 0.88f, 0.86f, 0.95f}
-		          : (struct wlr_render_color){0.62f, 0.70f, 0.82f, 0.85f});
+		: (online ? (struct wlr_render_color){acc.r, acc.g, acc.b, 0.95f}
+		          : muted);
 	double ix = px + 11.0, base_y = py + 21.0;
 	il_render_add_rect(pass, output->wlr_output, ix, base_y - 5.0, 3.0, 5.0, wcol);
 	il_render_add_rect(pass, output->wlr_output, ix + 5.0, base_y - 9.0, 3.0, 9.0, wcol);
@@ -703,18 +715,19 @@ void il_network_panel_render_hud_button(struct wlr_render_pass *pass,
 		: (p->active_ssid[0] ? p->active_ssid : "NETWORK");
 	char short_lbl[18];
 	snprintf(short_lbl, sizeof(short_lbl), "%.14s", lbl);
-	il_font_draw(pass, output->wlr_output, short_lbl, px + 32.0, py + 9.0, 1.45, 118.0,
-			(struct wlr_render_color){0.92f, 0.95f, 1.0f, 0.96f});
+	il_font_draw(pass, output->wlr_output, short_lbl, px + 32.0, py + 9.0, 1.45, 118.0, fg);
 
 	/* Right VPN status pill */
 	double vx = px + pw - 50.0;
 	double vy = py + 5.0;
 	struct wlr_render_color vbg = p->any_vpn_active
 		? (struct wlr_render_color){0.16f, 0.44f, 0.32f, 0.92f}
-		: (struct wlr_render_color){0.15f, 0.19f, 0.27f, 0.90f};
+		: (light
+			? (struct wlr_render_color){fmaxf(0.0f, hbg.r - 0.08f), fmaxf(0.0f, hbg.g - 0.08f), fmaxf(0.0f, hbg.b - 0.08f), 0.90f}
+			: (struct wlr_render_color){0.15f, 0.19f, 0.27f, 0.90f});
 	struct wlr_render_color vfg = p->any_vpn_active
 		? (struct wlr_render_color){0.42f, 0.96f, 0.66f, 1.0f}
-		: (struct wlr_render_color){0.64f, 0.72f, 0.84f, 0.88f};
+		: muted;
 	il_render_add_rect(pass, output->wlr_output, vx, vy, 42.0, 20.0, vbg);
 	il_font_draw(pass, output->wlr_output, "VPN", vx + 8.0, vy + 5.0, 1.35, 32.0, vfg);
 }
@@ -734,14 +747,20 @@ void il_network_panel_render(struct wlr_render_pass *pass,
 	bool split = false;
 	panel_geometry(vp_w, vp_h, &panel, &split, &wifi_box, &vpn_box);
 
+	struct il_color hbg = output->server->config.hud_bg_color;
+	bool light = (0.299f * hbg.r + 0.587f * hbg.g + 0.114f * hbg.b) > 0.55f;
 	il_render_add_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			(struct wlr_render_color){0.08f, 0.10f, 0.14f, 0.96f});
+			(struct wlr_render_color){hbg.r, hbg.g, hbg.b, 0.96f});
 	il_render_add_outline(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			1.5, (struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
+			1.5, light
+				? (struct wlr_render_color){0.35f, 0.34f, 0.30f, 0.45f}
+				: (struct wlr_render_color){0.28f, 0.35f, 0.48f, 0.95f});
 
 	il_font_draw(pass, output->wlr_output, "NETWORK & VPN",
 			panel.x + 18, panel.y + 18, 2.0, 210.0,
-			(struct wlr_render_color){0.86f, 0.91f, 0.98f, 1.0f});
+			light
+				? (struct wlr_render_color){0.14f, 0.14f, 0.16f, 1.0f}
+				: (struct wlr_render_color){0.86f, 0.91f, 0.98f, 1.0f});
 
 	/* Header buttons */
 	double hy = (double)panel.y + 12.0;

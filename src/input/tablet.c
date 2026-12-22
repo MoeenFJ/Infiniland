@@ -271,7 +271,7 @@ static void route_hover_to_surface(struct il_tablet *tablet, struct il_tablet_to
 		wlr_seat_pointer_notify_motion(server->seat, time_msec, sub_x, sub_y);
 		wlr_seat_pointer_notify_frame(server->seat);
 	} else {
-		wlr_cursor_set_xcursor(input->cursor, input->cursor_mgr, "default");
+		wlr_cursor_unset_image(input->cursor);
 		wlr_seat_pointer_clear_focus(server->seat);
 	}
 }
