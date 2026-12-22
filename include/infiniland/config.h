@@ -145,6 +145,9 @@ struct il_config {
 	int caffeine_mode;         /* 0 = off, 1 = on, 2 = 30m, 3 = 1h, 4 = 2h */
 	double widget_grid_px;     /* fine snap grid size in widget edit mode (px) */
 
+	/* Experimental Tweaks */
+	bool tweak_force_fullscreen_state; /* advertise fullscreen state so apps hide internal titlebars */
+
 	/* Derived runtime palette (rebuilt by il_config_apply / il_theme_rebuild) */
 	struct il_theme theme;
 };

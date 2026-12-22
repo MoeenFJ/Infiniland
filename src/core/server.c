@@ -31,6 +31,7 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
@@ -148,6 +149,29 @@ static void on_xdg_activation_request_activate(struct wl_listener *listener, voi
 	}
 }
 
+static void on_new_idle_inhibitor(struct wl_listener *listener, void *data)
+{
+	struct il_server *server = wl_container_of(listener, server, new_idle_inhibitor);
+	struct wlr_idle_inhibitor_v1 *inhib = data;
+	if (inhib && inhib->surface && inhib->surface->mapped) {
+		il_system_notify_activity(server, false);
+	}
+}
+
+bool il_server_has_active_idle_inhibitor(const struct il_server *server)
+{
+	if (!server || !server->idle_inhibit_mgr) {
+		return false;
+	}
+	struct wlr_idle_inhibitor_v1 *inhib;
+	wl_list_for_each(inhib, &server->idle_inhibit_mgr->inhibitors, link) {
+		if (inhib->surface && inhib->surface->mapped) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool il_server_init(struct il_server *server)
 {
 	server->wl_display = wl_display_create();
@@ -227,6 +251,12 @@ bool il_server_init(struct il_server *server)
 
 	server->cursor_shape_mgr = wlr_cursor_shape_manager_v1_create(server->wl_display, 1);
 	server->tablet_mgr = wlr_tablet_v2_create(server->wl_display);
+	server->idle_inhibit_mgr = wlr_idle_inhibit_v1_create(server->wl_display);
+	if (server->idle_inhibit_mgr) {
+		server->new_idle_inhibitor.notify = on_new_idle_inhibitor;
+		wl_signal_add(&server->idle_inhibit_mgr->events.new_inhibitor,
+				&server->new_idle_inhibitor);
+	}
 
 	il_output_init(server);
 	il_xdg_shell_init(server);

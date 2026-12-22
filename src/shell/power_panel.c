@@ -4,6 +4,7 @@
 #include "infiniland/output.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/util.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -119,11 +120,8 @@ void il_power_panel_close(struct il_server *server)
 
 static void spawn_power_cmd(const char *cmd)
 {
-	pid_t pid = fork();
-	if (pid == 0) {
-		execl("/bin/sh", "/bin/sh", "-c", cmd, (void *)NULL);
-		_exit(127);
-	}
+	char *const argv[] = { "/bin/sh", "-c", (char *)cmd, NULL };
+	il_spawn_detached_argv(argv);
 }
 
 static void execute_power_action(struct il_server *server, enum il_power_action action)

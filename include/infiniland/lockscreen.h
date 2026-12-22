@@ -64,6 +64,7 @@ struct il_lockscreen {
 	/* Rate limit & status */
 	int fail_count;
 	bool must_password;
+	char username[64];
 	char status_msg[128];
 	bool status_is_err;
 

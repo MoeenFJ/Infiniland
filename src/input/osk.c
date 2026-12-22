@@ -463,7 +463,13 @@ static bool route_to_island_rename(struct il_server *server, const char *utf8,
 static void emit_utf8_text(struct il_server *server, const char *utf8,
 		uint32_t time_msec)
 {
+	(void)time_msec;
 	if (!utf8 || !utf8[0]) {
+		return;
+	}
+	if (server->lockscreen.locked) {
+		/* Never leak OSK UTF-8 input to background apps while locked */
+		il_lockscreen_handle_key(server, 0, 0, utf8, strlen(utf8));
 		return;
 	}
 	if (route_to_island_rename(server, utf8, 0)) {
@@ -476,13 +482,7 @@ static void emit_utf8_text(struct il_server *server, const char *utf8,
 	if (il_network_panel_handle_osk_key(server, utf8, 0)) {
 		return;
 	}
-	if (il_text_input_commit_string(server, utf8)) {
-		return;
-	}
-	/* Fallback for ASCII single-byte characters when client ignores text-input-v3 */
-	if (utf8[0] > 0 && utf8[1] == '\0') {
-		send_key_press(server, KEY_SPACE, false, time_msec);
-	}
+	il_text_input_commit_string(server, utf8);
 }
 
 void il_osk_builtin_toggle(struct il_server *server)
@@ -784,11 +784,12 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 	struct wlr_box kb;
 	il_osk_get_box(server, vp_w, vp_h, &kb);
 	float op = (float)cfg->osk_opacity;
+	double kr = fmin(cfg->corner_radius + 2.0, 18.0);
 
-	il_render_add_shadow(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 12.0, 0.90f);
-	il_render_add_rounded_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 12.0,
+	il_render_add_shadow(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, kr, 0.90f);
+	il_render_add_rounded_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, kr,
 			il_wlr_col(th->osk_bg));
-	il_render_add_rounded_outline(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, 12.0, 1.5,
+	il_render_add_rounded_outline(pass, output->wlr_output, kb.x, kb.y, kb.width, kb.height, kr, 1.5,
 			il_wlr_col_a(th->accent_border, 0.72f * op));
 
 	/* Top handle bar (rounded top corners, flat bottom seam) */
@@ -796,7 +797,7 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 		pixman_region32_t bar_clip;
 		const pixman_region32_t *prev = il_render_push_clip(output->wlr_output, &bar_clip,
 				kb.x, kb.y, kb.width, OSK_BAR_H);
-		il_render_add_rounded_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, OSK_BAR_H + 12.0, 12.0,
+		il_render_add_rounded_rect(pass, output->wlr_output, kb.x, kb.y, kb.width, OSK_BAR_H + kr, kr,
 				il_wlr_col(th->osk_bar));
 		il_render_pop_clip(&bar_clip, prev);
 	} else {

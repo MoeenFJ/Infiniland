@@ -57,3 +57,8 @@
   - Support solid/gradient themes and image wallpapers (`PNG`/`JPG`/`WebP`) with viewport-fixed, subtle parallax (`0.2x`–`0.4x`), and tiled world-space paper/blueprint modes, plus optional Unfocused/Overview dimming
 - [ ] **Audio Mixer (PipeWire Native)**
   - Leverage already-linked `libpipewire-0.3` for per-app playback stream sliders, input/output device switching, mute toggles, and optional level meters in both a quick HUD drawer and a Settings app tab
+- [ ] **Widget Popover Anchoring Option**
+  - Optionally anchor compact panels (`wifi`, `bluetooth`, `power_panel`) near their triggering widget when moved away from the default corner (currently centered modal overlays)
+- [ ] **0.2.x Further Module Decomposition**
+  - Complete splitting `render.c` (primitives/HUD/scene), `widgets.c` (`media_widget.c`), `launcher.c` (`launcher_index.c`), `lockscreen.c` (`lock_crypto.c`/`lock_pam.c`), `input.c` (`keyboard.c`/`pointer.c`), and `view.c` (`view_geometry.c`)
+  - Migrate remaining 12 built-in HUD widgets to full `il_widget_desc` callbacks (`measure`, `render`, `on_tap`) and remove `g_active_hud_server`

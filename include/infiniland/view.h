@@ -60,6 +60,7 @@ struct il_view {
 
 	/* Saved pre-maximize world geometry */
 	bool maximized;
+	bool client_fullscreen;
 	double saved_wx, saved_wy;
 	int saved_w, saved_h;
 

@@ -629,6 +629,12 @@ static void on_xs_request_resize(struct wl_listener *listener, void *data)
 	input->grabbed_view = view;
 	input->cursor_mode = IL_CURSOR_RESIZE_VIEW;
 	input->resize_edges = ev->edges;
+	input->resize_corner = IL_CHROME_NONE;
+	input->grab_aspect = 0.0;
+	view->pin_right = (ev->edges & WLR_EDGE_LEFT) != 0;
+	view->pin_bottom = (ev->edges & WLR_EDGE_TOP) != 0;
+	view->pinned_right_wx = view->wx + (double)view->width;
+	view->pinned_bottom_wy = view->wy + (double)view->height;
 	input->grab_wx = cur_wx;
 	input->grab_wy = cur_wy;
 	input->grab_geobox.x = (int)llround(view->wx);

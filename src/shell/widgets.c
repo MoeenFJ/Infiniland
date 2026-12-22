@@ -89,6 +89,31 @@ static double api_measure_text(const char *text, double size)
 	return il_font_measure_width(text, size);
 }
 
+static double api_measure_text_bold(const char *text, double size)
+{
+	return il_font_measure_width_bold(text, size);
+}
+
+static double api_line_height(double size)
+{
+	return il_font_line_height(size);
+}
+
+static void api_draw_texture(struct wlr_render_pass *pass, struct il_output *out,
+		struct wlr_texture *tex, double x, double y, double w, double h, float alpha)
+{
+	if (!tex) return;
+	wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+		.texture = tex,
+		.src_box = { 0, 0, tex->width, tex->height },
+		.dst_box = il_render_to_buffer_box(out->wlr_output, x, y, w, h),
+		.clip = il_render_current_clip(),
+		.transform = out->wlr_output->transform,
+		.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+		.alpha = (alpha < 0.999f) ? &alpha : NULL,
+	});
+}
+
 static const struct il_widget_api g_widget_api = {
 	.draw_rect = api_draw_rect,
 	.draw_rounded_rect = api_draw_rounded_rect,
@@ -98,6 +123,9 @@ static const struct il_widget_api g_widget_api = {
 	.draw_text = api_draw_text,
 	.draw_text_bold = api_draw_text_bold,
 	.measure_text = api_measure_text,
+	.measure_text_bold = api_measure_text_bold,
+	.line_height = api_line_height,
+	.draw_texture = api_draw_texture,
 };
 
 /* ---- MPRIS2 Media Control Built-in Widget (async worker thread) ---- */
@@ -862,14 +890,7 @@ static void widget_media_render(struct il_widget_ctx *ctx, struct wlr_render_pas
 	a->draw_rounded_rect(pass, out, x, y, w, h, cr, th->surface);
 
 	if (m->art_tex) {
-		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
-			.texture = m->art_tex,
-			.src_box = { 0, 0, m->art_tex->width, m->art_tex->height },
-			.dst_box = il_render_to_buffer_box(out->wlr_output, x, y, w, h),
-			.clip = il_render_current_clip(),
-			.transform = out->wlr_output->transform,
-			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
-		});
+		a->draw_texture(pass, out, m->art_tex, x, y, w, h, 1.0f);
 	} else {
 		double mw = a->measure_text("♪", 4.8);
 		a->draw_text_bold(pass, out, "♪",
@@ -1040,7 +1061,7 @@ bool il_widgets_save_config(const struct il_widgets *ws)
 		const struct il_widget_slot *s = &ws->slots[i];
 		if (!s->desc) continue;
 		if (s->has_custom_pos) {
-			fprintf(fp, "widget.%s=%d,%.0f,%.0f\n",
+			fprintf(fp, "widget.%s=%d,%.1f,%.1f\n",
 					s->desc->id, s->enabled ? 1 : 0, s->x, s->y);
 		} else {
 			fprintf(fp, "widget.%s=%d,default,default\n",
@@ -1051,7 +1072,11 @@ bool il_widgets_save_config(const struct il_widgets *ws)
 		unlink(tmp);
 		return false;
 	}
-	return rename(tmp, ws->conf_path) == 0;
+	if (rename(tmp, ws->conf_path) != 0) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
 }
 
 void il_widgets_reset_layout(struct il_widgets *ws)
@@ -1084,7 +1109,7 @@ static void load_external_plugins(struct il_widgets *ws, const char *cfg_dir)
 		if (n < 4 || strcmp(ent->d_name + n - 3, ".so") != 0) {
 			continue;
 		}
-		char full[640];
+		char full[820];
 		snprintf(full, sizeof(full), "%s/%.240s", pdir, ent->d_name);
 		void *dl = dlopen(full, RTLD_LAZY);
 		if (!dl) {
@@ -1221,15 +1246,13 @@ void il_widgets_fini(struct il_widgets *ws)
 		ws->media.mu_inited = false;
 	}
 	media_free_art_tex(&ws->media);
+	/* Keep plugin .so mapped at exit so any stray callbacks/threads cannot crash */
 	for (size_t i = 0; i < ws->count; i++) {
 		struct il_widget_slot *s = &ws->slots[i];
 		if (s->desc && s->desc->fini) {
 			s->desc->fini(s->user_data);
 		}
-		if (s->dl_handle) {
-			dlclose(s->dl_handle);
-			s->dl_handle = NULL;
-		}
+		s->dl_handle = NULL;
 	}
 }
 
@@ -1476,7 +1499,7 @@ void il_widgets_render_edit_overlay(struct wlr_render_pass *pass, struct il_outp
 	struct wlr_output *wo = output->wlr_output;
 
 	/* Fine snap grid across entire viewport */
-	double g = fmax(8.0, server->config.widget_grid_px);
+	double g = fmax(4.0, server->config.widget_grid_px);
 	struct wlr_render_color gcol = il_wlr_col_a(th->accent, 0.22f);
 	for (double x = g; x < (double)vp_w; x += g) {
 		il_render_add_rect(pass, wo, x, 0.0, 1.0, (double)vp_h, gcol);

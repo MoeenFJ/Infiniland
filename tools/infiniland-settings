@@ -84,6 +84,8 @@ DEFAULTS = {
     "lock_method": 0,
     "caffeine_mode": 0,
     "widget_grid_px": 16.0,
+    # Experimental Tweaks
+    "tweak_force_fullscreen_state": False,
 }
 
 THEMES = [
@@ -236,6 +238,7 @@ BOOL_KEYS = {
     "launcher_auto_osk",
     "launcher_show_pinned",
     "lock_on_suspend",
+    "tweak_force_fullscreen_state",
 }
 
 INT_KEYS = {
@@ -418,7 +421,12 @@ def save_config(cfg):
         f"lock_on_suspend={b('lock_on_suspend')}",
         f"lock_method={int(cfg['lock_method'])}",
         f"caffeine_mode={int(cfg['caffeine_mode'])}",
+        "",
+        "[widgets]",
         f"widget_grid_px={cfg['widget_grid_px']:.0f}",
+        "",
+        "[tweaks]",
+        f"tweak_force_fullscreen_state={b('tweak_force_fullscreen_state')}",
         "",
     ]
     with open(tmp, "w", encoding="utf-8") as fp:
@@ -457,6 +465,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._build_launcher_page()
         self._build_widgets_page()
         self._build_security_page()
+        self._build_tweaks_page()
 
     def _schedule_save(self):
         if self._updating:
@@ -669,7 +678,14 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._add_spin(border_grp, "border_idle_w", "Inactive border width (px)", None, 0.0, 4.0, 0.5, digits=1)
         self._add_spin(border_grp, "corner_radius", "Corner radius (px)", "Unified rounding for windows, panels, dock, and HUD pills", 0.0, 20.0, 1.0, digits=1)
         self._add_spin(border_grp, "resize_handle_size", "Resize handle size (px)", "Corner resize bracket length in unfocused and focused modes", 12, 40, 2)
-        self._add_spin(border_grp, "output_scale", "Display DPI scale", "0.00 = Auto (1.5× on HiDPI tablets); or set 1.00–2.50 live", 0.0, 2.5, 0.25, digits=2)
+        scale_row = self._add_spin(border_grp, "output_scale", "Display DPI scale", "0.00 = Auto (1.5× on HiDPI tablets); or 1.00–2.50 live", 0.0, 2.5, 0.25, digits=2)
+        def _snap_scale(r, _pspec):
+            v = r.get_value()
+            if 0.01 < v < 1.0:
+                snapped = 0.0 if v < 0.5 else 1.0
+                if abs(v - snapped) > 0.001:
+                    r.set_value(snapped)
+        scale_row.connect("notify::value", _snap_scale)
 
         polish_grp = Adw.PreferencesGroup(
             title="Visual Polish",
@@ -926,6 +942,20 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._add_color(size_grp, "osk_bg_color", "Keyboard background")
         self._add_color(size_grp, "osk_key_color", "Keycap color")
 
+        reset_pos_row = Adw.ActionRow(
+            title="Reset floating position",
+            subtitle="Re-center the keyboard next time it opens",
+        )
+        reset_pos_btn = Gtk.Button(label="Reset Position", valign=Gtk.Align.CENTER)
+        def on_reset_osk_pos(_b):
+            self.cfg["osk_x"] = -1.0
+            self.cfg["osk_y"] = -1.0
+            self._flush_save()
+            self.add_toast(Adw.Toast(title="Floating OSK position reset"))
+        reset_pos_btn.connect("clicked", on_reset_osk_pos)
+        reset_pos_row.add_suffix(reset_pos_btn)
+        size_grp.add(reset_pos_row)
+
     def _build_launcher_page(self):
         page = Adw.PreferencesPage(
             title="Launcher", icon_name="view-app-grid-symbolic"
@@ -1020,7 +1050,7 @@ class SettingsWindow(Adw.PreferencesWindow):
             "minimap": "Minimap",
             "toolbar": "Utility Toolbar",
             "dock": "Pinned Apps Dock",
-            "media": "Media Controls (MPRIS)",
+            "media": "Media Controls",
         }
 
         cfg_dir, _ = config_paths()
@@ -1178,6 +1208,24 @@ class SettingsWindow(Adw.PreferencesWindow):
             "Lock immediately using the active method",
             "Lock Now",
             "lock",
+        )
+
+    def _build_tweaks_page(self):
+        page = Adw.PreferencesPage(
+            title="Tweaks", icon_name="applications-engineering-symbolic"
+        )
+        self.add(page)
+
+        exp_grp = Adw.PreferencesGroup(
+            title="Experimental Tweaks",
+            description="Opt-in behaviors that may have quirks with specific apps.",
+        )
+        page.add(exp_grp)
+        self._add_switch(
+            exp_grp,
+            "tweak_force_fullscreen_state",
+            "Force fullscreen state on apps",
+            "Makes apps like Firefox think they are fullscreen so they hide their internal titlebar inside the window",
         )
 
 

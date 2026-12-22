@@ -456,7 +456,7 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 		if (hypot(sx - tool->start_sx, sy - tool->start_sy) > 10.0) {
 			tool->tap_candidate = false;
 		}
-		il_network_panel_scroll(server, vp_w, vp_h, sx, sy - tool->prev_sy);
+		il_network_panel_scroll(server, vp_w, vp_h, sx, sy, sy - tool->prev_sy);
 		full_damage = true;
 		break;
 	case IL_STYLUS_BT_SCROLL:
@@ -622,6 +622,27 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
+	/* Modal overlays capture stylus taps strictly before HUD/dock/widgets behind the scrim */
+	if (server->network_panel.open) {
+		tool->mode = IL_STYLUS_NET_SCROLL;
+		tool->tap_candidate = true;
+		return;
+	}
+	if (server->bluetooth_panel.open) {
+		tool->mode = IL_STYLUS_BT_SCROLL;
+		tool->tap_candidate = true;
+		return;
+	}
+	if (server->launcher.open) {
+		tool->mode = IL_STYLUS_LAUNCHER_SCROLL;
+		tool->tap_candidate = true;
+		return;
+	}
+	if (server->power_panel.open) {
+		il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy);
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
 	if (il_server_hud_visible(server) &&
 	    il_input_trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
 		tool->mode = IL_STYLUS_UI_SWALLOW;
@@ -674,26 +695,6 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		il_power_panel_close(server);
 		il_network_panel_close(server);
 		il_bluetooth_panel_toggle(server);
-		tool->mode = IL_STYLUS_UI_SWALLOW;
-		return;
-	}
-	if (server->network_panel.open) {
-		tool->mode = IL_STYLUS_NET_SCROLL;
-		tool->tap_candidate = true;
-		return;
-	}
-	if (server->bluetooth_panel.open) {
-		tool->mode = IL_STYLUS_BT_SCROLL;
-		tool->tap_candidate = true;
-		return;
-	}
-	if (server->launcher.open) {
-		tool->mode = IL_STYLUS_LAUNCHER_SCROLL;
-		tool->tap_candidate = true;
-		return;
-	}
-	if (server->power_panel.open) {
-		il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy);
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}

@@ -4,8 +4,10 @@
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
 #include "infiniland/server.h"
+#include "infiniland/util.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -338,7 +340,7 @@ static void acquire_idle_inhibit(struct il_system *sys)
 	if (r >= 0) {
 		int fd = -1;
 		if (sd_bus_message_read(reply, "h", &fd) >= 0 && fd >= 0) {
-			sys->idle_inhibit_fd = dup(fd);
+			sys->idle_inhibit_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
 		}
 	}
 	sd_bus_error_free(&err);
@@ -381,7 +383,7 @@ void il_system_set_caffeine(struct il_server *server, int mode)
 
 void il_system_cycle_caffeine(struct il_server *server)
 {
-	int next = (server->system.caffeine_mode + 1) % 4; /* Off -> On -> 30m -> 1h -> Off */
+	int next = (server->system.caffeine_mode + 1) % 5; /* Off -> On -> 30m -> 1h -> 2h -> Off */
 	il_system_set_caffeine(server, next);
 	il_system_show_osd(server, 3);
 }
@@ -422,9 +424,21 @@ static void tick_idle_power(struct il_system *sys)
 	if (sys->caffeine_mode >= 2 && now >= sys->caffeine_until_ms) {
 		il_system_set_caffeine(server, 0);
 	}
-	if (il_system_caffeine_active(sys)) {
+	bool client_inhibit = il_server_has_active_idle_inhibitor(server);
+	bool want_inhibit = il_system_caffeine_active(sys) || client_inhibit;
+	if (want_inhibit) {
+		acquire_idle_inhibit(sys);
+		if (sys->screen_dimmed) {
+			sys->screen_dimmed = false;
+			if (sys->saved_brightness_pct > 0) {
+				il_system_set_brightness(server, sys->saved_brightness_pct);
+				sys->saved_brightness_pct = 0;
+			}
+		}
+		sys->last_activity_ms = now;
 		return;
 	}
+	release_idle_inhibit(sys);
 
 	int scr_to = server->config.screen_timeout_sec;
 	if (scr_to <= 0) {
@@ -560,7 +574,7 @@ static void acquire_power_key_inhibit(struct il_system *sys)
 	if (r >= 0) {
 		int fd = -1;
 		if (sd_bus_message_read(reply, "h", &fd) >= 0 && fd >= 0) {
-			sys->power_inhibit_fd = dup(fd);
+			sys->power_inhibit_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
 			wlr_log(WLR_INFO, "Acquired logind handle-power-key inhibitor");
 		}
 	} else {
@@ -593,7 +607,12 @@ void il_system_init(struct il_server *server)
 	snprintf(sys->session_path, sizeof(sys->session_path),
 			"/org/freedesktop/login1/session/auto");
 	if (sd_bus_open_system(&sys->bus) >= 0 && sys->bus) {
+		/* Cap synchronous logind calls so a stalled daemon cannot freeze the compositor */
+		sd_bus_set_method_call_timeout(sys->bus, 500000ULL);
 		acquire_power_key_inhibit(sys);
+		if (sys->caffeine_mode > 0) {
+			il_system_set_caffeine(server, sys->caffeine_mode);
+		}
 
 		sd_bus_error serr = SD_BUS_ERROR_NULL;
 		sd_bus_message *sreply = NULL;
@@ -725,18 +744,8 @@ void il_system_wake(struct il_server *server)
 
 static void spawn_audio_cmd(const char *arg1, const char *arg2, const char *arg3)
 {
-	pid_t pid = fork();
-	if (pid == 0) {
-		pid_t grand = fork();
-		if (grand == 0) {
-			execlp("wpctl", "wpctl", arg1, arg2, arg3, (char *)NULL);
-			_exit(127);
-		}
-		_exit(0);
-	}
-	if (pid > 0) {
-		waitpid(pid, NULL, 0);
-	}
+	char *const argv[] = { "wpctl", (char *)arg1, (char *)arg2, (char *)arg3, NULL };
+	il_spawn_detached_argv(argv);
 }
 
 void il_system_set_brightness(struct il_server *server, int percent)

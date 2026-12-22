@@ -31,6 +31,7 @@ void il_font_draw_bold(struct wlr_render_pass *pass, struct wlr_output *output,
 		double max_width, struct wlr_render_color color);
 
 double il_font_measure_width(const char *text, double px_size);
+double il_font_measure_width_bold(const char *text, double px_size);
 double il_font_line_height(double px_size);
 
 #endif

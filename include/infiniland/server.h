@@ -30,6 +30,7 @@ struct wlr_renderer;
 struct wlr_seat;
 struct wlr_cursor_shape_manager_v1;
 struct wlr_fractional_scale_manager_v1;
+struct wlr_idle_inhibit_manager_v1;
 struct wlr_input_method_manager_v2;
 struct wlr_tablet_manager_v2;
 struct wlr_text_input_manager_v3;
@@ -83,6 +84,8 @@ struct il_server {
 
 	struct wlr_fractional_scale_manager_v1 *fractional_scale_mgr;
 	struct wlr_tablet_manager_v2 *tablet_mgr;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit_mgr;
+	struct wl_listener new_idle_inhibitor;
 
 	struct wlr_seat *seat;
 	struct wl_list views; /* il_view.link, front = topmost */
@@ -118,6 +121,7 @@ struct il_server {
 bool il_server_init(struct il_server *server);
 void il_server_run(struct il_server *server, const char *startup_cmd);
 void il_server_fini(struct il_server *server);
+bool il_server_has_active_idle_inhibitor(const struct il_server *server);
 
 static inline bool il_server_hud_visible(const struct il_server *server)
 {

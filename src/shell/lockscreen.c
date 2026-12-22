@@ -192,7 +192,7 @@ static bool consttime_eq(const char *a, const char *b)
 static void random_salt(char out_hex[33])
 {
 	uint8_t raw[16] = {0};
-	int fd = open("/dev/urandom", O_RDONLY);
+	int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
 	if (fd >= 0) {
 		ssize_t got = read(fd, raw, sizeof(raw));
 		(void)got;
@@ -251,7 +251,7 @@ void il_lockscreen_reload_secrets(struct il_lockscreen *ls)
 	if (!secrets_path(path, sizeof(path))) {
 		return;
 	}
-	FILE *fp = fopen(path, "r");
+	FILE *fp = fopen(path, "re");
 	if (!fp) {
 		return;
 	}
@@ -290,7 +290,7 @@ static void save_secrets(const struct il_lockscreen *ls)
 	if (!secrets_path(path, sizeof(path))) {
 		return;
 	}
-	char dir[560];
+	char dir[600];
 	snprintf(dir, sizeof(dir), "%s", path);
 	char *slash = strrchr(dir, '/');
 	if (slash) {
@@ -299,13 +299,14 @@ static void save_secrets(const struct il_lockscreen *ls)
 	}
 	char tmp[620];
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 	if (fd < 0) {
 		return;
 	}
 	FILE *fp = fdopen(fd, "w");
 	if (!fp) {
 		close(fd);
+		unlink(tmp);
 		return;
 	}
 	if (ls->has_swipe) {
@@ -316,9 +317,14 @@ static void save_secrets(const struct il_lockscreen *ls)
 		fprintf(fp, "knock_len=%d\nknock_salt=%s\nknock_hash=%s\n",
 				ls->knock_target_len, ls->knock_salt, ls->knock_hash);
 	}
-	fclose(fp);
+	if (fclose(fp) != 0) {
+		unlink(tmp);
+		return;
+	}
 	chmod(tmp, 0600);
-	rename(tmp, path);
+	if (rename(tmp, path) != 0) {
+		unlink(tmp);
+	}
 }
 
 void il_lockscreen_clear_secrets(struct il_lockscreen *ls, int kind)
@@ -397,7 +403,11 @@ static void *pam_worker_thread(void *arg)
 	struct pam_job *job = arg;
 	uint8_t result = 0; /* 0 = fail, 1 = ok, 2 = pam unavailable */
 
-	void *lib = dlopen("libpam.so.0", RTLD_LAZY);
+	static void *pam_lib = NULL;
+	if (!pam_lib) {
+		pam_lib = dlopen("libpam.so.0", RTLD_LAZY);
+	}
+	void *lib = pam_lib;
 	if (!lib) {
 		result = 2;
 		goto done;
@@ -406,15 +416,12 @@ static void *pam_worker_thread(void *arg)
 	fn_pam_authenticate p_auth = (fn_pam_authenticate)dlsym(lib, "pam_authenticate");
 	fn_pam_end p_end = (fn_pam_end)dlsym(lib, "pam_end");
 	if (!p_start || !p_auth || !p_end) {
-		dlclose(lib);
 		result = 2;
 		goto done;
 	}
 
-	struct passwd *pw = getpwuid(getuid());
-	const char *user = (pw && pw->pw_name) ? pw->pw_name : getenv("USER");
+	const char *user = getenv("USER");
 	if (!user || !user[0]) {
-		dlclose(lib);
 		result = 2;
 		goto done;
 	}
@@ -437,7 +444,6 @@ static void *pam_worker_thread(void *arg)
 	} else {
 		result = 2;
 	}
-	dlclose(lib);
 
 done:
 	secure_wipe(job->password, sizeof(job->password));
@@ -583,6 +589,9 @@ void il_lockscreen_init(struct il_lockscreen *ls, struct il_server *server)
 	}
 	ls->clear_timer = wl_event_loop_add_timer(server->wl_event_loop, on_clear_timer, ls);
 	ls->flash_timer = wl_event_loop_add_timer(server->wl_event_loop, on_flash_timer, ls);
+	struct passwd *pw = getpwuid(getuid());
+	snprintf(ls->username, sizeof(ls->username), "%s",
+			(pw && pw->pw_name) ? pw->pw_name : (getenv("USER") ? getenv("USER") : "User"));
 	il_lockscreen_reload_secrets(ls);
 }
 
@@ -633,6 +642,18 @@ void il_lockscreen_lock(struct il_server *server)
 	il_network_panel_close(server);
 	il_bluetooth_panel_close(server);
 	il_osk_builtin_close(server);
+	if (server->widgets.edit_mode) {
+		il_widgets_set_edit_mode(server, false);
+	}
+	if (server->input.hw_key_repeat_timer) {
+		wl_event_source_timer_update(server->input.hw_key_repeat_timer, 0);
+	}
+	server->input.cursor_mode = IL_CURSOR_PASSTHROUGH;
+	server->input.grabbed_view = NULL;
+	server->input.touch_mode = IL_TOUCH_IDLE;
+	server->input.touch_grabbed_view = NULL;
+	server->input.active_slider = IL_CTRL_NONE;
+	server->input.edge_pan_mask = 0;
 	if (server->seat) {
 		wlr_seat_pointer_clear_focus(server->seat);
 		wlr_seat_keyboard_clear_focus(server->seat);
@@ -845,11 +866,14 @@ bool il_lockscreen_handle_key(struct il_server *server, uint32_t linux_keycode,
 	if (!ls->locked) {
 		return false;
 	}
+	if (ls->enrolling) {
+		/* Ignore stray keystrokes while enrolling a touch unlock code */
+		return true;
+	}
 	if (!ls->curtain_open) {
 		ls->curtain_open = true;
 	}
 	ls->view = IL_LOCK_VIEW_PASSWORD;
-	ls->enrolling = false;
 
 	if (linux_keycode == KEY_ESC || keysym == XKB_KEY_Escape) {
 		secure_wipe(ls->pass_buf, sizeof(ls->pass_buf));
@@ -1202,8 +1226,7 @@ void il_lockscreen_render(struct wlr_render_pass *pass, struct il_output *output
 		il_render_add_rounded_outline(pass, wo, cx, cy, cw, ch, cr, 1.5,
 				il_wlr_col(th->border_strong));
 
-		struct passwd *pw = getpwuid(getuid());
-		const char *user = (pw && pw->pw_name) ? pw->pw_name : "User";
+		const char *user = ls->username[0] ? ls->username : "User";
 		draw_centered_text(pass, wo, user, cy + 24.0, 2.2, cw - 40.0,
 				true, il_wlr_col(th->fg));
 		draw_centered_text(pass, wo, "Enter Linux password", cy + 56.0, 1.4, cw - 40.0,

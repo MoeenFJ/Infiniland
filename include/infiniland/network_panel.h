@@ -74,7 +74,7 @@ void il_network_panel_close(struct il_server *server);
 void il_network_panel_refresh(struct il_server *server, bool rescan);
 
 void il_network_panel_scroll(struct il_server *server, int vp_w, int vp_h,
-		double sx, double dy);
+		double sx, double sy, double dy);
 
 bool il_network_panel_button_hit_test(struct il_server *server, int vp_w,
 		double sx, double sy);

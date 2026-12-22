@@ -125,7 +125,7 @@ static PangoFontDescription *make_font_desc(double px_size, bool bold)
 	return desc;
 }
 
-double il_font_measure_width(const char *text, double px_size)
+static double measure_width_impl(const char *text, double px_size, bool bold)
 {
 	if (!text || text[0] == '\0' || px_size <= 0.2) {
 		return 0.0;
@@ -140,7 +140,7 @@ double il_font_measure_width(const char *text, double px_size)
 	double q_px_size = (double)size_q * 0.25;
 
 	PangoLayout *layout = pango_cairo_create_layout(g_measure_cr);
-	PangoFontDescription *desc = make_font_desc(q_px_size, false);
+	PangoFontDescription *desc = make_font_desc(q_px_size, bold);
 	pango_layout_set_font_description(layout, desc);
 	pango_layout_set_auto_dir(layout, TRUE);
 	pango_layout_set_single_paragraph_mode(layout, TRUE);
@@ -151,6 +151,16 @@ double il_font_measure_width(const char *text, double px_size)
 	pango_font_description_free(desc);
 	g_object_unref(layout);
 	return (double)w;
+}
+
+double il_font_measure_width(const char *text, double px_size)
+{
+	return measure_width_impl(text, px_size, false);
+}
+
+double il_font_measure_width_bold(const char *text, double px_size)
+{
+	return measure_width_impl(text, px_size, true);
 }
 
 double il_font_line_height(double px_size)

@@ -1,7 +1,7 @@
 project(
   'infiniland',
   'c',
-  version: '0.1.0',
+  version: '0.2.0',
   license: 'MIT',
   default_options: [
     'c_std=c11',
@@ -26,7 +26,6 @@ wayland_server_dep = dependency('wayland-server')
 wayland_protos_dep = dependency('wayland-protocols')
 xkbcommon_dep = dependency('xkbcommon')
 pixman_dep = dependency('pixman-1')
-libinput_dep = dependency('libinput')
 libdrm_dep = dependency('libdrm')
 systemd_dep = dependency('libsystemd')
 pipewire_dep = dependency('libpipewire-0.3')
@@ -36,6 +35,8 @@ glib_dep = dependency('glib-2.0')
 gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0')
 rsvg_dep = dependency('librsvg-2.0')
 xcb_dep = dependency('xcb')
+threads_dep = dependency('threads')
+dl_dep = cc.find_library('dl', required: false)
 math_dep = cc.find_library('m', required: false)
 
 wayland_scanner = find_program('wayland-scanner')
@@ -66,6 +67,7 @@ sources = files(
   'src/core/screencast.c',
   'src/core/system.c',
   'src/core/persistence.c',
+  'src/core/util.c',
   'src/canvas/canvas.c',
   'src/canvas/notes.c',
   'src/shell/view.c',
@@ -98,7 +100,6 @@ executable(
     wayland_server_dep,
     xkbcommon_dep,
     pixman_dep,
-    libinput_dep,
     libdrm_dep,
     systemd_dep,
     pipewire_dep,
@@ -108,6 +109,8 @@ executable(
     gdk_pixbuf_dep,
     rsvg_dep,
     xcb_dep,
+    threads_dep,
+    dl_dep,
     math_dep,
   ],
   install: true,
@@ -121,4 +124,12 @@ if not meson.is_cross_build()
     dependencies: [math_dep],
   )
   test('canvas math and transforms', test_canvas)
+
+  test_util = executable(
+    'test_util',
+    files('tests/test_util.c', 'src/core/util.c'),
+    include_directories: inc,
+    dependencies: [math_dep],
+  )
+  test('shared util helpers', test_util)
 endif

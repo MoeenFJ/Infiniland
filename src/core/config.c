@@ -5,6 +5,8 @@
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
+#include "infiniland/util.h"
+#include "infiniland/view.h"
 #include "infiniland/widgets.h"
 
 #include <ctype.h>
@@ -19,20 +21,17 @@
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 
 static double clampd(double v, double lo, double hi)
 {
-	if (v < lo) return lo;
-	if (v > hi) return hi;
-	return v;
+	return il_clampd(v, lo, hi);
 }
 
 static int clampi(int v, int lo, int hi)
 {
-	if (v < lo) return lo;
-	if (v > hi) return hi;
-	return v;
+	return il_clampi(v, lo, hi);
 }
 
 static bool parse_hex_color(const char *s, struct il_color *out)
@@ -308,6 +307,7 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->lock_method = 0;           /* swipe sequence */
 	cfg->caffeine_mode = 0;         /* off */
 	cfg->widget_grid_px = 16.0;     /* fine grid snap */
+	cfg->tweak_force_fullscreen_state = false;
 	il_theme_rebuild(cfg);
 }
 
@@ -343,6 +343,18 @@ void il_config_apply(struct il_config *cfg)
 				wlr_output_state_set_scale(&st, target);
 				wlr_output_commit_state(out->wlr_output, &st);
 				wlr_output_state_finish(&st);
+			}
+		}
+		/* Live-apply experimental force-fullscreen state tweak */
+		struct il_view *v;
+		wl_list_for_each(v, &cfg->server->views, link) {
+			if (v->type == IL_VIEW_XDG && v->xdg_toplevel &&
+			    v->xdg_toplevel->base && v->xdg_toplevel->base->initialized &&
+			    v->xdg_toplevel->parent == NULL) {
+				bool want_fs = v->client_fullscreen || cfg->tweak_force_fullscreen_state;
+				if (v->xdg_toplevel->current.fullscreen != want_fs) {
+					wlr_xdg_toplevel_set_fullscreen(v->xdg_toplevel, want_fs);
+				}
 			}
 		}
 		il_outputs_damage_all(cfg->server);
@@ -449,9 +461,11 @@ bool il_config_load(struct il_config *cfg)
 		} else if (strcmp(k, "osk_floating") == 0) {
 			cfg->osk_floating = parse_bool(v, cfg->osk_floating);
 		} else if (strcmp(k, "osk_x") == 0) {
-			cfg->osk_x = atof(v);
+			double ox = atof(v);
+			cfg->osk_x = (!isfinite(ox) || ox < 0.0) ? -1.0 : il_clampd(ox, 0.0, 10000.0);
 		} else if (strcmp(k, "osk_y") == 0) {
-			cfg->osk_y = atof(v);
+			double oy = atof(v);
+			cfg->osk_y = (!isfinite(oy) || oy < 0.0) ? -1.0 : il_clampd(oy, 0.0, 10000.0);
 		} else if (strcmp(k, "osk_width_frac") == 0) {
 			cfg->osk_width_frac = clampd(atof(v), 0.35, 1.0);
 		} else if (strcmp(k, "osk_height_px") == 0) {
@@ -498,6 +512,8 @@ bool il_config_load(struct il_config *cfg)
 			cfg->caffeine_mode = clampi(atoi(v), 0, 4);
 		} else if (strcmp(k, "widget_grid_px") == 0) {
 			cfg->widget_grid_px = clampd(atof(v), 4.0, 48.0);
+		} else if (strcmp(k, "tweak_force_fullscreen_state") == 0) {
+			cfg->tweak_force_fullscreen_state = parse_bool(v, cfg->tweak_force_fullscreen_state);
 		}
 	}
 
@@ -606,8 +622,13 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "suspend_timeout_sec=%d\n", cfg->suspend_timeout_sec);
 	fprintf(fp, "lock_on_suspend=%d\n", cfg->lock_on_suspend ? 1 : 0);
 	fprintf(fp, "lock_method=%d\n", cfg->lock_method);
-	fprintf(fp, "caffeine_mode=%d\n", cfg->caffeine_mode);
-	fprintf(fp, "widget_grid_px=%.0f\n", cfg->widget_grid_px);
+	fprintf(fp, "caffeine_mode=%d\n\n", cfg->caffeine_mode);
+
+	fprintf(fp, "[widgets]\n");
+	fprintf(fp, "widget_grid_px=%.0f\n\n", cfg->widget_grid_px);
+
+	fprintf(fp, "[tweaks]\n");
+	fprintf(fp, "tweak_force_fullscreen_state=%d\n", cfg->tweak_force_fullscreen_state ? 1 : 0);
 
 	if (fclose(fp) != 0) {
 		unlink(tmp);

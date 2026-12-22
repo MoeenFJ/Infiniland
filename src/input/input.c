@@ -695,14 +695,6 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		return;
 	}
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-		if (server->widgets.edit_mode) {
-			il_widgets_handle_up(server, vp_w, vp_h, sx, sy);
-			return;
-		}
-		if (server->osk.open && server->osk.drag_mode != IL_OSK_DRAG_NONE) {
-			il_osk_handle_touch_up(server, ev->time_msec);
-			return;
-		}
 		if (input->cursor_mode != IL_CURSOR_PASSTHROUGH) {
 			bool was_pan = (input->cursor_mode == IL_CURSOR_PAN_CANVAS);
 			bool was_move = (input->cursor_mode == IL_CURSOR_MOVE_VIEW);
@@ -730,14 +722,15 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 			}
 			return;
 		}
+		if (server->widgets.edit_mode) {
+			il_widgets_handle_up(server, vp_w, vp_h, sx, sy);
+			return;
+		}
+		if (server->osk.open && server->osk.drag_mode != IL_OSK_DRAG_NONE) {
+			il_osk_handle_touch_up(server, ev->time_msec);
+			return;
+		}
 		wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
-		return;
-	}
-
-	/* Middle button or clicking empty canvas with left button pans canvas */
-	if (ev->button == BTN_MIDDLE) {
-		il_canvas_stop_motion(&server->canvas);
-		input->cursor_mode = IL_CURSOR_PAN_CANVAS;
 		return;
 	}
 
@@ -749,6 +742,47 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		il_overview_handle_tap(server, vp_w, vp_h, sx, sy);
 		return;
 	}
+	/* Modal overlays capture input strictly before HUD/dock/widgets behind the scrim */
+	if (server->network_panel.open) {
+		if (ev->button == BTN_LEFT) {
+			il_network_panel_handle_tap(server, vp_w, vp_h, sx, sy);
+		}
+		return;
+	}
+	if (server->bluetooth_panel.open) {
+		if (ev->button == BTN_LEFT) {
+			il_bluetooth_panel_handle_tap(server, vp_w, vp_h, sx, sy);
+		}
+		return;
+	}
+	if (server->launcher.open) {
+		if (ev->button == BTN_RIGHT &&
+		    il_launcher_toggle_pin_at(server, vp_w, vp_h, sx, sy)) {
+			return;
+		}
+		if (ev->button == BTN_LEFT) {
+			il_launcher_handle_tap(server, vp_w, vp_h, sx, sy);
+		}
+		return;
+	}
+	if (server->power_panel.open) {
+		if (ev->button == BTN_LEFT) {
+			il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy);
+		}
+		return;
+	}
+	if (ev->button == BTN_LEFT && server->widgets.edit_mode) {
+		il_widgets_handle_down(server, vp_w, vp_h, sx, sy);
+		return;
+	}
+
+	/* Middle button pans canvas when no modal overlay is active */
+	if (ev->button == BTN_MIDDLE) {
+		il_canvas_stop_motion(&server->canvas);
+		input->cursor_mode = IL_CURSOR_PAN_CANVAS;
+		return;
+	}
+
 	double jump_wx, jump_wy;
 	if (ev->button == BTN_LEFT && il_server_hud_visible(server) &&
 	    il_input_trigger_hud_action(server, il_render_hud_hit_test(vp_w, vp_h, sx, sy))) {
@@ -777,10 +811,6 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	    il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
-	if (ev->button == BTN_LEFT && server->widgets.edit_mode) {
-		il_widgets_handle_down(server, vp_w, vp_h, sx, sy);
-		return;
-	}
 	if (ev->button == BTN_LEFT &&
 	    il_widgets_handle_down(server, vp_w, vp_h, sx, sy)) {
 		return;
@@ -804,26 +834,6 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		il_power_panel_close(server);
 		il_network_panel_close(server);
 		il_bluetooth_panel_toggle(server);
-		return;
-	}
-	if (ev->button == BTN_LEFT && server->network_panel.open &&
-	    il_network_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
-		return;
-	}
-	if (ev->button == BTN_LEFT && server->bluetooth_panel.open &&
-	    il_bluetooth_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
-		return;
-	}
-	if (ev->button == BTN_RIGHT && server->launcher.open &&
-	    il_launcher_toggle_pin_at(server, vp_w, vp_h, sx, sy)) {
-		return;
-	}
-	if (ev->button == BTN_LEFT && server->launcher.open &&
-	    il_launcher_handle_tap(server, vp_w, vp_h, sx, sy)) {
-		return;
-	}
-	if (ev->button == BTN_LEFT && server->power_panel.open &&
-	    il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
 	if (ev->button == BTN_LEFT && il_server_hud_visible(server) &&
@@ -893,8 +903,12 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
+	if (server->lockscreen.locked || server->overview.active ||
+	    server->power_panel.open || server->osk.open || server->widgets.edit_mode) {
+		return;
+	}
 	if (server->network_panel.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-		il_network_panel_scroll(server, vp_w, vp_h, input->cursor->x, -ev->delta * 2.5);
+		il_network_panel_scroll(server, vp_w, vp_h, input->cursor->x, input->cursor->y, -ev->delta * 2.5);
 		return;
 	}
 	if (server->bluetooth_panel.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
@@ -917,11 +931,7 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 			il_canvas_zoom_at(&server->canvas, vp_w, vp_h,
 					input->cursor->x, input->cursor->y, factor);
 			il_canvas_apply_zoom_detent(&server->canvas);
-			if (input->widget_lp_timer) {
-		wl_event_source_remove(input->widget_lp_timer);
-		input->widget_lp_timer = NULL;
-	}
-	if (input->scroll_snap_timer) {
+			if (input->scroll_snap_timer) {
 				wl_event_source_timer_update(input->scroll_snap_timer, 250);
 			}
 			il_outputs_damage_all(server);

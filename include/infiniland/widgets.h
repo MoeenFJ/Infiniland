@@ -8,7 +8,7 @@
 
 #include "infiniland/config.h"
 
-#define IL_WIDGET_API_VERSION 1
+#define IL_WIDGET_API_VERSION 2
 #define IL_WIDGET_MAX         32
 #define IL_WIDGET_CENTER      (-9999.0)
 
@@ -40,6 +40,10 @@ struct il_widget_api {
 	void (*draw_text_bold)(struct wlr_render_pass *pass, struct il_output *out,
 			const char *text, double x, double y, double size, double max_w, struct il_color col);
 	double (*measure_text)(const char *text, double size);
+	double (*measure_text_bold)(const char *text, double size);
+	double (*line_height)(double size);
+	void (*draw_texture)(struct wlr_render_pass *pass, struct il_output *out,
+			struct wlr_texture *tex, double x, double y, double w, double h, float alpha);
 };
 
 struct il_widget_ctx {

@@ -612,11 +612,6 @@ struct wlr_box il_render_gesture_pill_box(const struct il_server *server, int vp
 	};
 }
 
-static inline struct wlr_render_color cfg_col(struct il_color c)
-{
-	return (struct wlr_render_color){c.r, c.g, c.b, c.a};
-}
-
 static inline struct wlr_render_color hud_fg_col(const struct il_server *server)
 {
 	return il_wlr_col(server->config.theme.fg);
@@ -713,8 +708,10 @@ static void render_slider_row(struct wlr_render_pass *pass, struct wlr_output *w
 		? hud_fg_col(il_out->server)
 		: (struct wlr_render_color){0.88f, 0.92f, 0.98f, 0.95f};
 	const double th = 7.0;
-	il_render_add_rounded_rect(pass, wlr_output, tx, ty, tw, th, th * 0.5,
-			(struct wlr_render_color){0.17f, 0.21f, 0.28f, 0.45f});
+	struct wlr_render_color trk = (il_out && il_out->server)
+		? il_wlr_col_a(il_out->server->config.theme.border_strong, 0.55f)
+		: (struct wlr_render_color){0.17f, 0.21f, 0.28f, 0.45f};
+	il_render_add_rounded_rect(pass, wlr_output, tx, ty, tw, th, th * 0.5, trk);
 	double fw = tw * ((double)pct / 100.0);
 	if (fw > 0.5) {
 		il_render_add_rounded_rect(pass, wlr_output, tx, ty, fw, th, th * 0.5, fill_col);
@@ -1221,8 +1218,8 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			struct wlr_render_color mcol = view->maximized
 				? il_wlr_col(th->accent)
 				: il_wlr_col(th->fg_muted);
-			il_render_add_outline(pass, output->wlr_output,
-					mx - r, my - r, r * 2.0, r * 2.0, 1.5, mcol);
+			il_render_add_rounded_outline(pass, output->wlr_output,
+					mx - r, my - r, r * 2.0, r * 2.0, 2.0, 1.5, mcol);
 		}
 
 		/* Close button [x] */
@@ -1638,8 +1635,14 @@ static void draw_hud_pill(struct wlr_render_pass *pass,
 	il_render_add_rounded_outline(pass, wlr_output, px, py, pw, ph, r, 1.0, border);
 }
 
-static struct wlr_render_color usage_meter_color(int pct)
+static struct wlr_render_color usage_meter_color(struct il_server *server, int pct)
 {
+	if (server) {
+		const struct il_theme *th = &server->config.theme;
+		if (pct >= 85) return il_wlr_col(th->danger);
+		if (pct >= 60) return il_wlr_col(th->warn);
+		return il_wlr_col(th->accent);
+	}
 	if (pct >= 85) {
 		return (struct wlr_render_color){0.94f, 0.34f, 0.38f, 0.95f};
 	}
@@ -1671,7 +1674,8 @@ static double draw_usage_pill(struct wlr_render_pass *pass,
 	il_render_add_rounded_rect(pass, wlr_output, bx, by, bar_w, bar_h, bar_h * 0.5, track_col);
 	double fw = (bar_w * (double)pct) / 100.0;
 	if (fw > 0.5) {
-		il_render_add_rounded_rect(pass, wlr_output, bx, by, fw, bar_h, bar_h * 0.5, usage_meter_color(pct));
+		il_render_add_rounded_rect(pass, wlr_output, bx, by, fw, bar_h, bar_h * 0.5,
+				usage_meter_color(il_out ? il_out->server : NULL, pct));
 	}
 
 	il_font_draw(pass, wlr_output, label, bx + bar_w + 7.0, py + 8.0, font_px,
@@ -1848,7 +1852,8 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 	}
 	double fw = ((bw - 5.0) * (double)bat->capacity) / 100.0;
 	if (fw > 0.5) {
-		add_logical_rect(pass, output->wlr_output, bx + 2.5, by + 2.5, fw, bh - 5.0, fill_col);
+		il_render_add_rounded_rect(pass, output->wlr_output, bx + 2.5, by + 2.5, fw, bh - 5.0,
+				fmin(2.0, (bh - 5.0) * 0.5), fill_col);
 	}
 
 	char txt[16];
@@ -1971,7 +1976,7 @@ static void render_world_islands(struct wlr_render_pass *pass,
 		double py = sy - ph * 0.5;
 		draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
 		if (editing) {
-			struct wlr_render_color ac = cfg_col(output->server->config.accent_color);
+			struct wlr_render_color ac = il_wlr_col(output->server->config.theme.accent);
 			double er = fmin(output->server->config.corner_radius, ph * 0.45);
 			il_render_add_rounded_outline(pass, output->wlr_output, px, py, pw, ph, er, 1.8, ac);
 			il_font_draw(pass, output->wlr_output, label,
@@ -1981,7 +1986,7 @@ static void render_world_islands(struct wlr_render_pass *pass,
 			add_logical_rect(pass, output->wlr_output,
 					cur_x, py + 6.0, 2.0, ph - 12.0, ac);
 		} else {
-			struct wlr_render_color ac = cfg_col(output->server->config.accent_color);
+			struct wlr_render_color ac = il_wlr_col(output->server->config.theme.accent);
 			il_font_draw(pass, output->wlr_output, label,
 					sx - tw * 0.5, py + 6.5, 1.5, tw + 4.0,
 					(struct wlr_render_color){ac.r, ac.g, ac.b, 0.96f});
@@ -2196,7 +2201,7 @@ static void render_ink_toolbar(struct wlr_render_pass *pass,
 		if (!wb->eraser_mode && wb->color_idx == i) {
 			il_render_add_rounded_outline(pass, output->wlr_output,
 					cx - 2.0, py + 3.0, 24.0, 24.0, 7.0, 2.0,
-					(struct wlr_render_color){1.0f, 1.0f, 1.0f, 1.0f});
+					il_wlr_col(output->server->config.theme.fg));
 		}
 		cx += 26.0;
 	}
@@ -2233,7 +2238,7 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 	bool unfocused = il_canvas_is_unfocused(&server->canvas);
 	bool edge_drag = unfocused && (server->input.touch_mode == IL_TOUCH_BOTTOM_EDGE);
 	bool pill_drag = !unfocused && (server->input.touch_mode == IL_TOUCH_GESTURE_PILL);
-	struct wlr_render_color ac = cfg_col(server->config.accent_color);
+	struct wlr_render_color ac = il_wlr_col(server->config.theme.accent);
 
 	if (edge_drag) {
 		double drag_up = fmax(0.0, -server->input.pill_drag_dy);
@@ -2355,7 +2360,7 @@ void il_render_output(struct il_output *output)
 
 	/* Clear whiteboard background & render active pattern / procedural chunks */
 	add_logical_rect(pass, wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			cfg_col(server->config.bg_color));
+			il_wlr_col(server->config.theme.bg));
 	server->bg_pending = il_background_render(pass, output, vp_w, vp_h);
 
 	render_infinite_grid(pass, output, &server->canvas, vp_w, vp_h);
@@ -2422,13 +2427,13 @@ void il_render_output(struct il_output *output)
 	if (server->input.stylus_in_proximity) {
 		double sx = server->input.stylus_sx;
 		double sy = server->input.stylus_sy;
-		struct wlr_render_color ac = cfg_col(server->config.accent_color);
+		struct wlr_render_color ac = il_wlr_col(server->config.theme.accent);
 		if (server->input.stylus_tip_down) {
-			add_logical_rect(pass, wlr_output, sx - 2.0, sy - 2.0, 4.0, 4.0, ac);
+			il_render_add_rounded_rect(pass, wlr_output, sx - 2.5, sy - 2.5, 5.0, 5.0, 2.5, ac);
 		} else {
-			il_render_add_outline(pass, wlr_output, sx - 5.0, sy - 5.0, 10.0, 10.0, 1.5, ac);
-			add_logical_rect(pass, wlr_output, sx - 1.0, sy - 1.0, 2.0, 2.0,
-					(struct wlr_render_color){0.95f, 0.98f, 1.0f, 0.95f});
+			il_render_add_rounded_outline(pass, wlr_output, sx - 5.0, sy - 5.0, 10.0, 10.0, 5.0, 1.5, ac);
+			il_render_add_rounded_rect(pass, wlr_output, sx - 1.5, sy - 1.5, 3.0, 3.0, 1.5,
+					il_wlr_col(server->config.theme.fg));
 		}
 	}
 

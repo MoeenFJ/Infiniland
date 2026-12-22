@@ -151,7 +151,9 @@ static bool send_start_reply(struct il_screencast *sc, sd_bus_message *call)
 
 	if (r >= 0) {
 		sd_bus_send(sc->bus, reply, NULL);
+		if (sc->bus) {
 		sd_bus_flush(sc->bus);
+	}
 	}
 	sd_bus_message_unref(reply);
 	return r >= 0;
@@ -191,7 +193,9 @@ static bool send_screenshot_reply(struct il_screencast *sc, sd_bus_message *call
 	}
 	if (r >= 0) {
 		sd_bus_send(sc->bus, reply, NULL);
+		if (sc->bus) {
 		sd_bus_flush(sc->bus);
+	}
 	}
 	sd_bus_message_unref(reply);
 	return r >= 0;
@@ -201,7 +205,9 @@ static void finish_pending_screenshot_error(struct il_screencast *sc)
 {
 	if (sc->pending_screenshot) {
 		sd_bus_reply_method_return(sc->pending_screenshot, "ua{sv}", 2, 0);
+		if (sc->bus) {
 		sd_bus_flush(sc->bus);
+	}
 		sd_bus_message_unref(sc->pending_screenshot);
 		sc->pending_screenshot = NULL;
 	}
@@ -646,7 +652,9 @@ static int on_bus_fd(int fd, uint32_t mask, void *data)
 	while (sc->bus && sd_bus_process(sc->bus, NULL) > 0) {
 	}
 	if (sc->bus) {
+		if (sc->bus) {
 		sd_bus_flush(sc->bus);
+	}
 	}
 	return 0;
 }
@@ -699,7 +707,9 @@ bool il_screencast_init(struct il_screencast *sc, struct il_server *server)
 		}
 		while (sd_bus_process(sc->bus, NULL) > 0) {
 		}
+		if (sc->bus) {
 		sd_bus_flush(sc->bus);
+	}
 		wlr_log(WLR_INFO, "Screencast portal backend %s (%s)",
 				SCREENCAST_BUS_NAME,
 				sc->has_bus_name ? "ready" : "bus name unavailable");
@@ -885,7 +895,9 @@ void il_screencast_on_output_frame(struct il_screencast *sc,
 	if (sc->pending_screenshot) {
 		if (!send_screenshot_reply(sc, sc->pending_screenshot)) {
 			sd_bus_reply_method_return(sc->pending_screenshot, "ua{sv}", 2, 0);
-			sd_bus_flush(sc->bus);
+			if (sc->bus) {
+		sd_bus_flush(sc->bus);
+	}
 		}
 		sd_bus_message_unref(sc->pending_screenshot);
 		sc->pending_screenshot = NULL;

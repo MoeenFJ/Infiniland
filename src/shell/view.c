@@ -15,6 +15,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 #include <wlr/xwayland/xwayland.h>
 #include <xcb/xproto.h>
@@ -437,6 +438,8 @@ bool il_view_focus_frame(struct il_view *view)
 bool il_view_snap_magnetic(struct il_server *server)
 {
 	if (!server || !server->config.magnetic_focus_snap || server->canvas.locked ||
+	    server->lockscreen.locked || server->overview.active ||
+	    server->widgets.edit_mode || server->osk.open ||
 	    server->launcher.open || server->power_panel.open ||
 	    server->network_panel.open || server->bluetooth_panel.open) {
 		return false;
@@ -877,6 +880,10 @@ static void on_xdg_toplevel_commit(struct wl_listener *listener, void *data)
 					WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
 					WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
 		}
+		if (view->server->config.tweak_force_fullscreen_state &&
+		    view->xdg_toplevel->parent == NULL) {
+			wlr_xdg_toplevel_set_fullscreen(view->xdg_toplevel, true);
+		}
 		return;
 	}
 
@@ -890,6 +897,7 @@ static void on_xdg_toplevel_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, destroy);
+	il_view_clear_focus_refs(view);
 	il_overview_remove_view(view->server, view);
 
 	wl_list_remove(&view->map.link);
@@ -950,6 +958,12 @@ static void on_xdg_toplevel_request_resize(struct wl_listener *listener, void *d
 	input->grabbed_view = view;
 	input->cursor_mode = IL_CURSOR_RESIZE_VIEW;
 	input->resize_edges = event->edges;
+	input->resize_corner = IL_CHROME_NONE;
+	input->grab_aspect = 0.0;
+	view->pin_right = (event->edges & WLR_EDGE_LEFT) != 0;
+	view->pin_bottom = (event->edges & WLR_EDGE_TOP) != 0;
+	view->pinned_right_wx = view->wx + (double)view->width;
+	view->pinned_bottom_wy = view->wy + (double)view->height;
 	input->grab_wx = cur_wx;
 	input->grab_wy = cur_wy;
 	input->grab_geobox.x = (int)llround(view->wx);
@@ -986,8 +1000,11 @@ static void on_xdg_toplevel_request_fullscreen(struct wl_listener *listener, voi
 	if (!view->xdg_toplevel->base->initialized) {
 		return;
 	}
+	view->client_fullscreen = view->xdg_toplevel->requested.fullscreen;
+	bool force_fs = view->server->config.tweak_force_fullscreen_state &&
+	                view->xdg_toplevel->parent == NULL;
 	wlr_xdg_toplevel_set_fullscreen(view->xdg_toplevel,
-			view->xdg_toplevel->requested.fullscreen);
+			view->client_fullscreen || force_fs);
 	wlr_xdg_surface_schedule_configure(view->xdg_toplevel->base);
 }
 

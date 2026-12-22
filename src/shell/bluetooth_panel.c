@@ -4,6 +4,7 @@
 #include "infiniland/output.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/util.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -204,7 +205,10 @@ static void cleanup_worker(struct il_bluetooth_panel *p)
 		p->pipe_fd = -1;
 	}
 	if (p->worker_pid > 0) {
-		waitpid(p->worker_pid, NULL, 0);
+		int st = 0;
+		if (waitpid(p->worker_pid, &st, WNOHANG) == 0) {
+			kill(p->worker_pid, SIGTERM);
+		}
 		p->worker_pid = -1;
 	}
 	p->busy = false;
@@ -217,7 +221,17 @@ static int on_worker_pipe(int fd, uint32_t mask, void *data)
 	for (;;) {
 		size_t avail = sizeof(p->read_buf) - 1 - p->read_len;
 		if (avail == 0) {
-			break;
+			char discard[512];
+			ssize_t dn = read(fd, discard, sizeof(discard));
+			if (dn > 0) continue;
+			if (dn == 0) {
+				p->read_buf[p->read_len] = '\0';
+				p->status_msg[0] = '\0';
+				parse_worker_output(p, p->read_buf);
+				cleanup_worker(p);
+				il_outputs_damage_all(p->server);
+			}
+			return 0;
 		}
 		ssize_t n = read(fd, p->read_buf + p->read_len, avail);
 		if (n > 0) {
@@ -248,12 +262,9 @@ static void start_worker(struct il_bluetooth_panel *p, const char *op,
 	}
 
 	int fds[2];
-	if (pipe(fds) != 0) {
+	if (il_pipe_nonblock_cloexec(fds) != 0) {
 		return;
 	}
-	fcntl(fds[0], F_SETFL, O_NONBLOCK);
-	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
-	fcntl(fds[1], F_SETFD, FD_CLOEXEC);
 
 	pid_t pid = fork();
 	if (pid < 0) {
@@ -573,11 +584,12 @@ void il_bluetooth_panel_render(struct wlr_render_pass *pass,
 	struct wlr_box panel, list_box;
 	panel_geometry(vp_w, vp_h, &panel, &list_box);
 
-	il_render_add_shadow(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0, 1.0f);
-	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, 12.0,
+	double pr = fmin(output->server->config.corner_radius + 2.0, 18.0);
+	il_render_add_shadow(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, pr, 1.0f);
+	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height, pr,
 			il_wlr_col_a(th->surface, 1.0f));
 	il_render_add_rounded_outline(pass, output->wlr_output, panel.x, panel.y, panel.width, panel.height,
-			12.0, 1.5, il_wlr_col(th->border_strong));
+			pr, 1.5, il_wlr_col(th->border_strong));
 
 	il_font_draw(pass, output->wlr_output, "BLUETOOTH",
 			panel.x + 18, panel.y + 18, 2.0, 180.0, il_wlr_col(th->fg));
@@ -601,7 +613,7 @@ void il_bluetooth_panel_render(struct wlr_render_pass *pass,
 
 	il_render_add_rounded_rect(pass, output->wlr_output, close_x, hy, 28.0, hh, 7.0,
 			il_wlr_col(th->danger_soft));
-	il_font_draw(pass, output->wlr_output, "X",
+	il_font_draw(pass, output->wlr_output, "×",
 			close_x + 9.0, hy + 8.0, 1.6, 14.0, il_wlr_col(th->danger));
 
 	il_font_draw(pass, output->wlr_output, "PAIRED & NEARBY DEVICES",

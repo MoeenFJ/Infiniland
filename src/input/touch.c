@@ -255,46 +255,6 @@ static void handle_client_touch_motion(struct il_input *input,
 		return;
 	}
 
-	/* Double-tap world-space island banner in Unfocused mode to rename inline */
-	if (il_canvas_is_unfocused(&server->canvas)) {
-		static uint32_t s_last_bm_tap_msec = 0;
-		static int s_last_bm_tap_idx = -1;
-		int bm_idx = il_render_world_island_hit_test(server, vp_w, vp_h, sx, sy);
-		if (bm_idx >= 0) {
-			uint32_t gap = ev->time_msec - s_last_bm_tap_msec;
-			if (s_last_bm_tap_idx == bm_idx && gap < 380) {
-				server->canvas.editing_bookmark = bm_idx;
-				snprintf(server->canvas.edit_buf, sizeof(server->canvas.edit_buf),
-						"%s", server->canvas.bookmarks[bm_idx].name);
-				if (!server->osk.open) {
-					il_osk_builtin_toggle(server);
-				}
-				s_last_bm_tap_msec = 0;
-				s_last_bm_tap_idx = -1;
-				il_outputs_damage_all(server);
-			} else {
-				s_last_bm_tap_msec = ev->time_msec;
-				s_last_bm_tap_idx = bm_idx;
-			}
-			input->touch_mode = IL_TOUCH_IDLE;
-			input->tap_candidate = false;
-			return;
-		}
-		if (server->canvas.editing_bookmark >= 0) {
-			int ei = server->canvas.editing_bookmark;
-			if (ei >= 0 && ei < IL_CANVAS_MAX_BOOKMARKS &&
-			    server->canvas.bookmarks[ei].used &&
-			    server->canvas.edit_buf[0] != '\0') {
-				snprintf(server->canvas.bookmarks[ei].name,
-						sizeof(server->canvas.bookmarks[ei].name),
-						"%s", server->canvas.edit_buf);
-				il_persistence_mark_dirty(server);
-			}
-			server->canvas.editing_bookmark = -1;
-			il_outputs_damage_all(server);
-		}
-	}
-
 	double wx, wy;
 	il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
 	struct il_view *owner = il_view_from_wlr_surface(server, pt->surface);
@@ -405,6 +365,13 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		    input->touch_mode != IL_TOUCH_OSK &&
 		    input->touch_mode != IL_TOUCH_LAUNCHER &&
 		    input->touch_mode != IL_TOUCH_POWER_PANEL &&
+		    input->touch_mode != IL_TOUCH_NET_PANEL &&
+		    input->touch_mode != IL_TOUCH_BT_PANEL &&
+		    input->touch_mode != IL_TOUCH_HUD_SLIDER &&
+		    input->touch_mode != IL_TOUCH_MINIMAP &&
+		    input->touch_mode != IL_TOUCH_GESTURE_PILL &&
+		    input->touch_mode != IL_TOUCH_SIDE_EDGE &&
+		    input->touch_mode != IL_TOUCH_BOTTOM_EDGE &&
 		    !input->active_drag) {
 			if (input->touch_mode == IL_TOUCH_CLIENT) {
 				cancel_all_client_touches(input);
@@ -449,6 +416,31 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
 		input->touch_mode = IL_TOUCH_OSK;
 		input->tap_candidate = false;
+		return;
+	}
+	/* Modal overlays capture taps strictly before HUD/dock/widgets behind the scrim */
+	if (server->network_panel.open) {
+		input->touch_mode = IL_TOUCH_NET_PANEL;
+		input->tap_candidate = true;
+		return;
+	}
+	if (server->bluetooth_panel.open) {
+		input->touch_mode = IL_TOUCH_BT_PANEL;
+		input->tap_candidate = true;
+		return;
+	}
+	if (server->launcher.open) {
+		server->launcher.inertia_active = false;
+		server->launcher.scroll_vel = 0.0;
+		input->touch_mode = IL_TOUCH_LAUNCHER;
+		input->touch_vx = 0.0;
+		input->touch_vy = 0.0;
+		input->tap_candidate = true;
+		return;
+	}
+	if (server->power_panel.open) {
+		input->touch_mode = IL_TOUCH_POWER_PANEL;
+		input->tap_candidate = true;
 		return;
 	}
 	if (il_server_hud_visible(server) &&
@@ -513,30 +505,6 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		il_bluetooth_panel_toggle(server);
 		input->touch_mode = IL_TOUCH_IDLE;
 		input->tap_candidate = false;
-		return;
-	}
-	if (server->network_panel.open) {
-		input->touch_mode = IL_TOUCH_NET_PANEL;
-		input->tap_candidate = true;
-		return;
-	}
-	if (server->bluetooth_panel.open) {
-		input->touch_mode = IL_TOUCH_BT_PANEL;
-		input->tap_candidate = true;
-		return;
-	}
-	if (server->launcher.open) {
-		server->launcher.inertia_active = false;
-		server->launcher.scroll_vel = 0.0;
-		input->touch_mode = IL_TOUCH_LAUNCHER;
-		input->touch_vx = 0.0;
-		input->touch_vy = 0.0;
-		input->tap_candidate = true;
-		return;
-	}
-	if (server->power_panel.open) {
-		input->touch_mode = IL_TOUCH_POWER_PANEL;
-		input->tap_candidate = true;
 		return;
 	}
 	double jump_wx, jump_wy;
@@ -751,7 +719,7 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 		if (hypot(slot->cur_sx - slot->start_sx, slot->cur_sy - slot->start_sy) > 12.0) {
 			input->tap_candidate = false;
 		}
-		il_network_panel_scroll(server, vp_w, vp_h, slot->cur_sx, dy);
+		il_network_panel_scroll(server, vp_w, vp_h, slot->cur_sx, slot->cur_sy, dy);
 		return;
 	}
 	case IL_TOUCH_BT_PANEL: {
@@ -808,47 +776,7 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 			cx /= (double)n;
 			cy /= (double)n;
 
-			/* Double-tap world-space island banner in Unfocused mode to rename inline */
-	if (il_canvas_is_unfocused(&server->canvas)) {
-		static uint32_t s_last_bm_tap_msec = 0;
-		static int s_last_bm_tap_idx = -1;
-		int bm_idx = il_render_world_island_hit_test(server, vp_w, vp_h, sx, sy);
-		if (bm_idx >= 0) {
-			uint32_t gap = ev->time_msec - s_last_bm_tap_msec;
-			if (s_last_bm_tap_idx == bm_idx && gap < 380) {
-				server->canvas.editing_bookmark = bm_idx;
-				snprintf(server->canvas.edit_buf, sizeof(server->canvas.edit_buf),
-						"%s", server->canvas.bookmarks[bm_idx].name);
-				if (!server->osk.open) {
-					il_osk_builtin_toggle(server);
-				}
-				s_last_bm_tap_msec = 0;
-				s_last_bm_tap_idx = -1;
-				il_outputs_damage_all(server);
-			} else {
-				s_last_bm_tap_msec = ev->time_msec;
-				s_last_bm_tap_idx = bm_idx;
-			}
-			input->touch_mode = IL_TOUCH_IDLE;
-			input->tap_candidate = false;
-			return;
-		}
-		if (server->canvas.editing_bookmark >= 0) {
-			int ei = server->canvas.editing_bookmark;
-			if (ei >= 0 && ei < IL_CANVAS_MAX_BOOKMARKS &&
-			    server->canvas.bookmarks[ei].used &&
-			    server->canvas.edit_buf[0] != '\0') {
-				snprintf(server->canvas.bookmarks[ei].name,
-						sizeof(server->canvas.bookmarks[ei].name),
-						"%s", server->canvas.edit_buf);
-				il_persistence_mark_dirty(server);
-			}
-			server->canvas.editing_bookmark = -1;
-			il_outputs_damage_all(server);
-		}
-	}
-
-	double wx, wy;
+			double wx, wy;
 			il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, cx, cy, &wx, &wy);
 			il_view_move_snapped(input->touch_grabbed_view,
 					wx + input->touch_view_offset_wx,
@@ -857,47 +785,7 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 		return;
 	case IL_TOUCH_VIEW_RESIZE:
 		if (input->touch_grabbed_view) {
-			/* Double-tap world-space island banner in Unfocused mode to rename inline */
-	if (il_canvas_is_unfocused(&server->canvas)) {
-		static uint32_t s_last_bm_tap_msec = 0;
-		static int s_last_bm_tap_idx = -1;
-		int bm_idx = il_render_world_island_hit_test(server, vp_w, vp_h, sx, sy);
-		if (bm_idx >= 0) {
-			uint32_t gap = ev->time_msec - s_last_bm_tap_msec;
-			if (s_last_bm_tap_idx == bm_idx && gap < 380) {
-				server->canvas.editing_bookmark = bm_idx;
-				snprintf(server->canvas.edit_buf, sizeof(server->canvas.edit_buf),
-						"%s", server->canvas.bookmarks[bm_idx].name);
-				if (!server->osk.open) {
-					il_osk_builtin_toggle(server);
-				}
-				s_last_bm_tap_msec = 0;
-				s_last_bm_tap_idx = -1;
-				il_outputs_damage_all(server);
-			} else {
-				s_last_bm_tap_msec = ev->time_msec;
-				s_last_bm_tap_idx = bm_idx;
-			}
-			input->touch_mode = IL_TOUCH_IDLE;
-			input->tap_candidate = false;
-			return;
-		}
-		if (server->canvas.editing_bookmark >= 0) {
-			int ei = server->canvas.editing_bookmark;
-			if (ei >= 0 && ei < IL_CANVAS_MAX_BOOKMARKS &&
-			    server->canvas.bookmarks[ei].used &&
-			    server->canvas.edit_buf[0] != '\0') {
-				snprintf(server->canvas.bookmarks[ei].name,
-						sizeof(server->canvas.bookmarks[ei].name),
-						"%s", server->canvas.edit_buf);
-				il_persistence_mark_dirty(server);
-			}
-			server->canvas.editing_bookmark = -1;
-			il_outputs_damage_all(server);
-		}
-	}
-
-	double wx, wy;
+			double wx, wy;
 			il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
 			il_input_apply_view_resize(input, input->touch_grabbed_view, wx, wy);
 		}
@@ -1150,6 +1038,10 @@ void il_touch_on_cancel(struct wl_listener *listener, void *data)
 	if (input->touch_count == 0) {
 		if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
 			il_view_clear_snap_guides(input->server);
+		}
+		input->widget_lp_armed = false;
+		if (input->widget_lp_timer) {
+			wl_event_source_timer_update(input->widget_lp_timer, 0);
 		}
 		input->touch_mode = IL_TOUCH_IDLE;
 		input->touch_grabbed_view = NULL;

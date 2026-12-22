@@ -4,12 +4,13 @@
 #include "infiniland/persistence.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
+#include "infiniland/util.h"
 #include "infiniland/view.h"
 
 #include <cairo/cairo.h>
 #include <ctype.h>
 #include <dirent.h>
-#include <drm_fourcc.h>
+#include <libdrm/drm_fourcc.h>
 #include <glib.h>
 #include <librsvg/rsvg.h>
 #include <math.h>
@@ -673,7 +674,7 @@ bool il_launcher_pin_id(struct il_launcher *l, const char *id)
 			return true;
 		}
 	}
-	snprintf(l->pinned_ids[l->pinned_count++], sizeof(l->pinned_ids[0]), "%s", id);
+	snprintf(l->pinned_ids[l->pinned_count++], sizeof(l->pinned_ids[0]), "%.63s", id);
 	return true;
 }
 
@@ -897,17 +898,31 @@ bool il_launcher_tick(struct il_server *server, double dt)
 
 static void launch_app_entry(const struct il_app_entry *e)
 {
-	pid_t pid = fork();
-	if (pid == 0) {
-		if (e->terminal) {
-			char cmd[320];
-			snprintf(cmd, sizeof(cmd), "foot -e %s", e->exec_cmd);
-			execl("/bin/sh", "/bin/sh", "-c", cmd, (void *)NULL);
-		} else {
-			execl("/bin/sh", "/bin/sh", "-c", e->exec_cmd, (void *)NULL);
-		}
-		_exit(127);
+	if (!e || !e->exec_cmd[0]) {
+		return;
 	}
+	gint argc = 0;
+	gchar **argv = NULL;
+	if (!g_shell_parse_argv(e->exec_cmd, &argc, &argv, NULL) || argc <= 0) {
+		g_strfreev(argv);
+		return;
+	}
+	if (e->terminal) {
+		char **targv = calloc((size_t)argc + 3, sizeof(char *));
+		if (targv) {
+			targv[0] = "foot";
+			targv[1] = "-e";
+			for (int i = 0; i < argc; i++) {
+				targv[2 + i] = argv[i];
+			}
+			targv[2 + argc] = NULL;
+			il_spawn_detached_argv(targv);
+			free(targv);
+		}
+	} else {
+		il_spawn_detached_argv(argv);
+	}
+	g_strfreev(argv);
 }
 
 static size_t resolve_pinned_list(struct il_server *server,
@@ -1102,13 +1117,14 @@ static void render_app_icon(struct wlr_render_pass *pass, struct wlr_output *wlr
 			.alpha = &alpha,
 		});
 	} else {
-		il_render_add_rect(pass, wlr_output, ix, iy, icon_draw, icon_draw,
+		il_render_add_rounded_rect(pass, wlr_output, ix, iy, icon_draw, icon_draw, 10.0,
 				(struct wlr_render_color){e->r * 0.85f, e->g * 0.85f, e->b * 0.85f, 0.95f * alpha});
 		char initial[2] = { e->name[0], '\0' };
 		double fpx = fmax(2.0, icon_draw * 0.06);
+		const struct il_theme *th = &server->config.theme;
 		il_font_draw(pass, wlr_output, initial,
 				ix + icon_draw * 0.36, iy + icon_draw * 0.27, fpx, icon_draw * 0.5,
-				(struct wlr_render_color){1.0f, 1.0f, 1.0f, alpha});
+				il_wlr_col_a(th->accent_fg, alpha));
 	}
 }
 
@@ -1271,10 +1287,10 @@ void il_launcher_render_dock(struct wlr_render_pass *pass, struct il_output *out
 		render_app_icon(pass, output->wlr_output, server, entries[i],
 				x + 5.0, y + 4.0, 32.0, 1.0f);
 		if (app_has_open_view(server, entries[i])) {
-			il_render_add_rect(pass, output->wlr_output,
+			il_render_add_rounded_rect(pass, output->wlr_output,
 					x + ((double)slot_sz - 14.0) * 0.5,
 					y + (double)slot_sz - 1.0,
-					14.0, 2.5, il_wlr_col(th->accent));
+					14.0, 3.0, 1.5, il_wlr_col(th->accent));
 		}
 	}
 }
@@ -1346,11 +1362,12 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 	struct wlr_render_color pborder = il_wlr_col_a(th->border_strong, alpha);
 	struct wlr_render_color ctrl_bg = il_wlr_col_a(th->surface_alt, alpha);
 
-	il_render_add_shadow(pass, output->wlr_output, panel.x, py, panel.width, panel.height, 14.0, 1.0f * alpha);
-	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, py, panel.width, panel.height, 14.0,
+	double pr = fmin(server->config.corner_radius + 4.0, 20.0);
+	il_render_add_shadow(pass, output->wlr_output, panel.x, py, panel.width, panel.height, pr, 1.0f * alpha);
+	il_render_add_rounded_rect(pass, output->wlr_output, panel.x, py, panel.width, panel.height, pr,
 			(struct wlr_render_color){th->surface.r, th->surface.g, th->surface.b, 0.97f * alpha});
 	il_render_add_rounded_outline(pass, output->wlr_output,
-			panel.x, py, panel.width, panel.height, 14.0, 1.5, pborder);
+			panel.x, py, panel.width, panel.height, pr, 1.5, pborder);
 
 	il_font_draw_bold(pass, output->wlr_output, "Applications",
 			panel.x + 28, py + 24, 2.2, 165.0, fg);
@@ -1476,7 +1493,7 @@ void il_launcher_render(struct wlr_render_pass *pass, struct il_output *output,
 		double thumb_y = list_top + (track_h - thumb_h) * (l->scroll_y / l->max_scroll_y);
 		double track_x = (double)panel.x + (double)panel.width - 11.0;
 		il_render_add_rounded_rect(pass, output->wlr_output, track_x, list_top, 4.0, track_h, 2.0,
-				(struct wlr_render_color){0.20f, 0.25f, 0.34f, 0.45f * alpha});
+				il_wlr_col_a(th->surface_alt, 0.65f * alpha));
 		il_render_add_rounded_rect(pass, output->wlr_output, track_x, thumb_y, 4.0, thumb_h, 2.0,
 				(struct wlr_render_color){acc.r, acc.g, acc.b, 0.85f * alpha});
 	}

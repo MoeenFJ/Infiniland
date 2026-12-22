@@ -1,7 +1,7 @@
 # Maintainer: Moeen <moeenfarhadi@gmail.com>
 pkgname=infiniland
-pkgver=0.1.0
-pkgrel=59
+pkgver=0.2.0
+pkgrel=1
 pkgdesc='Lightweight, touch-first infinite canvas Wayland compositor'
 arch=('aarch64' 'x86_64')
 url='https://github.com/MoeenFJ/Infiniland'
@@ -18,7 +18,10 @@ depends=(
     'systemd-libs'
     'cairo'
     'pango'
+    'glib2'
+    'gdk-pixbuf2'
     'librsvg'
+    'libxcb'
     'xorg-xwayland'
     'xdg-desktop-portal'
     'libpipewire'
