@@ -859,7 +859,8 @@ enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double 
 		IL_HUD_INK,
 		IL_HUD_POWER,
 	};
-	if (g_active_hud_server && !il_widgets_is_enabled(&g_active_hud_server->widgets, "toolbar")) {
+	if (g_active_hud_server && !g_active_hud_server->widgets.edit_mode &&
+	    !il_widgets_is_enabled(&g_active_hud_server->widgets, "toolbar")) {
 		return IL_HUD_NONE;
 	}
 	for (int i = 0; i < 7; i++) {
@@ -1715,7 +1716,7 @@ static void render_perf_hud(struct wlr_render_pass *pass,
 			(double)st->ram_used_mb / 1024.0,
 			(double)st->ram_total_mb / 1024.0);
 	double ram_w = 8.0 + 22.0 + 7.0 + il_font_measure_width(ram_txt, 1.6) + 9.0;
-	double rx = 14.0 + cpu_w + 8.0, ry = 12.0;
+	double rx = 16.0 + cpu_w + 8.0, ry = 16.0;
 	if (il_widgets_get_pos(&server->widgets, "ram", vp_w, vp_h, ram_w, 26.0, &rx, &ry)) {
 		draw_usage_pill(pass, output->wlr_output, rx, ry, ram_txt, st->ram_percent);
 	}
@@ -1797,8 +1798,8 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 
 	double pw = bat->power_available ? 152.0 : 86.0;
 	double ph = 26.0;
-	double px = (double)vp_w - pw - 14.0;
-	double py = 12.0;
+	double px = (double)vp_w - pw - 16.0;
+	double py = 16.0;
 	int tmp_h = 800;
 	il_output_logical_size(output, &vp_w, &tmp_h);
 	if (!il_widgets_get_pos(&output->server->widgets, "battery",
@@ -1976,6 +1977,25 @@ static double island_chip_width(const char *name)
 	return il_font_measure_width(name, 1.4) + 34.0;
 }
 
+static double islands_bar_total_width(const struct il_server *server, int vp_w)
+{
+	double total = 88.0; /* "+ ISLAND" chip */
+	double max_right = controls_visible(server, vp_w)
+		? ((double)vp_w - 236.0)
+		: ((double)vp_w - 16.0);
+	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+		if (!server->canvas.bookmarks[i].used) {
+			continue;
+		}
+		double cw = island_chip_width(server->canvas.bookmarks[i].name);
+		if (16.0 + total + 6.0 + cw > max_right) {
+			break;
+		}
+		total += 6.0 + cw;
+	}
+	return total;
+}
+
 bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx, double sy)
 {
 	if (!il_server_hud_visible(server) ||
@@ -1985,12 +2005,13 @@ bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx,
 	    server->network_panel.open || server->bluetooth_panel.open || vp_w < 320) {
 		return false;
 	}
-	double px = 14.0, py = 44.0;
+	double px = 16.0, py = 48.0;
 	const double ph = 24.0;
 	int tmp_h = 800;
 	struct il_output *out = il_output_primary(server);
 	if (out) il_output_logical_size(out, &vp_w, &tmp_h);
-	il_widgets_get_pos(&server->widgets, "islands", vp_w, tmp_h, 320.0, ph, &px, &py);
+	double bar_w = islands_bar_total_width(server, vp_w);
+	il_widgets_get_pos(&server->widgets, "islands", vp_w, tmp_h, bar_w, ph, &px, &py);
 	if (sy < py || sy > py + ph) {
 		return false;
 	}
@@ -2045,11 +2066,12 @@ static void render_islands_bar(struct wlr_render_pass *pass,
 	    server->bluetooth_panel.open || vp_w < 320) {
 		return;
 	}
-	double x = 14.0, py = 44.0;
+	double x = 16.0, py = 48.0;
 	const double ph = 24.0;
 	int tmp_h = 800;
 	il_output_logical_size(output, &vp_w, &tmp_h);
-	if (!il_widgets_get_pos(&server->widgets, "islands", vp_w, tmp_h, 320.0, ph, &x, &py)) {
+	double bar_w = islands_bar_total_width(server, vp_w);
+	if (!il_widgets_get_pos(&server->widgets, "islands", vp_w, tmp_h, bar_w, ph, &x, &py)) {
 		return;
 	}
 	const double add_w = 88.0;

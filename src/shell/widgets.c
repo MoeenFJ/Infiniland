@@ -450,19 +450,19 @@ static bool widget_media_tap(struct il_server *server, void *user_data,
 /* ---- Built-in descriptor table (legacy HUD widgets are rendered by render.c at slot pos) ---- */
 
 static const struct il_widget_desc g_builtins[] = {
-	{ IL_WIDGET_API_VERSION, "clock",     "Clock & Date",       true,  210, 26, IL_WIDGET_CENTER, 12,  NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "cpu",       "CPU Monitor",        true,  112, 26, 14,               12,  NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "ram",       "RAM Monitor",        true,  138, 26, 134,              12,  NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "battery",   "Battery & Wattage",  true,  152, 26, -14,              12,  NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "caffeine",  "Caffeine Mode",      true,  58,  26, -174,             12,  NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "controls",  "Volume & Brightness",true,  230, 66, -14,              46,  NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "wifi",      "Wi-Fi & VPN",        true,  210, 30, -14,              120, NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "bluetooth", "Bluetooth",          true,  210, 30, -14,              158, NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "islands",   "Spatial Islands",    true,  320, 26, 14,               46,  NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "minimap",   "Minimap",            true,  168, 112,-16,              -16, NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "toolbar",   "Utility Toolbar",    true,  330, 42, 12,               -12, NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "dock",      "Pinned Apps Dock",   true,  380, 48, IL_WIDGET_CENTER, -12, NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "media",     "Media Controls",     true,  212, 212,-14,              190, NULL, NULL, NULL, widget_media_render, widget_media_tap, NULL },
+	{ IL_WIDGET_API_VERSION, "clock",     "Clock & Date",        true,  216, 26, IL_WIDGET_CENTER, 16,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "cpu",       "CPU Monitor",         true,  104, 26, 16,               16,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "ram",       "RAM Monitor",         true,  144, 26, 128,              16,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "battery",   "Battery & Wattage",   true,  152, 26, -16,              16,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "caffeine",  "Caffeine Mode",       true,  58,  26, -176,             16,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "controls",  "Volume & Brightness", true,  212, 64, -16,              48,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "wifi",      "Wi-Fi & VPN",         true,  212, 30, -16,              120, NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "bluetooth", "Bluetooth",           true,  212, 30, -16,              160, NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "islands",   "Spatial Islands",     true,  88,  24, 16,               48,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "minimap",   "Minimap",             true,  168, 112,-16,              -16, NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "toolbar",   "Utility Toolbar",     true,  330, 42, 16,               -16, NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "dock",      "Pinned Apps Dock",    true,  380, 50, IL_WIDGET_CENTER, -16, NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "media",     "Media Controls",      true,  212, 212,-16,              200, NULL, NULL, NULL, widget_media_render, widget_media_tap, NULL },
 };
 
 /* ---- Config load/save (~/.config/infiniland/widgets.conf) ---- */
@@ -724,10 +724,16 @@ bool il_widgets_get_pos(struct il_widgets *ws, const char *id,
 			y = s->desc->default_y;
 		}
 	}
+	/* Always align every widget onto the active grid or its half-step */
+	double grid = ws->server ? fmax(4.0, ws->server->config.widget_grid_px) : 16.0;
+	double step = fmax(2.0, grid * 0.5);
+	x = round(x / step) * step;
+	y = round(y / step) * step;
+
 	if (x < 0.0) x = 0.0;
 	if (y < 0.0) y = 0.0;
-	if (x + w > (double)vp_w) x = fmax(0.0, (double)vp_w - w);
-	if (y + h > (double)vp_h) y = fmax(0.0, (double)vp_h - h);
+	if (x + w > (double)vp_w) x = floor(fmax(0.0, (double)vp_w - w) / step) * step;
+	if (y + h > (double)vp_h) y = floor(fmax(0.0, (double)vp_h - h) / step) * step;
 
 	s->rx = x; s->ry = y; s->rw = w; s->rh = h;
 	s->visible_last = s->enabled;

@@ -123,7 +123,8 @@ static inline bool il_server_hud_visible(const struct il_server *server)
 {
 	return !server->lockscreen.locked &&
 	       !server->overview.active &&
-	       (il_canvas_is_unfocused(&server->canvas) ||
+	       (server->widgets.edit_mode ||
+	        il_canvas_is_unfocused(&server->canvas) ||
 	        server->whiteboard.ink_mode ||
 	        server->launcher.open || server->power_panel.open ||
 	        server->network_panel.open || server->bluetooth_panel.open);
