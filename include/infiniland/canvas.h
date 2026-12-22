@@ -12,7 +12,7 @@
 
 struct il_bookmark {
 	bool used;
-	char name[32];
+	char name[128];
 	double x;
 	double y;
 	double zoom;
@@ -46,11 +46,23 @@ struct il_canvas {
 
 	int active_bookmark;
 	struct il_bookmark bookmarks[IL_CANVAS_MAX_BOOKMARKS];
+
+	/* Configurable zoom bounds/thresholds (synced from il_config) */
+	double min_zoom;
+	double max_zoom;
+	double unfocus_threshold;
+
+	/* Inline world-space island rename state */
+	int editing_bookmark;
+	char edit_buf[128];
 };
 
 static inline bool il_canvas_is_unfocused(const struct il_canvas *canvas)
 {
-	return !canvas->snap_focused && (canvas->zoom < IL_ZOOM_UNFOCUS_THRESHOLD);
+	double thr = (canvas->unfocus_threshold > 0.0)
+		? canvas->unfocus_threshold
+		: IL_ZOOM_UNFOCUS_THRESHOLD;
+	return !canvas->snap_focused && (canvas->zoom < thr);
 }
 
 static inline bool il_canvas_is_focused(const struct il_canvas *canvas)

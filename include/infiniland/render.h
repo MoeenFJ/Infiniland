@@ -63,6 +63,10 @@ enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double 
 bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx, double sy);
 bool il_render_ink_toolbar_handle_tap(struct il_server *server, int vp_w, double sx, double sy);
 
+/* Hit-test world-space island tag banners (returns bookmark index or -1). */
+int il_render_world_island_hit_test(struct il_server *server, int vp_w, int vp_h,
+		double sx, double sy);
+
 /* Hit-test & scrub top-right Volume / Brightness control sliders. */
 enum il_hud_control il_render_controls_hit_test(struct il_server *server,
 		int vp_w, int vp_h, double sx, double sy);

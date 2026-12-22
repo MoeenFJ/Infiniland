@@ -9,6 +9,7 @@
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/overview.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/screencast.h"
@@ -151,6 +152,11 @@ struct wlr_box il_render_gesture_pill_box(int vp_w, int vp_h)
 		.width = pw,
 		.height = 30,
 	};
+}
+
+static inline struct wlr_render_color cfg_col(struct il_color c)
+{
+	return (struct wlr_render_color){c.r, c.g, c.b, c.a};
 }
 
 static void draw_hud_pill(struct wlr_render_pass *pass,
@@ -452,7 +458,8 @@ static void render_infinite_grid(struct wlr_render_pass *pass,
 			&world_right, &world_bottom);
 
 	/* Subtle major grid lines */
-	const struct wlr_render_color major_col = {0.13f, 0.15f, 0.20f, 1.0f};
+	struct il_color gc = output->server->config.grid_color;
+	const struct wlr_render_color major_col = {gc.r * 0.65f, gc.g * 0.65f, gc.b * 0.65f, 1.0f};
 	double start_mx = floor(world_left / major_step) * major_step;
 	for (double wx = start_mx; wx <= world_right; wx += major_step) {
 		double sx, sy;
@@ -467,7 +474,7 @@ static void render_infinite_grid(struct wlr_render_pass *pass,
 	}
 
 	/* Minor grid dots */
-	const struct wlr_render_color dot_col = {0.20f, 0.23f, 0.30f, 1.0f};
+	const struct wlr_render_color dot_col = {gc.r, gc.g, gc.b, 1.0f};
 	double start_x = floor(world_left / step) * step;
 	double start_y = floor(world_top / step) * step;
 	for (double wy = start_y; wy <= world_bottom; wy += step) {
@@ -484,7 +491,8 @@ static void render_infinite_grid(struct wlr_render_pass *pass,
 	il_canvas_world_to_screen(canvas, vp_w, vp_h, 0.0, 0.0, &ox, &oy);
 	if (ox >= -24.0 && ox <= (double)vp_w + 24.0 &&
 	    oy >= -24.0 && oy <= (double)vp_h + 24.0) {
-		const struct wlr_render_color origin_col = {0.28f, 0.56f, 0.90f, 0.85f};
+		struct il_color ac = output->server->config.accent_color;
+		const struct wlr_render_color origin_col = {ac.r, ac.g, ac.b, 0.85f};
 		add_logical_rect(pass, output->wlr_output, ox - 14.0, oy - 1.0, 28.0, 2.0, origin_col);
 		add_logical_rect(pass, output->wlr_output, ox - 1.0, oy - 14.0, 2.0, 28.0, origin_col);
 	}
@@ -600,9 +608,10 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 
 		bool is_active = (focused == il_view_surface(view));
 		struct wlr_render_color border_col = is_active
-			? (struct wlr_render_color){0.30f, 0.55f, 1.0f, 0.90f}
+			? cfg_col(server->config.accent_color)
 			: (struct wlr_render_color){0.18f, 0.22f, 0.29f, 0.75f};
-		double bw = is_active ? 2.0 : 1.0;
+		double bw = is_active ? server->config.border_active_w : server->config.border_idle_w;
+		if (bw < 0.5) bw = 0.5;
 
 		bool unfocused = il_canvas_is_unfocused(canvas);
 		double tb_h = unfocused
@@ -1010,8 +1019,12 @@ static void render_snap_guides(struct wlr_render_pass *pass,
 static void draw_hud_pill(struct wlr_render_pass *pass,
 		struct wlr_output *wlr_output, double px, double py, double pw, double ph)
 {
-	add_logical_rect(pass, wlr_output, px, py, pw, ph,
-			(struct wlr_render_color){0.06f, 0.08f, 0.12f, 0.82f});
+	struct il_output *il_out = wlr_output->data;
+	struct wlr_render_color bg = {0.06f, 0.08f, 0.12f, 0.82f};
+	if (il_out && il_out->server) {
+		bg = cfg_col(il_out->server->config.hud_bg_color);
+	}
+	add_logical_rect(pass, wlr_output, px, py, pw, ph, bg);
 	add_logical_rect(pass, wlr_output, px, py, pw, 1.0,
 			(struct wlr_render_color){0.26f, 0.32f, 0.44f, 0.80f});
 	add_logical_rect(pass, wlr_output, px, py + ph - 1.0, pw, 1.0,
@@ -1230,6 +1243,33 @@ static void render_whiteboard_ink(struct wlr_render_pass *pass,
 	}
 }
 
+int il_render_world_island_hit_test(struct il_server *server, int vp_w, int vp_h,
+		double sx, double sy)
+{
+	const struct il_canvas *c = &server->canvas;
+	if (!il_canvas_is_unfocused(c)) {
+		return -1;
+	}
+	for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
+		const struct il_bookmark *bm = &c->bookmarks[i];
+		if (!bm->used) {
+			continue;
+		}
+		double wx, wy;
+		il_canvas_world_to_screen(c, vp_w, vp_h, bm->x, bm->y, &wx, &wy);
+		double tw = il_font_measure_width(bm->name, 1.5);
+		double pw = fmax(72.0, tw + 24.0);
+		double px = wx - pw * 0.5;
+		double py = wy - 16.0;
+		double ph = 28.0;
+		if (sx >= px - 8.0 && sx <= px + pw + 8.0 &&
+		    sy >= py - 6.0 && sy <= py + ph + 6.0) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
 static void render_world_islands(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
@@ -1244,16 +1284,33 @@ static void render_world_islands(struct wlr_render_pass *pass,
 		}
 		double sx, sy;
 		il_canvas_world_to_screen(c, vp_w, vp_h, bm->x, bm->y, &sx, &sy);
-		if (sx < -120.0 || sx > (double)vp_w + 120.0 ||
+		if (sx < -160.0 || sx > (double)vp_w + 160.0 ||
 		    sy < -60.0 || sy > (double)vp_h + 60.0) {
 			continue;
 		}
-		double tw = il_font_measure_width(bm->name, 1.5);
-		double pw = tw + 16.0;
-		draw_hud_pill(pass, output->wlr_output, sx - pw * 0.5, sy - 13.0, pw, 22.0);
-		il_font_draw(pass, output->wlr_output, bm->name,
-				sx - tw * 0.5, sy - 7.0, 1.5, tw + 2.0,
-				(struct wlr_render_color){0.96f, 0.78f, 0.34f, 0.96f});
+		bool editing = (c->editing_bookmark == (int)i);
+		const char *label = editing ? c->edit_buf : bm->name;
+		double tw = il_font_measure_width(label, editing ? 1.65 : 1.5);
+		double pw = editing ? fmax(160.0, tw + 34.0) : (tw + 20.0);
+		double ph = editing ? 30.0 : 24.0;
+		double px = sx - pw * 0.5;
+		double py = sy - ph * 0.5;
+		draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
+		if (editing) {
+			struct wlr_render_color ac = cfg_col(output->server->config.accent_color);
+			il_render_add_outline(pass, output->wlr_output, px, py, pw, ph, 1.8, ac);
+			il_font_draw(pass, output->wlr_output, label,
+					px + 12.0, py + 7.0, 1.65, pw - 26.0,
+					(struct wlr_render_color){0.96f, 0.98f, 1.0f, 1.0f});
+			double cur_x = px + 12.0 + tw + 2.0;
+			if (cur_x > px + pw - 10.0) cur_x = px + pw - 10.0;
+			add_logical_rect(pass, output->wlr_output,
+					cur_x, py + 6.0, 2.0, ph - 12.0, ac);
+		} else {
+			il_font_draw(pass, output->wlr_output, label,
+					sx - tw * 0.5, py + 5.0, 1.5, tw + 4.0,
+					(struct wlr_render_color){0.96f, 0.78f, 0.34f, 0.96f});
+		}
 	}
 }
 
@@ -1462,19 +1519,43 @@ static void render_gesture_pill(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
 	struct il_server *server = output->server;
-	if (!il_canvas_is_focused(&server->canvas) || server->osk.open || vp_w < 300) {
+	if (!il_canvas_is_focused(&server->canvas) || server->osk.open ||
+	    server->overview.active || vp_w < 300) {
 		return;
 	}
 	bool active = (server->input.touch_mode == IL_TOUCH_GESTURE_PILL);
+	double drag_up = active ? fmax(0.0, -server->input.pill_drag_dy) : 0.0;
 	double pw = (vp_w >= 540) ? 200.0 : 120.0;
 	double px = ((double)vp_w - pw) * 0.5;
-	double py = (double)vp_h - 11.0;
+	double lift = active ? fmin(drag_up * 0.32, 34.0) : 0.0;
+	double py = (double)vp_h - 11.0 - lift;
+	struct wlr_render_color ac = cfg_col(server->config.accent_color);
 	add_logical_rect(pass, output->wlr_output, px - 1.0, py - 1.0, pw + 2.0, 6.5,
 			(struct wlr_render_color){0.02f, 0.03f, 0.05f, 0.45f});
 	struct wlr_render_color col = active
-		? (struct wlr_render_color){0.35f, 0.92f, 0.88f, 0.95f}
+		? ac
 		: (struct wlr_render_color){0.86f, 0.91f, 0.98f, 0.52f};
 	add_logical_rect(pass, output->wlr_output, px, py, pw, 4.5, col);
+
+	if (active && drag_up >= 16.0) {
+		const char *lbl = NULL;
+		if (drag_up >= server->config.pill_overview_swipe) {
+			lbl = "ALL WINDOWS";
+		} else if (drag_up >= server->config.pill_unfocus_swipe) {
+			lbl = "UNFOCUS";
+		}
+		if (lbl) {
+			double tw = il_font_measure_width(lbl, 1.45);
+			double bw = tw + 24.0;
+			double bx = ((double)vp_w - bw) * 0.5;
+			double by = py - 32.0;
+			draw_hud_pill(pass, output->wlr_output, bx, by, bw, 24.0);
+			il_render_add_outline(pass, output->wlr_output, bx, by, bw, 24.0, 1.2, ac);
+			il_font_draw_bold(pass, output->wlr_output, lbl,
+					bx + 12.0, by + 5.0, 1.45, tw + 4.0,
+					(struct wlr_render_color){0.96f, 0.98f, 1.0f, 1.0f});
+		}
+	}
 }
 
 static void render_edge_feedback(struct wlr_render_pass *pass,
@@ -1529,7 +1610,7 @@ void il_render_output(struct il_output *output)
 
 	/* Clear whiteboard background */
 	add_logical_rect(pass, wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			(struct wlr_render_color){0.085f, 0.098f, 0.125f, 1.0f});
+			cfg_col(server->config.bg_color));
 
 	render_infinite_grid(pass, output, &server->canvas, vp_w, vp_h);
 	render_whiteboard_ink(pass, output, vp_w, vp_h);
@@ -1554,6 +1635,7 @@ void il_render_output(struct il_output *output)
 		render_ink_toolbar(pass, output, vp_w);
 	}
 
+	il_overview_render(pass, output, vp_w, vp_h, &now);
 	il_power_panel_render(pass, output, vp_w, vp_h);
 	il_launcher_render(pass, output, vp_w, vp_h);
 	il_network_panel_render(pass, output, vp_w, vp_h);

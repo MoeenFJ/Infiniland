@@ -7,6 +7,8 @@
 #include "infiniland/network_panel.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/overview.h"
+#include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
@@ -16,7 +18,9 @@
 
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <wlr/backend.h>
 #include <wlr/interfaces/wlr_keyboard.h>
@@ -310,17 +314,66 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 	bool handled = false;
 	uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		if (server->network_panel.open && server->network_panel.prompt_active) {
+		if (server->canvas.editing_bookmark >= 0) {
+			int idx = server->canvas.editing_bookmark;
+			char utf8[16] = {0};
+			int ulen = xkb_state_key_get_utf8(kb->wlr_keyboard->xkb_state, keycode, utf8, sizeof(utf8));
+			if (event->keycode == KEY_ESC) {
+				server->canvas.editing_bookmark = -1;
+				il_outputs_damage_all(server);
+			} else if (event->keycode == KEY_ENTER || event->keycode == KEY_KPENTER) {
+				if (idx >= 0 && idx < IL_CANVAS_MAX_BOOKMARKS &&
+				    server->canvas.bookmarks[idx].used &&
+				    server->canvas.edit_buf[0] != '\0') {
+					snprintf(server->canvas.bookmarks[idx].name,
+							sizeof(server->canvas.bookmarks[idx].name),
+							"%s", server->canvas.edit_buf);
+					il_persistence_mark_dirty(server);
+				}
+				server->canvas.editing_bookmark = -1;
+				il_outputs_damage_all(server);
+			} else if (event->keycode == KEY_BACKSPACE) {
+				size_t len = strlen(server->canvas.edit_buf);
+				while (len > 0 && ((unsigned char)server->canvas.edit_buf[len - 1] & 0xC0) == 0x80) {
+					len--;
+				}
+				if (len > 0) {
+					len--;
+				}
+				server->canvas.edit_buf[len] = '\0';
+				il_outputs_damage_all(server);
+			} else if (ulen > 0 && (unsigned char)utf8[0] >= 0x20) {
+				size_t len = strlen(server->canvas.edit_buf);
+				if (len + (size_t)ulen < sizeof(server->canvas.edit_buf)) {
+					memcpy(server->canvas.edit_buf + len, utf8, (size_t)ulen);
+					server->canvas.edit_buf[len + (size_t)ulen] = '\0';
+					il_outputs_damage_all(server);
+				}
+			}
+			handled = true;
+		}
+		if (!handled && server->network_panel.open && server->network_panel.prompt_active) {
 			char utf8[16] = {0};
 			xkb_state_key_get_utf8(kb->wlr_keyboard->xkb_state, keycode, utf8, sizeof(utf8));
 			if (il_network_panel_handle_key(server, event->keycode, utf8)) {
 				handled = true;
 			}
 		}
-		if (!handled && (server->launcher.open || server->power_panel.open ||
+		if (!handled && server->launcher.open) {
+			char utf8[16] = {0};
+			int ulen = xkb_state_key_get_utf8(kb->wlr_keyboard->xkb_state, keycode, utf8, sizeof(utf8));
+			xkb_keysym_t sym = (nsyms > 0) ? syms[0] : XKB_KEY_NoSymbol;
+			if (il_launcher_handle_key(server, sym, utf8, (ulen > 0) ? (size_t)ulen : 0)) {
+				handled = true;
+			}
+		}
+		if (!handled && (server->overview.active || server->launcher.open || server->power_panel.open ||
 		    server->network_panel.open || server->bluetooth_panel.open || server->osk.open)) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
+					if (server->overview.active) {
+						il_overview_close_restore(server);
+					}
 					il_launcher_close(server);
 					il_power_panel_close(server);
 					il_network_panel_close(server);
@@ -522,6 +575,16 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 		il_outputs_damage_all(server);
 	}
 
+	if (server->osk.open && server->osk.drag_mode != IL_OSK_DRAG_NONE) {
+		il_osk_handle_touch_motion(server, vp_w, vp_h, sx, sy);
+		return;
+	}
+
+	if (server->overview.active) {
+		il_overview_handle_motion(server, sx, sy);
+		return;
+	}
+
 	if (input->cursor_mode == IL_CURSOR_HUD_SLIDER) {
 		il_render_controls_drag(server, vp_w, vp_h,
 				(enum il_hud_control)input->active_slider, sx, false);
@@ -589,6 +652,10 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	double sy = input->cursor->y;
 
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (server->osk.open && server->osk.drag_mode != IL_OSK_DRAG_NONE) {
+			il_osk_handle_touch_up(server, ev->time_msec);
+			return;
+		}
 		if (input->cursor_mode != IL_CURSOR_PASSTHROUGH) {
 			bool was_pan = (input->cursor_mode == IL_CURSOR_PAN_CANVAS);
 			bool was_move = (input->cursor_mode == IL_CURSOR_MOVE_VIEW);
@@ -629,6 +696,10 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 
 	if (ev->button == BTN_LEFT && server->osk.open &&
 	    il_osk_handle_click(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
+		return;
+	}
+	if (ev->button == BTN_LEFT && server->overview.active) {
+		il_overview_handle_tap(server, vp_w, vp_h, sx, sy);
 		return;
 	}
 	double jump_wx, jump_wy;

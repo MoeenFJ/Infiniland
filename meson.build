@@ -31,6 +31,8 @@ libdrm_dep = dependency('libdrm')
 systemd_dep = dependency('libsystemd')
 pipewire_dep = dependency('libpipewire-0.3')
 cairo_dep = dependency('cairo')
+pangocairo_dep = dependency('pangocairo')
+glib_dep = dependency('glib-2.0')
 rsvg_dep = dependency('librsvg-2.0')
 xcb_dep = dependency('xcb')
 math_dep = cc.find_library('m', required: false)
@@ -59,6 +61,7 @@ inc = include_directories('include')
 sources = files(
   'src/main.c',
   'src/core/server.c',
+  'src/core/config.c',
   'src/core/screencast.c',
   'src/core/system.c',
   'src/core/persistence.c',
@@ -68,6 +71,7 @@ sources = files(
   'src/shell/xwayland.c',
   'src/shell/layer.c',
   'src/shell/launcher.c',
+  'src/shell/overview.c',
   'src/shell/bluetooth_panel.c',
   'src/shell/network_panel.c',
   'src/shell/power_panel.c',
@@ -95,6 +99,8 @@ executable(
     systemd_dep,
     pipewire_dep,
     cairo_dep,
+    pangocairo_dep,
+    glib_dep,
     rsvg_dep,
     xcb_dep,
     math_dep,

@@ -40,6 +40,7 @@ struct il_text_input_relay {
 
 void il_text_input_init(struct il_server *server);
 void il_text_input_focus_surface(struct il_server *server, struct wlr_surface *surface);
+bool il_text_input_commit_string(struct il_server *server, const char *utf8);
 
 /* Notify relay when an OSK layer-shell surface maps, resizes, or unmaps. */
 void il_osk_notify_visibility(struct il_server *server, bool visible, int height);

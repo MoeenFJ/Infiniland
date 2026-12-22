@@ -4,13 +4,15 @@
 #include <stdio.h>
 #include <string.h>
 
-static double clamp_zoom(double z)
+static double clamp_zoom_for(const struct il_canvas *canvas, double z)
 {
-	if (z < IL_CANVAS_MIN_ZOOM) {
-		return IL_CANVAS_MIN_ZOOM;
+	double lo = (canvas && canvas->min_zoom > 0.0) ? canvas->min_zoom : IL_CANVAS_MIN_ZOOM;
+	double hi = (canvas && canvas->max_zoom > lo) ? canvas->max_zoom : IL_CANVAS_MAX_ZOOM;
+	if (z < lo) {
+		return lo;
 	}
-	if (z > IL_CANVAS_MAX_ZOOM) {
-		return IL_CANVAS_MAX_ZOOM;
+	if (z > hi) {
+		return hi;
 	}
 	return z;
 }
@@ -22,6 +24,10 @@ void il_canvas_init(struct il_canvas *canvas)
 	canvas->cam_y = 0.0;
 	canvas->zoom = 1.0;
 	canvas->active_bookmark = -1;
+	canvas->editing_bookmark = -1;
+	canvas->min_zoom = IL_CANVAS_MIN_ZOOM;
+	canvas->max_zoom = IL_CANVAS_MAX_ZOOM;
+	canvas->unfocus_threshold = IL_ZOOM_UNFOCUS_THRESHOLD;
 }
 
 void il_canvas_world_to_screen(const struct il_canvas *canvas,
@@ -62,7 +68,7 @@ void il_canvas_zoom_at(struct il_canvas *canvas, int vp_w, int vp_h,
 	il_canvas_screen_to_world(canvas, vp_w, vp_h, anchor_sx, anchor_sy,
 			&anchor_wx, &anchor_wy);
 
-	double new_zoom = clamp_zoom(canvas->zoom * scale_factor);
+	double new_zoom = clamp_zoom_for(canvas, canvas->zoom * scale_factor);
 	canvas->zoom = new_zoom;
 	canvas->cam_x = anchor_wx - (anchor_sx - (double)vp_w * 0.5) / new_zoom;
 	canvas->cam_y = anchor_wy - (anchor_sy - (double)vp_h * 0.5) / new_zoom;
@@ -84,7 +90,7 @@ void il_canvas_fly_to(struct il_canvas *canvas, double wx, double wy, double zoo
 	canvas->snap_focused = false;
 	canvas->target_x = wx;
 	canvas->target_y = wy;
-	canvas->target_zoom = clamp_zoom(zoom);
+	canvas->target_zoom = clamp_zoom_for(canvas, zoom);
 }
 
 void il_canvas_start_inertia(struct il_canvas *canvas, double screen_vx, double screen_vy)

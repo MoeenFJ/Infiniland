@@ -1,7 +1,7 @@
 # Maintainer: Moeen <moeenfarhadi@gmail.com>
 pkgname=infiniland
 pkgver=0.1.0
-pkgrel=43
+pkgrel=44
 pkgdesc='Lightweight, touch-first infinite canvas Wayland compositor'
 arch=('aarch64' 'x86_64')
 url='https://github.com/MoeenFJ/Infiniland'
@@ -17,6 +17,7 @@ depends=(
     'seatd'
     'systemd-libs'
     'cairo'
+    'pango'
     'librsvg'
     'xorg-xwayland'
     'xdg-desktop-portal'
@@ -34,6 +35,8 @@ optdepends=(
     'foot: lightweight Wayland terminal'
     'wvkbd: touch on-screen keyboard'
     'squeekboard: Phosh/wlroots touch on-screen keyboard'
+    'python-gobject: Infiniland Settings app'
+    'libadwaita: Infiniland Settings app'
 )
 source=()
 
@@ -72,6 +75,10 @@ package() {
     meson install -C "$srcdir/build" --destdir "$pkgdir"
     local srcdir_root
     srcdir_root="$(cd "$(_src_dir)" && pwd)"
+    install -Dm755 "$srcdir_root/tools/infiniland-settings" \
+        "$pkgdir/usr/bin/infiniland-settings"
+    install -Dm644 "$srcdir_root/packaging/arch/infiniland-settings.desktop" \
+        "$pkgdir/usr/share/applications/infiniland-settings.desktop"
     install -Dm644 "$srcdir_root/packaging/arch/infiniland.desktop" \
         "$pkgdir/usr/share/wayland-sessions/infiniland.desktop"
     install -Dm644 "$srcdir_root/packaging/arch/infiniland-portals.conf" \

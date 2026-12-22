@@ -46,4 +46,12 @@
   - Plug `IL_VIEW_XWAYLAND` into the `il_view` abstraction for legacy X11 apps
   - Stronghold HD (Proton / DirectDraw 16-bit) freezes permanently after unfocusing to Firefox and refocusing (`0x77 != 0x74` `DDERR_WRONGMODE` on X11 `FocusOut`/refocus)
 - [ ] **PipeWire Screen Capture**
-  - Native fullscreen `org.freedesktop.impl.portal.ScreenCast` & `Screenshot` backend in `infiniland` streaming upright visible display frames over PipeWire + `zwlr_screencopy_v1`
+  - Native fullscreen `org.freedesktop.impl.portal.ScreenCast` & `Screenshot` backend in `infiniland` streaming upright visible display frames over PipeWire + `zwlr_screencopy_v1` (verified working in `0.1.0-43`)
+- [ ] **Japanese IME Support (`fcitx5` / `ibus`)**
+  - Font rendering for Japanese (Noto Sans CJK JP) works via PangoCairo; add full kana→kanji composition/preedit UI bridge via `input-method-v2` / `text-input-v3`
+- [ ] **Lockscreen (`ext-session-lock-v1`)**
+  - Built-in touch-first lockscreen using `wlr_session_lock_manager_v1` with PAM authentication, large PIN/passphrase keypad (reusing OSK/Pango), live clock/battery, and auto-lock on `PrepareForSleep` / idle (`ext-idle-notify-v1`)
+- [ ] **Canvas Background / Wallpapers**
+  - Support solid/gradient themes and image wallpapers (`PNG`/`JPG`/`WebP`) with viewport-fixed, subtle parallax (`0.2x`–`0.4x`), and tiled world-space paper/blueprint modes, plus optional Unfocused/Overview dimming
+- [ ] **Audio Mixer (PipeWire Native)**
+  - Leverage already-linked `libpipewire-0.3` for per-app playback stream sliders, input/output device switching, mute toggles, and optional level meters in both a quick HUD drawer and a Settings app tab

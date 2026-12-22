@@ -1,164 +1,348 @@
 #include "infiniland/font.h"
 #include "infiniland/render.h"
 
+#include <cairo/cairo.h>
+#include <libdrm/drm_fourcc.h>
+#include <math.h>
+#include <pango/pangocairo.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/box.h>
+#include <wlr/util/transform.h>
 
-/* 5x7 bitmap font (5 columns per glyph, 7 rows from bit 0=top to bit 6=bottom). */
-static const uint8_t FONT_5X7[96][5] = {
-	{0x00, 0x00, 0x00, 0x00, 0x00}, /* ' ' */
-	{0x00, 0x00, 0x5f, 0x00, 0x00}, /* '!' */
-	{0x00, 0x07, 0x00, 0x07, 0x00}, /* '"' */
-	{0x14, 0x7f, 0x14, 0x7f, 0x14}, /* '#' */
-	{0x24, 0x2a, 0x7f, 0x2a, 0x12}, /* '$' */
-	{0x23, 0x13, 0x08, 0x64, 0x62}, /* '%' */
-	{0x36, 0x49, 0x55, 0x22, 0x50}, /* '&' */
-	{0x00, 0x05, 0x03, 0x00, 0x00}, /* ''' */
-	{0x00, 0x1c, 0x22, 0x41, 0x00}, /* '(' */
-	{0x00, 0x41, 0x22, 0x1c, 0x00}, /* ')' */
-	{0x14, 0x08, 0x3e, 0x08, 0x14}, /* '*' */
-	{0x08, 0x08, 0x3e, 0x08, 0x08}, /* '+' */
-	{0x00, 0x50, 0x30, 0x00, 0x00}, /* ',' */
-	{0x08, 0x08, 0x08, 0x08, 0x08}, /* '-' */
-	{0x00, 0x60, 0x60, 0x00, 0x00}, /* '.' */
-	{0x20, 0x10, 0x08, 0x04, 0x02}, /* '/' */
-	{0x3e, 0x51, 0x49, 0x45, 0x3e}, /* '0' */
-	{0x00, 0x42, 0x7f, 0x40, 0x00}, /* '1' */
-	{0x42, 0x61, 0x51, 0x49, 0x46}, /* '2' */
-	{0x21, 0x41, 0x45, 0x4b, 0x31}, /* '3' */
-	{0x18, 0x14, 0x12, 0x7f, 0x10}, /* '4' */
-	{0x27, 0x45, 0x45, 0x45, 0x39}, /* '5' */
-	{0x3c, 0x4a, 0x49, 0x49, 0x30}, /* '6' */
-	{0x01, 0x71, 0x09, 0x05, 0x03}, /* '7' */
-	{0x36, 0x49, 0x49, 0x49, 0x36}, /* '8' */
-	{0x06, 0x49, 0x49, 0x29, 0x1e}, /* '9' */
-	{0x00, 0x36, 0x36, 0x00, 0x00}, /* ':' */
-	{0x00, 0x56, 0x36, 0x00, 0x00}, /* ';' */
-	{0x08, 0x14, 0x22, 0x41, 0x00}, /* '<' */
-	{0x14, 0x14, 0x14, 0x14, 0x14}, /* '=' */
-	{0x00, 0x41, 0x22, 0x14, 0x08}, /* '>' */
-	{0x02, 0x01, 0x51, 0x09, 0x06}, /* '?' */
-	{0x32, 0x49, 0x79, 0x41, 0x3e}, /* '@' */
-	{0x7e, 0x11, 0x11, 0x11, 0x7e}, /* 'A' */
-	{0x7f, 0x49, 0x49, 0x49, 0x36}, /* 'B' */
-	{0x3e, 0x41, 0x41, 0x41, 0x22}, /* 'C' */
-	{0x7f, 0x41, 0x41, 0x22, 0x1c}, /* 'D' */
-	{0x7f, 0x49, 0x49, 0x49, 0x41}, /* 'E' */
-	{0x7f, 0x09, 0x09, 0x09, 0x01}, /* 'F' */
-	{0x3e, 0x41, 0x49, 0x49, 0x7a}, /* 'G' */
-	{0x7f, 0x08, 0x08, 0x08, 0x7f}, /* 'H' */
-	{0x00, 0x41, 0x7f, 0x41, 0x00}, /* 'I' */
-	{0x20, 0x40, 0x41, 0x3f, 0x01}, /* 'J' */
-	{0x7f, 0x08, 0x14, 0x22, 0x41}, /* 'K' */
-	{0x7f, 0x40, 0x40, 0x40, 0x40}, /* 'L' */
-	{0x7f, 0x02, 0x0c, 0x02, 0x7f}, /* 'M' */
-	{0x7f, 0x04, 0x08, 0x10, 0x7f}, /* 'N' */
-	{0x3e, 0x41, 0x41, 0x41, 0x3e}, /* 'O' */
-	{0x7f, 0x09, 0x09, 0x09, 0x06}, /* 'P' */
-	{0x3e, 0x41, 0x51, 0x21, 0x5e}, /* 'Q' */
-	{0x7f, 0x09, 0x19, 0x29, 0x46}, /* 'R' */
-	{0x46, 0x49, 0x49, 0x49, 0x31}, /* 'S' */
-	{0x01, 0x01, 0x7f, 0x01, 0x01}, /* 'T' */
-	{0x3f, 0x40, 0x40, 0x40, 0x3f}, /* 'U' */
-	{0x1f, 0x20, 0x40, 0x20, 0x1f}, /* 'V' */
-	{0x3f, 0x40, 0x38, 0x40, 0x3f}, /* 'W' */
-	{0x63, 0x14, 0x08, 0x14, 0x63}, /* 'X' */
-	{0x07, 0x08, 0x70, 0x08, 0x07}, /* 'Y' */
-	{0x61, 0x51, 0x49, 0x45, 0x43}, /* 'Z' */
-	{0x00, 0x7f, 0x41, 0x41, 0x00}, /* '[' */
-	{0x02, 0x04, 0x08, 0x10, 0x20}, /* '\' */
-	{0x00, 0x41, 0x41, 0x7f, 0x00}, /* ']' */
-	{0x04, 0x02, 0x01, 0x02, 0x04}, /* '^' */
-	{0x40, 0x40, 0x40, 0x40, 0x40}, /* '_' */
-	{0x00, 0x01, 0x02, 0x04, 0x00}, /* '`' */
-	{0x20, 0x54, 0x54, 0x54, 0x78}, /* 'a' */
-	{0x7f, 0x48, 0x44, 0x44, 0x38}, /* 'b' */
-	{0x38, 0x44, 0x44, 0x44, 0x20}, /* 'c' */
-	{0x38, 0x44, 0x44, 0x48, 0x7f}, /* 'd' */
-	{0x38, 0x54, 0x54, 0x54, 0x18}, /* 'e' */
-	{0x08, 0x7e, 0x09, 0x01, 0x02}, /* 'f' */
-	{0x0c, 0x52, 0x52, 0x52, 0x3e}, /* 'g' */
-	{0x7f, 0x08, 0x04, 0x04, 0x78}, /* 'h' */
-	{0x00, 0x44, 0x7d, 0x40, 0x00}, /* 'i' */
-	{0x20, 0x40, 0x44, 0x3d, 0x00}, /* 'j' */
-	{0x7f, 0x10, 0x28, 0x44, 0x00}, /* 'k' */
-	{0x00, 0x41, 0x7f, 0x40, 0x00}, /* 'l' */
-	{0x7c, 0x04, 0x18, 0x04, 0x78}, /* 'm' */
-	{0x7c, 0x08, 0x04, 0x04, 0x78}, /* 'n' */
-	{0x38, 0x44, 0x44, 0x44, 0x38}, /* 'o' */
-	{0x7c, 0x14, 0x14, 0x14, 0x08}, /* 'p' */
-	{0x08, 0x14, 0x14, 0x18, 0x7c}, /* 'q' */
-	{0x7c, 0x08, 0x04, 0x04, 0x08}, /* 'r' */
-	{0x48, 0x54, 0x54, 0x54, 0x20}, /* 's' */
-	{0x04, 0x3f, 0x44, 0x40, 0x20}, /* 't' */
-	{0x3c, 0x40, 0x40, 0x20, 0x7c}, /* 'u' */
-	{0x1c, 0x20, 0x40, 0x20, 0x1c}, /* 'v' */
-	{0x3c, 0x40, 0x30, 0x40, 0x3c}, /* 'w' */
-	{0x44, 0x28, 0x10, 0x28, 0x44}, /* 'x' */
-	{0x0c, 0x50, 0x50, 0x50, 0x3c}, /* 'y' */
-	{0x44, 0x64, 0x54, 0x4c, 0x44}, /* 'z' */
-	{0x00, 0x08, 0x36, 0x41, 0x00}, /* '{' */
-	{0x00, 0x00, 0x7f, 0x00, 0x00}, /* '|' */
-	{0x00, 0x41, 0x36, 0x08, 0x00}, /* '}' */
-	{0x10, 0x08, 0x08, 0x10, 0x08}, /* '~' */
-	{0x00, 0x00, 0x00, 0x00, 0x00},
+#define FONT_CACHE_CAP 256
+#define FONT_DEFAULT_FAMILY "Sans"
+#define FONT_PX_FACTOR 8.2
+
+struct font_cache_entry {
+	bool used;
+	char *text;
+	int size_q;      /* px_size * 4 */
+	int max_w_q;     /* quantized max_width (0 = unlimited) */
+	int scale_q;     /* output scale * 4 */
+	bool bold;
+	uint8_t r, g, b, a;
+	int buf_w, buf_h;
+	double log_w, log_h;
+	uint64_t last_use;
+	struct wlr_texture *tex;
 };
+
+static struct wlr_renderer *g_renderer = NULL;
+static char g_font_family[128] = FONT_DEFAULT_FAMILY;
+static double g_font_scale = 1.0;
+static struct font_cache_entry g_cache[FONT_CACHE_CAP];
+static uint64_t g_use_seq = 0;
+
+/* Scratch context for measuring without allocating a real surface each time. */
+static cairo_surface_t *g_measure_surf = NULL;
+static cairo_t *g_measure_cr = NULL;
+
+static void ensure_measure_ctx(void)
+{
+	if (!g_measure_surf) {
+		g_measure_surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+		g_measure_cr = cairo_create(g_measure_surf);
+	}
+}
+
+void il_font_clear_cache(void)
+{
+	for (size_t i = 0; i < FONT_CACHE_CAP; i++) {
+		if (g_cache[i].tex) {
+			wlr_texture_destroy(g_cache[i].tex);
+			g_cache[i].tex = NULL;
+		}
+		free(g_cache[i].text);
+		g_cache[i].text = NULL;
+		g_cache[i].used = false;
+	}
+}
+
+void il_font_init(struct wlr_renderer *renderer)
+{
+	g_renderer = renderer;
+	ensure_measure_ctx();
+}
+
+void il_font_fini(void)
+{
+	il_font_clear_cache();
+	if (g_measure_cr) {
+		cairo_destroy(g_measure_cr);
+		g_measure_cr = NULL;
+	}
+	if (g_measure_surf) {
+		cairo_surface_destroy(g_measure_surf);
+		g_measure_surf = NULL;
+	}
+	g_renderer = NULL;
+}
+
+void il_font_set_family(const char *family)
+{
+	const char *f = (family && family[0]) ? family : FONT_DEFAULT_FAMILY;
+	if (strcmp(g_font_family, f) != 0) {
+		snprintf(g_font_family, sizeof(g_font_family), "%s", f);
+		il_font_clear_cache();
+	}
+}
+
+const char *il_font_get_family(void)
+{
+	return g_font_family;
+}
+
+void il_font_set_size_scale(double scale)
+{
+	if (scale < 0.6) scale = 0.6;
+	if (scale > 2.2) scale = 2.2;
+	if (fabs(g_font_scale - scale) > 0.01) {
+		g_font_scale = scale;
+		il_font_clear_cache();
+	}
+}
+
+double il_font_get_size_scale(void)
+{
+	return g_font_scale;
+}
+
+static PangoFontDescription *make_font_desc(double px_size, bool bold)
+{
+	double target_px = px_size * FONT_PX_FACTOR * g_font_scale;
+	if (target_px < 4.0) target_px = 4.0;
+	if (target_px > 96.0) target_px = 96.0;
+
+	PangoFontDescription *desc = pango_font_description_new();
+	pango_font_description_set_family(desc, g_font_family);
+	pango_font_description_set_weight(desc, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
+	pango_font_description_set_absolute_size(desc, target_px * PANGO_SCALE);
+	return desc;
+}
 
 double il_font_measure_width(const char *text, double px_size)
 {
-	if (!text || text[0] == '\0') {
+	if (!text || text[0] == '\0' || px_size <= 0.2) {
 		return 0.0;
 	}
-	size_t len = strlen(text);
-	return (double)len * 6.0 * px_size - px_size;
+	ensure_measure_ctx();
+	if (!g_measure_cr) {
+		return (double)strlen(text) * 6.0 * px_size;
+	}
+
+	PangoLayout *layout = pango_cairo_create_layout(g_measure_cr);
+	PangoFontDescription *desc = make_font_desc(px_size, false);
+	pango_layout_set_font_description(layout, desc);
+	pango_layout_set_auto_dir(layout, TRUE);
+	pango_layout_set_single_paragraph_mode(layout, TRUE);
+	pango_layout_set_text(layout, text, -1);
+
+	int w = 0, h = 0;
+	pango_layout_get_pixel_size(layout, &w, &h);
+	pango_font_description_free(desc);
+	g_object_unref(layout);
+	return (double)w;
+}
+
+double il_font_line_height(double px_size)
+{
+	if (px_size <= 0.2) {
+		return 0.0;
+	}
+	return px_size * FONT_PX_FACTOR * g_font_scale * 1.25;
+}
+
+static uint8_t f_to_u8(float v)
+{
+	if (v < 0.0f) v = 0.0f;
+	if (v > 1.0f) v = 1.0f;
+	return (uint8_t)lroundf(v * 255.0f);
+}
+
+static struct font_cache_entry *find_or_evict(const char *text, int size_q,
+		int max_w_q, int scale_q, bool bold,
+		uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool *out_hit)
+{
+	size_t free_idx = FONT_CACHE_CAP;
+	size_t lru_idx = 0;
+	uint64_t lru_seq = UINT64_MAX;
+
+	for (size_t i = 0; i < FONT_CACHE_CAP; i++) {
+		struct font_cache_entry *e = &g_cache[i];
+		if (!e->used) {
+			if (free_idx == FONT_CACHE_CAP) {
+				free_idx = i;
+			}
+			continue;
+		}
+		if (e->size_q == size_q && e->max_w_q == max_w_q &&
+		    e->scale_q == scale_q && e->bold == bold &&
+		    e->r == r && e->g == g && e->b == b && e->a == a &&
+		    e->text && strcmp(e->text, text) == 0) {
+			e->last_use = ++g_use_seq;
+			*out_hit = true;
+			return e;
+		}
+		if (e->last_use < lru_seq) {
+			lru_seq = e->last_use;
+			lru_idx = i;
+		}
+	}
+
+	*out_hit = false;
+	size_t idx = (free_idx < FONT_CACHE_CAP) ? free_idx : lru_idx;
+	struct font_cache_entry *slot = &g_cache[idx];
+	if (slot->tex) {
+		wlr_texture_destroy(slot->tex);
+		slot->tex = NULL;
+	}
+	free(slot->text);
+	memset(slot, 0, sizeof(*slot));
+	return slot;
+}
+
+static void draw_internal(struct wlr_render_pass *pass, struct wlr_output *output,
+		const char *text, double lx, double ly, double px_size,
+		double max_width, bool bold, struct wlr_render_color color)
+{
+	if (!pass || !output || !g_renderer || !text || text[0] == '\0' || px_size <= 0.25) {
+		return;
+	}
+
+	double eff_scale = (output->scale > 0.1f) ? (double)output->scale : 1.0;
+	if (eff_scale > 3.0) eff_scale = 3.0;
+
+	/* Quantize zoom/size/max_width so smooth zooming doesn't thrash texture cache. */
+	int size_q = (int)llround(px_size * 4.0);
+	if (size_q < 2) size_q = 2;
+	double q_px_size = (double)size_q * 0.25;
+
+	int scale_q = (int)llround(eff_scale * 4.0);
+	double q_scale = (double)scale_q * 0.25;
+
+	int max_w_q = 0;
+	if (max_width > 0.0) {
+		max_w_q = (int)ceil(max_width / 8.0) * 8;
+		if (max_w_q < 8) max_w_q = 8;
+	}
+
+	uint8_t r8 = f_to_u8(color.r);
+	uint8_t g8 = f_to_u8(color.g);
+	uint8_t b8 = f_to_u8(color.b);
+	uint8_t a8 = f_to_u8(color.a);
+
+	bool hit = false;
+	struct font_cache_entry *e = find_or_evict(
+			text, size_q, max_w_q, scale_q, bold, r8, g8, b8, a8, &hit);
+
+	if (!hit) {
+		ensure_measure_ctx();
+		PangoLayout *layout = pango_cairo_create_layout(g_measure_cr);
+		PangoFontDescription *desc = make_font_desc(q_px_size, bold);
+		pango_layout_set_font_description(layout, desc);
+		pango_layout_set_auto_dir(layout, TRUE);
+		pango_layout_set_single_paragraph_mode(layout, TRUE);
+		if (max_w_q > 0) {
+			pango_layout_set_width(layout, (int)llround((double)max_w_q * PANGO_SCALE));
+			pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+		}
+		pango_layout_set_text(layout, text, -1);
+
+		int lw_px = 0, lh_px = 0;
+		pango_layout_get_pixel_size(layout, &lw_px, &lh_px);
+		pango_font_description_free(desc);
+
+		if (lw_px <= 0 || lh_px <= 0) {
+			g_object_unref(layout);
+			return;
+		}
+		/* Add tiny padding for antialiasing/descenders/combining diacritics (Persian/CJK). */
+		int pad = 2;
+		int bw = (int)ceil(((double)lw_px + pad * 2) * q_scale);
+		int bh = (int)ceil(((double)lh_px + pad * 2) * q_scale);
+		if (bw > 4096) bw = 4096;
+		if (bh > 512) bh = 512;
+
+		cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bw, bh);
+		cairo_t *cr = cairo_create(surf);
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+		cairo_scale(cr, q_scale, q_scale);
+		cairo_move_to(cr, (double)pad, (double)pad);
+		cairo_set_source_rgba(cr,
+				(double)r8 / 255.0,
+				(double)g8 / 255.0,
+				(double)b8 / 255.0,
+				(double)a8 / 255.0);
+		pango_cairo_update_layout(cr, layout);
+		pango_cairo_show_layout(cr, layout);
+		cairo_surface_flush(surf);
+
+		const unsigned char *data = cairo_image_surface_get_data(surf);
+		int stride = cairo_image_surface_get_stride(surf);
+		struct wlr_texture *tex = wlr_texture_from_pixels(
+				g_renderer, DRM_FORMAT_ARGB8888, (uint32_t)stride,
+				(uint32_t)bw, (uint32_t)bh, data);
+
+		cairo_destroy(cr);
+		cairo_surface_destroy(surf);
+		g_object_unref(layout);
+
+		if (!tex) {
+			return;
+		}
+
+		e->used = true;
+		e->text = strdup(text);
+		e->size_q = size_q;
+		e->max_w_q = max_w_q;
+		e->scale_q = scale_q;
+		e->bold = bold;
+		e->r = r8; e->g = g8; e->b = b8; e->a = a8;
+		e->buf_w = bw;
+		e->buf_h = bh;
+		e->log_w = (double)bw / q_scale;
+		e->log_h = (double)bh / q_scale;
+		e->last_use = ++g_use_seq;
+		e->tex = tex;
+	}
+
+	if (!e->tex) {
+		return;
+	}
+
+	/* Shift slightly up-left to compensate for 2px glyph padding and match baseline box. */
+	double dx = lx - 2.0;
+	double dy = ly - 3.5;
+	struct wlr_box dst = il_render_to_buffer_box(output, dx, dy, e->log_w, e->log_h);
+	wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+		.texture = e->tex,
+		.src_box = { .x = 0, .y = 0, .width = e->buf_w, .height = e->buf_h },
+		.dst_box = dst,
+		.clip = il_render_current_clip(),
+		.transform = output->transform,
+		.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+	});
 }
 
 void il_font_draw(struct wlr_render_pass *pass, struct wlr_output *output,
 		const char *text, double lx, double ly, double px_size,
 		double max_width, struct wlr_render_color color)
 {
-	if (!text || px_size <= 0.2) {
-		return;
-	}
+	draw_internal(pass, output, text, lx, ly, px_size, max_width, false, color);
+}
 
-	double cursor_x = lx;
-	double step_x = 6.0 * px_size;
-	for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
-		if (max_width > 0.0 && (cursor_x - lx + 5.0 * px_size) > max_width) {
-			break;
-		}
-		unsigned char ch = *p;
-		if (ch < 0x20 || ch > 0x7e) {
-			ch = '?';
-		}
-		const uint8_t *cols = FONT_5X7[ch - 0x20];
-
-		/* Merge horizontally contiguous set pixels per row to minimize rects. */
-		for (int row = 0; row < 7; row++) {
-			uint8_t mask = (uint8_t)(1u << row);
-			int col = 0;
-			while (col < 5) {
-				if ((cols[col] & mask) == 0) {
-					col++;
-					continue;
-				}
-				int end = col + 1;
-				while (end < 5 && (cols[end] & mask) != 0) {
-					end++;
-				}
-				wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
-					.box = il_render_to_buffer_box(output,
-							cursor_x + (double)col * px_size,
-							ly + (double)row * px_size,
-							(double)(end - col) * px_size,
-							px_size),
-					.clip = il_render_current_clip(),
-					.color = color,
-				});
-				col = end;
-			}
-		}
-		cursor_x += step_x;
-	}
+void il_font_draw_bold(struct wlr_render_pass *pass, struct wlr_output *output,
+		const char *text, double lx, double ly, double px_size,
+		double max_width, struct wlr_render_color color)
+{
+	draw_internal(pass, output, text, lx, ly, px_size, max_width, true, color);
 }

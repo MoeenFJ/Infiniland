@@ -2,6 +2,7 @@
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
 #include "infiniland/layer.h"
+#include "infiniland/overview.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
 #include "infiniland/view.h"
@@ -146,24 +147,25 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 
 	double anim_dt = (dt > 0.0 && dt < 0.1) ? dt : 0.016;
 	bool launcher_active = il_launcher_tick(server, anim_dt);
+	bool overview_active = il_overview_tick(server, anim_dt);
 
-	if (moved || edge_panning || launcher_active) {
+	if (moved || edge_panning || launcher_active || overview_active) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
 	if (output->wlr_output->needs_frame && !output->needs_frame &&
-	    !moved && !edge_panning && !launcher_active) {
+	    !moved && !edge_panning && !launcher_active && !overview_active) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
 	if (output->needs_frame || output->wlr_output->needs_frame ||
-	    moved || edge_panning || launcher_active) {
+	    moved || edge_panning || launcher_active || overview_active) {
 		output->needs_frame = false;
 		il_render_output(output);
 	}
 
 	if (server->canvas.animating || server->canvas.inertia_active ||
-	    edge_panning || launcher_active) {
+	    edge_panning || launcher_active || overview_active) {
 		wlr_output_schedule_frame(output->wlr_output);
 	}
 }

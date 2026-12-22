@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""Infiniland Settings — live GTK4 + libadwaita preferences editor.
+
+Writes ~/.config/infiniland/config.conf atomically (tmp + os.replace) so the
+running Infiniland compositor reloads changes immediately via inotify.
+"""
+
+import os
+import sys
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+DEFAULTS = {
+    # Appearance
+    "font_family": "Sans",
+    "font_scale": 1.0,
+    "bg_color": "#161920",
+    "grid_color": "#2b3647",
+    "grid_alpha": 0.45,
+    "accent_color": "#59e0db",
+    "hud_bg_color": "#171c29",
+    "hud_bg_alpha": 0.90,
+    "border_active_w": 2.0,
+    "border_idle_w": 1.0,
+    # Canvas & Gestures
+    "zoom_unfocus_threshold": 0.60,
+    "zoom_min": 0.12,
+    "zoom_max": 4.00,
+    "edge_swipe_zone": 26.0,
+    "edge_swipe_dist": 42.0,
+    "pill_unfocus_swipe": 30.0,
+    "pill_overview_swipe": 115.0,
+    "palm_reject_ms": 300,
+    "stylus_swap_buttons": True,
+    # OSK
+    "osk_floating": False,
+    "osk_x": -1.0,
+    "osk_y": -1.0,
+    "osk_width_frac": 0.96,
+    "osk_height_px": 290.0,
+    "osk_width_frac_portrait": 0.98,
+    "osk_height_px_portrait": 320.0,
+    "osk_opacity": 0.96,
+    "osk_show_fn_row": True,
+    "osk_show_num_row": True,
+    "osk_show_arrows": True,
+    "osk_key_preview": True,
+    "osk_lang": 0,
+    "osk_bg_color": "#12161f",
+    "osk_key_color": "#212938",
+    # Launcher
+    "launcher_sort": 0,
+    "launcher_cols": 6,
+    "launcher_auto_osk": True,
+    "launcher_show_pinned": True,
+}
+
+BOOL_KEYS = {
+    "stylus_swap_buttons",
+    "osk_floating",
+    "osk_show_fn_row",
+    "osk_show_num_row",
+    "osk_show_arrows",
+    "osk_key_preview",
+    "launcher_auto_osk",
+    "launcher_show_pinned",
+}
+
+INT_KEYS = {"palm_reject_ms", "osk_lang", "launcher_sort", "launcher_cols"}
+FLOAT_KEYS = {
+    "font_scale",
+    "grid_alpha",
+    "hud_bg_alpha",
+    "border_active_w",
+    "border_idle_w",
+    "zoom_unfocus_threshold",
+    "zoom_min",
+    "zoom_max",
+    "edge_swipe_zone",
+    "edge_swipe_dist",
+    "pill_unfocus_swipe",
+    "pill_overview_swipe",
+    "osk_x",
+    "osk_y",
+    "osk_width_frac",
+    "osk_height_px",
+    "osk_width_frac_portrait",
+    "osk_height_px_portrait",
+    "osk_opacity",
+}
+
+
+def config_paths():
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        cfg_dir = os.path.join(xdg, "infiniland")
+    else:
+        cfg_dir = os.path.join(os.path.expanduser("~"), ".config", "infiniland")
+    return cfg_dir, os.path.join(cfg_dir, "config.conf")
+
+
+def parse_bool(val, fallback):
+    s = val.strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return fallback
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    _, path = config_paths()
+    if not os.path.exists(path):
+        return cfg
+    try:
+        with open(path, "r", encoding="utf-8") as fp:
+            for raw in fp:
+                line = raw.strip()
+                if not line or line.startswith(("#", ";", "[")) or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if k not in cfg:
+                    continue
+                try:
+                    if k in BOOL_KEYS:
+                        cfg[k] = parse_bool(v, cfg[k])
+                    elif k in INT_KEYS:
+                        cfg[k] = int(float(v))
+                    elif k in FLOAT_KEYS:
+                        cfg[k] = float(v)
+                    else:
+                        cfg[k] = v
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return cfg
+
+
+def save_config(cfg):
+    cfg_dir, path = config_paths()
+    os.makedirs(cfg_dir, exist_ok=True)
+    tmp = path + ".tmp"
+
+    def b(key):
+        return 1 if cfg[key] else 0
+
+    lines = [
+        "# Infiniland configuration (live-reloaded automatically)",
+        "",
+        "[appearance]",
+        f"font_family={cfg['font_family']}",
+        f"font_scale={cfg['font_scale']:.2f}",
+        f"bg_color={cfg['bg_color']}",
+        f"grid_color={cfg['grid_color']}",
+        f"grid_alpha={cfg['grid_alpha']:.2f}",
+        f"accent_color={cfg['accent_color']}",
+        f"hud_bg_color={cfg['hud_bg_color']}",
+        f"hud_bg_alpha={cfg['hud_bg_alpha']:.2f}",
+        f"border_active_w={cfg['border_active_w']:.1f}",
+        f"border_idle_w={cfg['border_idle_w']:.1f}",
+        "",
+        "[canvas]",
+        f"zoom_unfocus_threshold={cfg['zoom_unfocus_threshold']:.2f}",
+        f"zoom_min={cfg['zoom_min']:.2f}",
+        f"zoom_max={cfg['zoom_max']:.2f}",
+        f"edge_swipe_zone={cfg['edge_swipe_zone']:.0f}",
+        f"edge_swipe_dist={cfg['edge_swipe_dist']:.0f}",
+        f"pill_unfocus_swipe={cfg['pill_unfocus_swipe']:.0f}",
+        f"pill_overview_swipe={cfg['pill_overview_swipe']:.0f}",
+        f"palm_reject_ms={int(cfg['palm_reject_ms'])}",
+        f"stylus_swap_buttons={b('stylus_swap_buttons')}",
+        "",
+        "[osk]",
+        f"osk_floating={b('osk_floating')}",
+        f"osk_x={cfg['osk_x']:.0f}",
+        f"osk_y={cfg['osk_y']:.0f}",
+        f"osk_width_frac={cfg['osk_width_frac']:.2f}",
+        f"osk_height_px={cfg['osk_height_px']:.0f}",
+        f"osk_width_frac_portrait={cfg['osk_width_frac_portrait']:.2f}",
+        f"osk_height_px_portrait={cfg['osk_height_px_portrait']:.0f}",
+        f"osk_opacity={cfg['osk_opacity']:.2f}",
+        f"osk_show_fn_row={b('osk_show_fn_row')}",
+        f"osk_show_num_row={b('osk_show_num_row')}",
+        f"osk_show_arrows={b('osk_show_arrows')}",
+        f"osk_key_preview={b('osk_key_preview')}",
+        f"osk_lang={int(cfg['osk_lang'])}",
+        f"osk_bg_color={cfg['osk_bg_color']}",
+        f"osk_key_color={cfg['osk_key_color']}",
+        "",
+        "[launcher]",
+        f"launcher_sort={int(cfg['launcher_sort'])}",
+        f"launcher_cols={int(cfg['launcher_cols'])}",
+        f"launcher_auto_osk={b('launcher_auto_osk')}",
+        f"launcher_show_pinned={b('launcher_show_pinned')}",
+        "",
+    ]
+    with open(tmp, "w", encoding="utf-8") as fp:
+        fp.write("\n".join(lines))
+    os.replace(tmp, path)
+
+
+def rgba_from_hex(hex_str):
+    rgba = Gdk.RGBA()
+    if not rgba.parse(hex_str):
+        rgba.parse("#59e0db")
+    return rgba
+
+
+def hex_from_rgba(rgba):
+    r = max(0, min(255, int(round(rgba.red * 255.0))))
+    g = max(0, min(255, int(round(rgba.green * 255.0))))
+    b = max(0, min(255, int(round(rgba.blue * 255.0))))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+class SettingsWindow(Adw.PreferencesWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Infiniland Settings")
+        self.set_default_size(680, 620)
+        self.set_search_enabled(True)
+        self.cfg = load_config()
+        self._save_timer = None
+        self._updating = False
+        self._setters = []
+
+        self._build_appearance_page()
+        self._build_canvas_page()
+        self._build_osk_page()
+        self._build_launcher_page()
+
+    def _schedule_save(self):
+        if self._updating:
+            return
+        if self._save_timer is not None:
+            GLib.source_remove(self._save_timer)
+        self._save_timer = GLib.timeout_add(120, self._flush_save)
+
+    def _flush_save(self):
+        self._save_timer = None
+        # Ensure overview swipe stays above unfocus swipe
+        if self.cfg["pill_overview_swipe"] < self.cfg["pill_unfocus_swipe"] + 30.0:
+            self.cfg["pill_overview_swipe"] = self.cfg["pill_unfocus_swipe"] + 30.0
+        try:
+            save_config(self.cfg)
+        except OSError as exc:
+            self.add_toast(Adw.Toast(title=f"Save failed: {exc}"))
+        return False
+
+    def _reset_defaults(self, _btn):
+        self.cfg = dict(DEFAULTS)
+        self._updating = True
+        for setter in self._setters:
+            setter()
+        self._updating = False
+        self._flush_save()
+        self.add_toast(Adw.Toast(title="Defaults restored"))
+
+    def _add_switch(self, group, key, title, subtitle=None):
+        row = Adw.SwitchRow(title=title)
+        if subtitle:
+            row.set_subtitle(subtitle)
+        row.set_active(bool(self.cfg[key]))
+
+        def on_changed(r, _pspec):
+            self.cfg[key] = r.get_active()
+            self._schedule_save()
+
+        row.connect("notify::active", on_changed)
+        self._setters.append(lambda: row.set_active(bool(self.cfg[key])))
+        group.add(row)
+        return row
+
+    def _add_spin(self, group, key, title, subtitle, lo, hi, step, digits=0, as_int=False):
+        adj = Gtk.Adjustment(value=self.cfg[key], lower=lo, upper=hi, step_increment=step)
+        row = Adw.SpinRow(title=title, adjustment=adj, digits=digits)
+        if subtitle:
+            row.set_subtitle(subtitle)
+
+        def on_changed(r, _pspec):
+            v = r.get_value()
+            self.cfg[key] = int(round(v)) if as_int else v
+            self._schedule_save()
+
+        row.connect("notify::value", on_changed)
+        self._setters.append(lambda: row.set_value(self.cfg[key]))
+        group.add(row)
+        return row
+
+    def _add_color(self, group, key, title, subtitle=None):
+        row = Adw.ActionRow(title=title)
+        if subtitle:
+            row.set_subtitle(subtitle)
+        dialog = Gtk.ColorDialog(with_alpha=False)
+        btn = Gtk.ColorDialogButton(dialog=dialog, valign=Gtk.Align.CENTER)
+        btn.set_rgba(rgba_from_hex(self.cfg[key]))
+
+        def on_rgba(b, _pspec):
+            self.cfg[key] = hex_from_rgba(b.get_rgba())
+            self._schedule_save()
+
+        btn.connect("notify::rgba", on_rgba)
+        self._setters.append(lambda: btn.set_rgba(rgba_from_hex(self.cfg[key])))
+        row.add_suffix(btn)
+        row.set_activatable_widget(btn)
+        group.add(row)
+        return row
+
+    def _add_combo(self, group, key, title, subtitle, options):
+        model = Gtk.StringList.new(options)
+        row = Adw.ComboRow(title=title, model=model)
+        if subtitle:
+            row.set_subtitle(subtitle)
+        idx = max(0, min(len(options) - 1, int(self.cfg[key])))
+        row.set_selected(idx)
+
+        def on_sel(r, _pspec):
+            self.cfg[key] = r.get_selected()
+            self._schedule_save()
+
+        row.connect("notify::selected", on_sel)
+        self._setters.append(
+            lambda: row.set_selected(max(0, min(len(options) - 1, int(self.cfg[key]))))
+        )
+        group.add(row)
+        return row
+
+    def _build_appearance_page(self):
+        page = Adw.PreferencesPage(
+            title="Appearance", icon_name="applications-graphics-symbolic"
+        )
+        self.add(page)
+
+        font_grp = Adw.PreferencesGroup(
+            title="Typography",
+            description="PangoCairo + HarfBuzz font shaping with automatic Persian and CJK fallback.",
+        )
+        page.add(font_grp)
+
+        fam_row = Adw.EntryRow(title="Font family")
+        fam_row.set_text(str(self.cfg["font_family"]))
+
+        def on_fam(r):
+            txt = r.get_text().strip()
+            self.cfg["font_family"] = txt if txt else "Sans"
+            self._schedule_save()
+
+        fam_row.connect("changed", on_fam)
+        self._setters.append(lambda: fam_row.set_text(str(self.cfg["font_family"])))
+        font_grp.add(fam_row)
+
+        self._add_spin(
+            font_grp,
+            "font_scale",
+            "Font scale",
+            "Multiplier applied to all compositor UI labels",
+            0.70,
+            2.00,
+            0.05,
+            digits=2,
+        )
+
+        col_grp = Adw.PreferencesGroup(title="Colors & Opacity")
+        page.add(col_grp)
+        self._add_color(col_grp, "bg_color", "Canvas background")
+        self._add_color(col_grp, "grid_color", "Grid color")
+        self._add_spin(col_grp, "grid_alpha", "Grid opacity", None, 0.0, 1.0, 0.05, digits=2)
+        self._add_color(col_grp, "accent_color", "Accent color", "Active borders, origin crosshair, pill")
+        self._add_color(col_grp, "hud_bg_color", "HUD panel background")
+        self._add_spin(col_grp, "hud_bg_alpha", "HUD opacity", None, 0.10, 1.0, 0.05, digits=2)
+
+        border_grp = Adw.PreferencesGroup(title="Window Borders")
+        page.add(border_grp)
+        self._add_spin(border_grp, "border_active_w", "Active border width (px)", None, 1.0, 6.0, 0.5, digits=1)
+        self._add_spin(border_grp, "border_idle_w", "Inactive border width (px)", None, 0.0, 4.0, 0.5, digits=1)
+
+        reset_grp = Adw.PreferencesGroup()
+        page.add(reset_grp)
+        reset_row = Adw.ActionRow(
+            title="Reset all settings",
+            subtitle="Restore factory defaults in config.conf",
+        )
+        reset_btn = Gtk.Button(label="Reset", valign=Gtk.Align.CENTER)
+        reset_btn.add_css_class("destructive-action")
+        reset_btn.connect("clicked", self._reset_defaults)
+        reset_row.add_suffix(reset_btn)
+        reset_grp.add(reset_row)
+
+    def _build_canvas_page(self):
+        page = Adw.PreferencesPage(
+            title="Canvas & Gestures", icon_name="preferences-desktop-gestures-symbolic"
+        )
+        self.add(page)
+
+        zoom_grp = Adw.PreferencesGroup(title="Canvas Zoom")
+        page.add(zoom_grp)
+        self._add_spin(
+            zoom_grp,
+            "zoom_unfocus_threshold",
+            "Unfocus threshold",
+            "Below this zoom level, HUD appears and touches move windows",
+            0.25,
+            0.95,
+            0.02,
+            digits=2,
+        )
+        self._add_spin(zoom_grp, "zoom_min", "Minimum zoom", None, 0.05, 0.50, 0.01, digits=2)
+        self._add_spin(zoom_grp, "zoom_max", "Maximum zoom", None, 1.50, 8.00, 0.25, digits=2)
+
+        gest_grp = Adw.PreferencesGroup(title="Edges & Gesture Pill")
+        page.add(gest_grp)
+        self._add_spin(gest_grp, "edge_swipe_zone", "Edge swipe zone (px)", None, 10, 64, 2)
+        self._add_spin(gest_grp, "edge_swipe_dist", "Edge swipe distance (px)", None, 20, 140, 2)
+        self._add_spin(
+            gest_grp,
+            "pill_unfocus_swipe",
+            "Pill swipe up: Unfocus (px)",
+            "Short swipe up zooms out to show HUD",
+            16,
+            90,
+            2,
+        )
+        self._add_spin(
+            gest_grp,
+            "pill_overview_swipe",
+            "Pill swipe up: All Windows (px)",
+            "Deep swipe up opens spatial exposé overview",
+            65,
+            320,
+            5,
+        )
+
+        pen_grp = Adw.PreferencesGroup(title="Stylus & Palm Rejection")
+        page.add(pen_grp)
+        self._add_spin(
+            pen_grp,
+            "palm_reject_ms",
+            "Palm rejection window (ms)",
+            "Ignore accidental touch briefly after pen lifts",
+            0,
+            1500,
+            25,
+            as_int=True,
+        )
+        self._add_switch(
+            pen_grp,
+            "stylus_swap_buttons",
+            "Swap stylus barrel buttons",
+            "Flip primary and secondary side buttons",
+        )
+
+    def _build_osk_page(self):
+        page = Adw.PreferencesPage(
+            title="Keyboard", icon_name="input-keyboard-symbolic"
+        )
+        self.add(page)
+
+        mode_grp = Adw.PreferencesGroup(title="Placement & Layout")
+        page.add(mode_grp)
+        self._add_switch(mode_grp, "osk_floating", "Floating keyboard", "Drag the top grip bar to move or bottom-right corner to resize")
+        self._add_combo(
+            mode_grp,
+            "osk_lang",
+            "Default layout",
+            "Also toggleable directly from the keyboard bar",
+            ["English (EN)", "Persian (FA)"],
+        )
+        self._add_switch(mode_grp, "osk_show_fn_row", "Show Esc / F1–F12 row")
+        self._add_switch(mode_grp, "osk_show_num_row", "Show number row")
+        self._add_switch(mode_grp, "osk_show_arrows", "Show arrow keys")
+        self._add_switch(mode_grp, "osk_key_preview", "Show key preview popup")
+
+        size_grp = Adw.PreferencesGroup(title="Sizing & Appearance")
+        page.add(size_grp)
+        self._add_spin(size_grp, "osk_width_frac", "Landscape width fraction", None, 0.35, 1.0, 0.02, digits=2)
+        self._add_spin(size_grp, "osk_height_px", "Landscape height (px)", None, 160, 600, 10)
+        self._add_spin(size_grp, "osk_width_frac_portrait", "Portrait width fraction", None, 0.45, 1.0, 0.02, digits=2)
+        self._add_spin(size_grp, "osk_height_px_portrait", "Portrait height (px)", None, 180, 700, 10)
+        self._add_spin(size_grp, "osk_opacity", "Opacity", None, 0.40, 1.0, 0.02, digits=2)
+        self._add_color(size_grp, "osk_bg_color", "Keyboard background")
+        self._add_color(size_grp, "osk_key_color", "Keycap color")
+
+    def _build_launcher_page(self):
+        page = Adw.PreferencesPage(
+            title="Launcher", icon_name="view-app-grid-symbolic"
+        )
+        self.add(page)
+
+        grp = Adw.PreferencesGroup(title="App Launcher Behavior")
+        page.add(grp)
+        self._add_combo(
+            grp,
+            "launcher_sort",
+            "Default sort order",
+            None,
+            ["Name (A–Z)", "Most Used", "Newest Installed"],
+        )
+        self._add_spin(grp, "launcher_cols", "Grid columns", None, 3, 10, 1, as_int=True)
+        self._add_switch(grp, "launcher_show_pinned", "Show pinned apps row")
+        self._add_switch(
+            grp,
+            "launcher_auto_osk",
+            "Auto-open keyboard for search",
+            "Open the on-screen keyboard when tapping the search bar",
+        )
+
+
+class SettingsApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="org.infiniland.Settings")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = SettingsWindow(self)
+        win.present()
+
+
+def main():
+    app = SettingsApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

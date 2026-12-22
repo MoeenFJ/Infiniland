@@ -5,6 +5,7 @@
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/overview.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/bluetooth_panel.h"
@@ -107,8 +108,11 @@ static void transform_tilt(struct il_server *server, double raw_tx, double raw_t
 	}
 }
 
-static uint32_t remap_stylus_button(uint32_t stylus_btn)
+static uint32_t remap_stylus_button(const struct il_server *server, uint32_t stylus_btn)
 {
+	if (!server || !server->config.stylus_swap_buttons) {
+		return stylus_btn;
+	}
 	switch (stylus_btn) {
 	case BTN_STYLUS:
 		return BTN_STYLUS2;
@@ -539,8 +543,11 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 			}
 		}
 		break;
-	case IL_STYLUS_UI_SWALLOW:
 	case IL_STYLUS_OSK:
+		il_osk_handle_touch_motion(server, vp_w, vp_h, sx, sy);
+		full_damage = true;
+		break;
+	case IL_STYLUS_UI_SWALLOW:
 	default:
 		break;
 	}
@@ -572,6 +579,11 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	if (server->osk.open &&
 	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, time_msec)) {
 		tool->mode = IL_STYLUS_OSK;
+		return;
+	}
+	if (server->overview.active) {
+		il_overview_handle_tap(server, vp_w, vp_h, sx, sy);
+		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
 	if (il_server_hud_visible(server) &&
@@ -773,7 +785,7 @@ static void on_tablet_button(struct wl_listener *listener, void *data)
 	}
 	server->input.stylus_last_active_msec = ev->time_msec;
 
-	uint32_t mapped_btn = remap_stylus_button(ev->button);
+	uint32_t mapped_btn = remap_stylus_button(server, ev->button);
 
 	if (tool->v2_tool->focused_surface) {
 		enum zwp_tablet_pad_v2_button_state st =

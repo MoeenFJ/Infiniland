@@ -42,8 +42,9 @@ enum il_touch_mode {
 	IL_TOUCH_POWER_PANEL,     /* Tapping inside session/power control panel */
 	IL_TOUCH_OSK,             /* Tapping built-in on-screen keyboard */
 	IL_TOUCH_BOTTOM_EDGE,     /* Bottom-edge swipe up to toggle OSK */
-	IL_TOUCH_SIDE_EDGE,       /* Left/right-edge swipe inward to cycle islands */
-	IL_TOUCH_GESTURE_PILL,    /* Android-style bottom pill (cycle apps / unfocus) */
+	IL_TOUCH_SIDE_EDGE,       /* Left/right-edge swipe inward to cycle islands/apps */
+	IL_TOUCH_GESTURE_PILL,    /* Android-style bottom pill (cycle apps / unfocus / overview) */
+	IL_TOUCH_OVERVIEW,        /* All-windows exposé overview */
 };
 
 struct il_touch_slot {
@@ -92,6 +93,7 @@ struct il_input {
 	int active_slider;
 	int side_edge_dir;
 	double edge_swipe_progress;
+	double pill_drag_dy;
 	uint8_t edge_pan_mask; /* bits: 1=L, 2=R, 4=T, 8=B */
 	uint32_t last_motion_msec;
 	uint32_t last_canvas_tap_msec;

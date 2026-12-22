@@ -1,12 +1,15 @@
 #include "infiniland/server.h"
 #include "infiniland/bluetooth_panel.h"
 #include "infiniland/canvas.h"
+#include "infiniland/config.h"
+#include "infiniland/font.h"
 #include "infiniland/launcher.h"
 #include "infiniland/layer.h"
 #include "infiniland/network_panel.h"
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
+#include "infiniland/overview.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/screencast.h"
@@ -188,11 +191,15 @@ bool il_server_init(struct il_server *server)
 	wl_list_init(&server->outputs);
 	wl_list_init(&server->views);
 
+	il_font_init(server->renderer);
 	il_canvas_init(&server->canvas);
 	il_whiteboard_init(&server->whiteboard);
 	il_launcher_init(&server->launcher);
 	il_persistence_load(server);
 	il_osk_init(&server->osk);
+	il_overview_init(&server->overview);
+	il_config_init(&server->config, server);
+	il_config_apply(&server->config);
 	il_bluetooth_panel_init(&server->bluetooth_panel, server);
 	il_network_panel_init(&server->network_panel, server);
 	il_power_panel_init(&server->power_panel, server);
@@ -280,6 +287,7 @@ void il_server_fini(struct il_server *server)
 {
 	server->running = false;
 	il_persistence_save(server);
+	il_config_fini(&server->config);
 	il_screencast_fini(&server->screencast);
 	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
@@ -288,6 +296,7 @@ void il_server_fini(struct il_server *server)
 	il_network_panel_fini(&server->network_panel);
 	il_power_panel_fini(&server->power_panel);
 	il_xwayland_fini(server);
+	il_font_fini();
 
 	if (server->wl_display) {
 		wl_display_destroy_clients(server->wl_display);

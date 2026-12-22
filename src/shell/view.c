@@ -2,6 +2,7 @@
 #include "infiniland/canvas.h"
 #include "infiniland/input.h"
 #include "infiniland/output.h"
+#include "infiniland/overview.h"
 #include "infiniland/persistence.h"
 #include "infiniland/server.h"
 #include "infiniland/text_input.h"
@@ -721,6 +722,7 @@ void il_view_place_initial(struct il_view *view)
 void il_view_clear_focus_refs(struct il_view *view)
 {
 	struct il_server *server = view->server;
+	il_overview_remove_view(server, view);
 	if (server->input.grabbed_view == view) {
 		server->input.cursor_mode = IL_CURSOR_PASSTHROUGH;
 		server->input.grabbed_view = NULL;
@@ -883,6 +885,7 @@ static void on_xdg_toplevel_destroy(struct wl_listener *listener, void *data)
 {
 	(void)data;
 	struct il_view *view = wl_container_of(listener, view, destroy);
+	il_overview_remove_view(view->server, view);
 
 	wl_list_remove(&view->map.link);
 	wl_list_remove(&view->unmap.link);

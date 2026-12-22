@@ -94,6 +94,11 @@ bool il_persistence_save(struct il_server *server)
 			fprintf(fp, "PINNED %s\n", l->pinned_ids[i]);
 		}
 	}
+	for (size_t i = 0; i < l->usage_count; i++) {
+		if (l->usage[i].id[0] && l->usage[i].count > 0) {
+			fprintf(fp, "USAGE %u %s\n", l->usage[i].count, l->usage[i].id);
+		}
+	}
 
 	const struct il_whiteboard *wb = &server->whiteboard;
 	for (size_t i = 0; i < wb->stroke_count; i++) {
@@ -169,13 +174,19 @@ bool il_persistence_load(struct il_server *server)
 				c->bookmarks[slot].zoom = z;
 				const char *nm = (off > 0) ? (line + 7 + off) : "Island";
 				snprintf(c->bookmarks[slot].name, sizeof(c->bookmarks[slot].name),
-						"%.31s", nm[0] ? nm : "Island");
+						"%.127s", nm[0] ? nm : "Island");
 			}
 		} else if (strncmp(line, "PINS_SET ", 9) == 0) {
 			server->launcher.pins_loaded = true;
 		} else if (strncmp(line, "PINNED ", 7) == 0) {
 			server->launcher.pins_loaded = true;
 			il_launcher_pin_id(&server->launcher, line + 7);
+		} else if (strncmp(line, "USAGE ", 6) == 0) {
+			unsigned int cnt = 0;
+			int off = 0;
+			if (sscanf(line + 6, "%u %n", &cnt, &off) >= 1 && off > 0) {
+				il_launcher_record_usage(&server->launcher, line + 6 + off, cnt);
+			}
 		} else if (strncmp(line, "STROKE ", 7) == 0) {
 			size_t npts = 0;
 			if (sscanf(line + 7, "%f %f %f %f %zu", &sr, &sg, &sb, &sw, &npts) == 5 &&

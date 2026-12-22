@@ -127,7 +127,20 @@ static void apply_osk_auto_pan(struct il_server *server)
 
 	double sx, sy;
 	il_canvas_world_to_screen(&server->canvas, vp_w, vp_h, vx, target_wy, &sx, &sy);
-	double osk_top = (double)(vp_h - relay->osk_height);
+	struct wlr_box kb_box;
+	il_osk_get_box(server, vp_w, vp_h, &kb_box);
+	/* Only auto-pan if the OSK actually horizontally overlaps the active window. */
+	double vsx, vsy;
+	il_canvas_world_to_screen(&server->canvas, vp_w, vp_h, vx, vy, &vsx, &vsy);
+	double vsw = vw * server->canvas.zoom;
+	if (kb_box.width <= 0 || kb_box.x + kb_box.width < vsx || kb_box.x > vsx + vsw) {
+		return;
+	}
+	/* Skip auto-pan if user floated OSK above the middle of the screen. */
+	if (kb_box.y < vp_h / 3) {
+		return;
+	}
+	double osk_top = (double)kb_box.y;
 	double margin = 20.0;
 
 	if (sy > osk_top - margin) {
@@ -160,6 +173,20 @@ void il_osk_notify_visibility(struct il_server *server, bool visible, int height
 	relay->osk_visible = visible;
 	relay->osk_height = visible ? height : 0;
 	apply_osk_auto_pan(server);
+}
+
+bool il_text_input_commit_string(struct il_server *server, const char *utf8)
+{
+	if (!server || !utf8 || utf8[0] == '\0') {
+		return false;
+	}
+	struct il_text_input *ti = server->text_input_relay.active_text_input;
+	if (!ti || !ti->wlr_text_input || !ti->wlr_text_input->current_enabled) {
+		return false;
+	}
+	wlr_text_input_v3_send_commit_string(ti->wlr_text_input, utf8);
+	wlr_text_input_v3_send_done(ti->wlr_text_input);
+	return true;
 }
 
 void il_osk_toggle(struct il_server *server)
