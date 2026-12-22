@@ -141,7 +141,7 @@ static void media_ensure_art_tex(struct il_server *server, struct il_media_state
 		return;
 	}
 	GError *err = NULL;
-	GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(local_path, 96, 96, FALSE, &err);
+	GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(local_path, 256, 256, FALSE, &err);
 	if (!pb) {
 		if (err) g_error_free(err);
 		return;
@@ -155,13 +155,23 @@ static void media_ensure_art_tex(struct il_server *server, struct il_media_state
 	if (w > 0 && h > 0 && nch >= 3) {
 		uint32_t *argb = malloc((size_t)w * (size_t)h * 4);
 		if (argb) {
+			double rad = 14.0;
 			for (int y = 0; y < h; y++) {
 				const guchar *row = src + y * stride;
 				for (int x = 0; x < w; x++) {
+					/* Smooth rounded-corner alpha mask matching square card radius */
+					double qx = fmax(0.0, fabs((double)x + 0.5 - (double)w * 0.5) - ((double)w * 0.5 - rad));
+					double qy = fmax(0.0, fabs((double)y + 0.5 - (double)h * 0.5) - ((double)h * 0.5 - rad));
+					double sdf = hypot(qx, qy) - rad;
+					double mask = 1.0;
+					if (sdf > 0.5) mask = 0.0;
+					else if (sdf > -0.5) mask = 0.5 - sdf;
+
 					uint8_t r = row[x * nch + 0];
 					uint8_t g = row[x * nch + 1];
 					uint8_t b = row[x * nch + 2];
-					uint8_t a = (nch >= 4) ? row[x * nch + 3] : 255;
+					uint8_t a_src = (nch >= 4) ? row[x * nch + 3] : 255;
+					uint8_t a = (uint8_t)llround((double)a_src * mask);
 					uint8_t rp = (uint8_t)((r * a) / 255);
 					uint8_t gp = (uint8_t)((g * a) / 255);
 					uint8_t bp = (uint8_t)((b * a) / 255);
@@ -346,82 +356,91 @@ static void widget_media_render(struct il_widget_ctx *ctx, struct wlr_render_pas
 	const struct il_theme *th = ctx->theme;
 	const struct il_media_state *m = &ctx->server->widgets.media;
 	const struct il_widget_api *a = ctx->api;
+	double cr = fmin(ctx->server->config.corner_radius, fmin(w, h) * 0.25);
 
-	a->draw_pill(pass, out, x, y, w, h);
+	/* Square rounded cover card with shadow */
+	a->draw_shadow(pass, out, x, y, w, h, cr, 0.72f);
+	a->draw_rounded_rect(pass, out, x, y, w, h, cr, th->surface);
 
-	/* Left album-art thumbnail (48x48) */
-	double art_sz = h - 18.0;
-	if (art_sz > 54.0) art_sz = 54.0;
-	double ax = x + 10.0;
-	double ay = y + (h - art_sz) * 0.5;
-	a->draw_rounded_rect(pass, out, ax, ay, art_sz, art_sz, 8.0, th->surface_alt);
 	if (m->art_tex) {
 		wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
 			.texture = m->art_tex,
 			.src_box = { 0, 0, m->art_tex->width, m->art_tex->height },
-			.dst_box = il_render_to_buffer_box(out->wlr_output, ax, ay, art_sz, art_sz),
+			.dst_box = il_render_to_buffer_box(out->wlr_output, x, y, w, h),
 			.clip = il_render_current_clip(),
 			.transform = out->wlr_output->transform,
 			.filter_mode = WLR_SCALE_FILTER_BILINEAR,
 		});
 	} else {
-		double mw = a->measure_text("♪", 2.2);
+		double mw = a->measure_text("♪", 4.8);
 		a->draw_text_bold(pass, out, "♪",
-				ax + (art_sz - mw) * 0.5, ay + art_sz * 0.24, 2.2, art_sz, th->accent);
+				x + (w - mw) * 0.5, y + h * 0.34, 4.8, w - 20.0,
+				(struct il_color){th->accent.r, th->accent.g, th->accent.b, 0.55f});
 	}
-	a->draw_rounded_outline(pass, out, ax, ay, art_sz, art_sz, 8.0, 1.0, th->border);
 
-	/* Track title + artist */
-	double tx = ax + art_sz + 10.0;
-	double tw = w - (art_sz + 32.0);
+	/* Top translucent pill scrim + track title / artist directly over cover image */
+	struct il_color scrim_bg = {0.04f, 0.05f, 0.08f, 0.72f};
+	struct il_color fg_light = {0.96f, 0.97f, 1.0f, 1.0f};
+	struct il_color fg_sub   = {0.78f, 0.82f, 0.88f, 0.95f};
+	if (m->art_tex) {
+		a->draw_rounded_rect(pass, out, x + 8.0, y + 8.0, w - 16.0, 44.0, 9.0, scrim_bg);
+	} else {
+		scrim_bg = th->surface_alt;
+		fg_light = th->fg;
+		fg_sub = th->fg_muted;
+		a->draw_rounded_rect(pass, out, x + 8.0, y + 8.0, w - 16.0, 44.0, 9.0, scrim_bg);
+	}
 	const char *title = (m->has_player && m->title[0]) ? m->title
 		: (m->has_player ? "Media Player" : "No media playing");
 	const char *artist = (m->has_player && m->artist[0]) ? m->artist
-		: (m->has_player ? (m->playing ? "Playing" : "Paused") : "Open Spotify / browser");
-	a->draw_text_bold(pass, out, title, tx, y + 10.0, 1.45, tw, th->fg);
-	a->draw_text(pass, out, artist, tx, y + 28.0, 1.25, tw, th->fg_muted);
+		: (m->has_player ? (m->playing ? "Playing" : "Paused") : "Play music or video");
+	a->draw_text_bold(pass, out, title, x + 16.0, y + 14.0, 1.45, w - 32.0, fg_light);
+	a->draw_text(pass, out, artist, x + 16.0, y + 32.0, 1.2, w - 32.0, fg_sub);
 
-	/* Bottom 3 rounded controls: Prev / Play-Pause / Next */
-	double btn_h = 22.0, btn_gap = 6.0;
-	double btn_w = (tw - btn_gap * 2.0) / 3.0;
-	double by = y + h - btn_h - 8.0;
+	/* Bottom controls overlaid directly on cover image */
+	double btn_h = 34.0, btn_gap = 8.0;
+	double pad_x = 10.0;
+	double btn_w = (w - pad_x * 2.0 - btn_gap * 2.0) / 3.0;
+	double by = y + h - btn_h - 10.0;
 	const char *lbls[3] = { "⏮", m->playing ? "⏸" : "▶", "⏭" };
 	for (int i = 0; i < 3; i++) {
-		double bx = tx + (double)i * (btn_w + btn_gap);
+		double bx = x + pad_x + (double)i * (btn_w + btn_gap);
 		bool mid = (i == 1);
-		a->draw_rounded_rect(pass, out, bx, by, btn_w, btn_h, 7.0,
-				mid ? th->accent_soft : th->surface_alt);
-		a->draw_rounded_outline(pass, out, bx, by, btn_w, btn_h, 7.0, 1.0,
-				mid ? th->accent_border : th->border);
-		double lw = a->measure_text(lbls[i], 1.3);
+		struct il_color bbg = mid
+			? (struct il_color){th->accent.r, th->accent.g, th->accent.b, 0.90f}
+			: (m->art_tex ? (struct il_color){0.06f, 0.07f, 0.11f, 0.78f} : th->surface_alt);
+		struct il_color bfg = mid ? th->accent_fg : (m->art_tex ? fg_light : th->fg);
+		struct il_color bbd = mid ? th->accent_border : th->border_strong;
+		a->draw_rounded_rect(pass, out, bx, by, btn_w, btn_h, 10.0, bbg);
+		a->draw_rounded_outline(pass, out, bx, by, btn_w, btn_h, 10.0, 1.0, bbd);
+		double lw = a->measure_text(lbls[i], 1.55);
 		a->draw_text_bold(pass, out, lbls[i],
-				bx + (btn_w - lw) * 0.5, by + 4.5, 1.3, btn_w - 4.0,
-				mid ? th->accent : th->fg);
+				bx + (btn_w - lw) * 0.5, by + 8.5, 1.55, btn_w - 6.0, bfg);
 	}
+
+	a->draw_rounded_outline(pass, out, x, y, w, h, cr, 1.2, th->border);
 }
 
 static bool widget_media_tap(struct il_server *server, void *user_data,
 		double lx, double ly, double w, double h)
 {
 	(void)user_data;
-	double art_sz = fmin(54.0, h - 18.0);
-	double tx = 10.0 + art_sz + 10.0;
-	double tw = w - (art_sz + 32.0);
-	double btn_h = 22.0, btn_gap = 6.0;
-	double btn_w = (tw - btn_gap * 2.0) / 3.0;
-	double by = h - btn_h - 8.0;
-	if (ly < by - 4.0 || ly > h) {
+	double btn_h = 34.0, btn_gap = 8.0;
+	double pad_x = 10.0;
+	double btn_w = (w - pad_x * 2.0 - btn_gap * 2.0) / 3.0;
+	double by = h - btn_h - 10.0;
+	if (ly < by - 8.0 || ly > h) {
 		return true;
 	}
-	if (lx >= tx && lx <= tx + btn_w) {
+	if (lx >= pad_x && lx <= pad_x + btn_w) {
 		il_widgets_media_action(server, "Previous");
 		return true;
 	}
-	if (lx >= tx + btn_w + btn_gap && lx <= tx + btn_w * 2.0 + btn_gap) {
+	if (lx >= pad_x + btn_w + btn_gap && lx <= pad_x + btn_w * 2.0 + btn_gap) {
 		il_widgets_media_action(server, "PlayPause");
 		return true;
 	}
-	if (lx >= tx + (btn_w + btn_gap) * 2.0 && lx <= tx + tw + 4.0) {
+	if (lx >= pad_x + (btn_w + btn_gap) * 2.0 && lx <= w - pad_x) {
 		il_widgets_media_action(server, "Next");
 		return true;
 	}
@@ -443,7 +462,7 @@ static const struct il_widget_desc g_builtins[] = {
 	{ IL_WIDGET_API_VERSION, "minimap",   "Minimap",            true,  168, 112,-16,              -16, NULL, NULL, NULL, NULL, NULL, NULL },
 	{ IL_WIDGET_API_VERSION, "toolbar",   "Utility Toolbar",    true,  330, 42, 12,               -12, NULL, NULL, NULL, NULL, NULL, NULL },
 	{ IL_WIDGET_API_VERSION, "dock",      "Pinned Apps Dock",   true,  380, 48, IL_WIDGET_CENTER, -12, NULL, NULL, NULL, NULL, NULL, NULL },
-	{ IL_WIDGET_API_VERSION, "media",     "Media Controls",     true,  256, 78, -14,              196, NULL, NULL, NULL, widget_media_render, widget_media_tap, NULL },
+	{ IL_WIDGET_API_VERSION, "media",     "Media Controls",     true,  212, 212,-14,              190, NULL, NULL, NULL, widget_media_render, widget_media_tap, NULL },
 };
 
 /* ---- Config load/save (~/.config/infiniland/widgets.conf) ---- */

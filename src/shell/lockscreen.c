@@ -1034,21 +1034,17 @@ void il_lockscreen_handle_touch_up(struct il_server *server, int vp_w, int vp_h,
 	} else {
 		bool has_code = (active_kind == 2) ? ls->has_knock : ls->has_swipe;
 		if (!has_code) {
-			double pw_w = 132.0, set_w = 132.0;
-			double rx = ((double)vp_w - (pw_w + 12.0 + set_w)) * 0.5;
-			if (hit_rect(sx, sy, rx, btn_y, set_w, btn_h)) {
-				il_lockscreen_start_enroll(server, active_kind);
-				return;
-			}
-			if (hit_rect(sx, sy, rx + set_w + 12.0, btn_y, pw_w, btn_h)) {
+			double pw_w = 156.0;
+			double rx = ((double)vp_w - pw_w) * 0.5;
+			if (hit_rect(sx, sy, rx, btn_y, pw_w, btn_h)) {
 				ls->view = IL_LOCK_VIEW_PASSWORD;
 				il_outputs_damage_all(server);
 				return;
 			}
 			return;
 		}
-		double pw_w = 124.0, clr_w = 88.0, set_w = 104.0;
-		double total_w = pw_w + 10.0 + clr_w + 10.0 + set_w;
+		double pw_w = 132.0, clr_w = 96.0;
+		double total_w = clr_w + 12.0 + pw_w;
 		double rx = ((double)vp_w - total_w) * 0.5;
 		if (hit_rect(sx, sy, rx, btn_y, clr_w, btn_h)) {
 			clear_touch_buffers(ls);
@@ -1056,11 +1052,7 @@ void il_lockscreen_handle_touch_up(struct il_server *server, int vp_w, int vp_h,
 			il_outputs_damage_all(server);
 			return;
 		}
-		if (hit_rect(sx, sy, rx + clr_w + 10.0, btn_y, set_w, btn_h)) {
-			il_lockscreen_start_enroll(server, active_kind);
-			return;
-		}
-		if (hit_rect(sx, sy, rx + clr_w + 10.0 + set_w + 10.0, btn_y, pw_w, btn_h)) {
+		if (hit_rect(sx, sy, rx + clr_w + 12.0, btn_y, pw_w, btn_h)) {
 			ls->view = IL_LOCK_VIEW_PASSWORD;
 			ls->status_msg[0] = '\0';
 			il_outputs_damage_all(server);
@@ -1324,16 +1316,14 @@ void il_lockscreen_render(struct wlr_render_pass *pass, struct il_output *output
 		draw_action_pill(pass, wo, rx + 110.0, btn_y, 100.0, btn_h, "CLEAR", th, false);
 		draw_action_pill(pass, wo, rx + 220.0, btn_y, 100.0, btn_h, "OK", th, true);
 	} else if (!has_code) {
-		double pw_w = 132.0, set_w = 132.0;
-		double rx = ((double)vp_w - (pw_w + 12.0 + set_w)) * 0.5;
-		draw_action_pill(pass, wo, rx, btn_y, set_w, btn_h, "SET CODE", th, true);
-		draw_action_pill(pass, wo, rx + set_w + 12.0, btn_y, pw_w, btn_h, "PASSWORD", th, false);
+		double pw_w = 156.0;
+		double rx = ((double)vp_w - pw_w) * 0.5;
+		draw_action_pill(pass, wo, rx, btn_y, pw_w, btn_h, "PASSWORD", th, true);
 	} else {
-		double pw_w = 124.0, clr_w = 88.0, set_w = 104.0;
-		double total_w = pw_w + 10.0 + clr_w + 10.0 + set_w;
+		double pw_w = 132.0, clr_w = 96.0;
+		double total_w = clr_w + 12.0 + pw_w;
 		double rx = ((double)vp_w - total_w) * 0.5;
 		draw_action_pill(pass, wo, rx, btn_y, clr_w, btn_h, "CLEAR", th, false);
-		draw_action_pill(pass, wo, rx + clr_w + 10.0, btn_y, set_w, btn_h, "SET CODE", th, false);
-		draw_action_pill(pass, wo, rx + clr_w + 10.0 + set_w + 10.0, btn_y, pw_w, btn_h, "PASSWORD", th, false);
+		draw_action_pill(pass, wo, rx + clr_w + 12.0, btn_y, pw_w, btn_h, "PASSWORD", th, false);
 	}
 }
