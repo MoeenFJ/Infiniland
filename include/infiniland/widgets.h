@@ -94,8 +94,11 @@ struct il_media_state {
 	char bus_name[192];
 	char title[192];
 	char artist[160];
-	char art_url[512];
-	char loaded_art_url[512];
+	char *art_url;
+	uint64_t art_hash;
+	size_t art_len;
+	uint64_t loaded_art_hash;
+	size_t loaded_art_len;
 	struct wlr_texture *art_tex;
 	bool playing;
 	bool has_player;

@@ -1162,22 +1162,18 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 		double text_pad = 10.0 * canvas->zoom;
 		double reserve_btns = (sw >= btn_w * 2.5) ? (btn_w * 2.0) : btn_w;
 		if (tb_h >= 12.0 && sw > reserve_btns + text_pad * 2.0) {
-			double icon_off = 0.0;
+			struct wlr_texture *ic = NULL;
+			double isz = 0.0;
+			double icon_gap = 0.0;
 			if (server->config.polish_titlebar_icons && tb_h >= 16.0) {
-				struct wlr_texture *ic = il_launcher_find_icon(server, il_view_app_id(view));
+				ic = il_launcher_find_icon(server, il_view_app_id(view));
 				if (ic) {
-					double isz = fmin(16.0 * canvas->zoom, tb_h - 6.0);
+					isz = fmin(16.0 * canvas->zoom, tb_h - 6.0);
 					if (isz >= 10.0) {
-						wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
-							.texture = ic,
-							.src_box = { 0, 0, ic->width, ic->height },
-							.dst_box = to_buffer_box(output->wlr_output,
-									sx + text_pad, sy - (tb_h + isz) * 0.5, isz, isz),
-							.clip = g_render_clip,
-							.transform = output->wlr_output->transform,
-							.filter_mode = WLR_SCALE_FILTER_BILINEAR,
-						});
-						icon_off = isz + 6.0 * canvas->zoom;
+						icon_gap = 6.0 * canvas->zoom;
+					} else {
+						ic = NULL;
+						isz = 0.0;
 					}
 				}
 			}
@@ -1189,10 +1185,31 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 				title = "Window";
 			}
 			double font_px = fmax(1.0, 2.0 * canvas->zoom);
-			double text_y = sy - tb_h * 0.5 - 3.5 * font_px;
+			double avail_w = fmax(8.0, sw - reserve_btns - text_pad * 2.0);
+			double max_txt_w = fmax(8.0, avail_w - (ic ? (isz + icon_gap) : 0.0));
+			double tw = fmin(il_font_measure_width(title, font_px), max_txt_w);
+			double group_w = (ic ? (isz + icon_gap) : 0.0) + tw;
+			double group_x = sx + (sw - group_w) * 0.5;
+			double max_group_x = sx + sw - reserve_btns - text_pad - group_w;
+			if (group_x > max_group_x) group_x = max_group_x;
+			if (group_x < sx + text_pad) group_x = sx + text_pad;
+
+			if (ic) {
+				wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+					.texture = ic,
+					.src_box = { 0, 0, ic->width, ic->height },
+					.dst_box = to_buffer_box(output->wlr_output,
+							group_x, sy - (tb_h + isz) * 0.5, isz, isz),
+					.clip = g_render_clip,
+					.transform = output->wlr_output->transform,
+					.filter_mode = WLR_SCALE_FILTER_BILINEAR,
+				});
+			}
+			double lh = il_font_line_height(font_px);
+			double text_y = sy - (tb_h + lh) * 0.5 + 1.0;
 			il_font_draw(pass, output->wlr_output, title,
-					sx + text_pad + icon_off, text_y, font_px,
-					fmax(8.0, sw - reserve_btns - text_pad * 2.0 - icon_off),
+					group_x + (ic ? (isz + icon_gap) : 0.0), text_y, font_px,
+					max_txt_w,
 					is_active ? il_wlr_col(th->fg) : il_wlr_col(th->fg_muted));
 		}
 

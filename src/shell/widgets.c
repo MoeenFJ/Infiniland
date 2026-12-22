@@ -93,13 +93,32 @@ static const struct il_widget_api g_widget_api = {
 
 /* ---- MPRIS2 Media Control Built-in Widget ---- */
 
+static uint64_t fnv1a_hash(const char *s, size_t n)
+{
+	uint64_t h = 14695981039346656037ULL;
+	for (size_t i = 0; i < n; i++) {
+		h ^= (uint8_t)s[i];
+		h *= 1099511628211ULL;
+	}
+	return h;
+}
+
 static void media_free_art(struct il_media_state *m)
 {
 	if (m->art_tex) {
 		wlr_texture_destroy(m->art_tex);
 		m->art_tex = NULL;
 	}
-	m->loaded_art_url[0] = '\0';
+	m->loaded_art_hash = 0;
+	m->loaded_art_len = 0;
+}
+
+static void media_free_url(struct il_media_state *m)
+{
+	free(m->art_url);
+	m->art_url = NULL;
+	m->art_hash = 0;
+	m->art_len = 0;
 }
 
 static bool decode_url_path(const char *url, char *out, size_t sz)
@@ -126,24 +145,90 @@ static bool decode_url_path(const char *url, char *out, size_t sz)
 	return oi > 0;
 }
 
+static GdkPixbuf *crop_square_pixbuf(GdkPixbuf *pb, int target)
+{
+	int sw = gdk_pixbuf_get_width(pb);
+	int sh = gdk_pixbuf_get_height(pb);
+	if (sw <= 0 || sh <= 0) {
+		return NULL;
+	}
+	int side = (sw < sh) ? sw : sh;
+	int ox = (sw - side) / 2;
+	int oy = (sh - side) / 2;
+	GdkPixbuf *sub = gdk_pixbuf_new_subpixbuf(pb, ox, oy, side, side);
+	if (!sub) {
+		return NULL;
+	}
+	GdkPixbuf *scaled = gdk_pixbuf_scale_simple(sub, target, target, GDK_INTERP_BILINEAR);
+	g_object_unref(sub);
+	return scaled;
+}
+
+static GdkPixbuf *load_art_pixbuf(const char *url)
+{
+	if (strncmp(url, "file://", 7) == 0) {
+		char local_path[512];
+		if (!decode_url_path(url, local_path, sizeof(local_path))) {
+			return NULL;
+		}
+		GError *err = NULL;
+		GdkPixbuf *raw = gdk_pixbuf_new_from_file(local_path, &err);
+		if (!raw) {
+			if (err) g_error_free(err);
+			return NULL;
+		}
+		GdkPixbuf *sq = crop_square_pixbuf(raw, 256);
+		g_object_unref(raw);
+		return sq;
+	}
+	if (strncmp(url, "data:", 5) == 0) {
+		const char *b64 = strstr(url, ";base64,");
+		if (!b64) {
+			return NULL;
+		}
+		b64 += 8;
+		gsize out_len = 0;
+		guchar *raw_bytes = g_base64_decode(b64, &out_len);
+		if (!raw_bytes || out_len == 0) {
+			g_free(raw_bytes);
+			return NULL;
+		}
+		GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
+		GError *err = NULL;
+		bool ok = gdk_pixbuf_loader_write(loader, raw_bytes, out_len, &err);
+		if (ok) {
+			ok = gdk_pixbuf_loader_close(loader, &err);
+		}
+		g_free(raw_bytes);
+		if (err) {
+			g_error_free(err);
+		}
+		GdkPixbuf *sq = NULL;
+		if (ok) {
+			GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf(loader);
+			if (pb) {
+				sq = crop_square_pixbuf(pb, 256);
+			}
+		}
+		g_object_unref(loader);
+		return sq;
+	}
+	return NULL;
+}
+
 static void media_ensure_art_tex(struct il_server *server, struct il_media_state *m)
 {
-	if (strcmp(m->art_url, m->loaded_art_url) == 0) {
+	if (m->art_len == m->loaded_art_len && m->art_hash == m->loaded_art_hash) {
 		return;
 	}
 	media_free_art(m);
-	snprintf(m->loaded_art_url, sizeof(m->loaded_art_url), "%s", m->art_url);
-	if (!m->art_url[0] || !server->renderer) {
+	m->loaded_art_hash = m->art_hash;
+	m->loaded_art_len = m->art_len;
+	if (!m->art_url || m->art_len == 0 || !server->renderer) {
 		return;
 	}
-	char local_path[512];
-	if (!decode_url_path(m->art_url, local_path, sizeof(local_path))) {
-		return;
-	}
-	GError *err = NULL;
-	GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(local_path, 256, 256, FALSE, &err);
+	GdkPixbuf *pb = load_art_pixbuf(m->art_url);
 	if (!pb) {
-		if (err) g_error_free(err);
 		return;
 	}
 	int w = gdk_pixbuf_get_width(pb);
@@ -155,11 +240,10 @@ static void media_ensure_art_tex(struct il_server *server, struct il_media_state
 	if (w > 0 && h > 0 && nch >= 3) {
 		uint32_t *argb = malloc((size_t)w * (size_t)h * 4);
 		if (argb) {
-			double rad = 14.0;
+			double rad = fmin(14.0, (double)w * 0.08);
 			for (int y = 0; y < h; y++) {
 				const guchar *row = src + y * stride;
 				for (int x = 0; x < w; x++) {
-					/* Smooth rounded-corner alpha mask matching square card radius */
 					double qx = fmax(0.0, fabs((double)x + 0.5 - (double)w * 0.5) - ((double)w * 0.5 - rad));
 					double qy = fmax(0.0, fabs((double)y + 0.5 - (double)h * 0.5) - ((double)h * 0.5 - rad));
 					double sdf = hypot(qx, qy) - rad;
@@ -213,7 +297,7 @@ static void mpris_read_metadata(struct sd_bus *bus, struct il_media_state *m)
 {
 	m->title[0] = '\0';
 	m->artist[0] = '\0';
-	m->art_url[0] = '\0';
+	media_free_url(m);
 
 	sd_bus_error err = SD_BUS_ERROR_NULL;
 	sd_bus_message *reply = NULL;
@@ -238,7 +322,16 @@ static void mpris_read_metadata(struct sd_bus *bus, struct il_media_state *m)
 					const char *val = NULL;
 					if (sd_bus_message_enter_container(reply, 'v', "s") >= 0) {
 						if (sd_bus_message_read(reply, "s", &val) >= 0 && val) {
-							snprintf(m->art_url, sizeof(m->art_url), "%s", val);
+							size_t vlen = strlen(val);
+							if (vlen > 0 && vlen < 4 * 1024 * 1024) {
+								media_free_url(m);
+								m->art_url = malloc(vlen + 1);
+								if (m->art_url) {
+									memcpy(m->art_url, val, vlen + 1);
+									m->art_len = vlen;
+									m->art_hash = fnv1a_hash(val, vlen);
+								}
+							}
 						}
 						sd_bus_message_exit_container(reply);
 					} else {
@@ -279,11 +372,12 @@ static bool media_poll(struct il_server *server)
 		}
 	}
 
-	char prev_title[192], prev_artist[160], prev_art[512];
+	char prev_title[192], prev_artist[160];
+	uint64_t prev_art_hash = m->art_hash;
+	size_t prev_art_len = m->art_len;
 	bool prev_playing = m->playing, prev_has = m->has_player;
 	snprintf(prev_title, sizeof(prev_title), "%s", m->title);
 	snprintf(prev_artist, sizeof(prev_artist), "%s", m->artist);
-	snprintf(prev_art, sizeof(prev_art), "%s", m->art_url);
 
 	char first_name[192] = {0};
 	char playing_name[192] = {0};
@@ -316,7 +410,7 @@ static bool media_poll(struct il_server *server)
 		m->bus_name[0] = '\0';
 		m->title[0] = '\0';
 		m->artist[0] = '\0';
-		m->art_url[0] = '\0';
+		media_free_url(m);
 		m->playing = false;
 		media_free_art(m);
 	} else {
@@ -331,7 +425,8 @@ static bool media_poll(struct il_server *server)
 	return (prev_has != m->has_player || prev_playing != m->playing ||
 	        strcmp(prev_title, m->title) != 0 ||
 	        strcmp(prev_artist, m->artist) != 0 ||
-	        strcmp(prev_art, m->art_url) != 0);
+	        prev_art_hash != m->art_hash ||
+	        prev_art_len != m->art_len);
 }
 
 void il_widgets_media_action(struct il_server *server, const char *method)
@@ -673,6 +768,7 @@ void il_widgets_fini(struct il_widgets *ws)
 		ws->poll_timer = NULL;
 	}
 	media_free_art(&ws->media);
+	media_free_url(&ws->media);
 	if (ws->media.session_bus) {
 		sd_bus_unref(ws->media.session_bus);
 		ws->media.session_bus = NULL;
