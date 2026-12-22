@@ -83,6 +83,7 @@ DEFAULTS = {
     "lock_on_suspend": True,
     "lock_method": 0,
     "caffeine_mode": 0,
+    "widget_grid_px": 16.0,
 }
 
 THEMES = [
@@ -271,6 +272,7 @@ FLOAT_KEYS = {
     "pill_height",
     "bottom_edge_zone",
     "window_snap_px",
+    "widget_grid_px",
     "osk_x",
     "osk_y",
     "osk_width_frac",
@@ -416,6 +418,7 @@ def save_config(cfg):
         f"lock_on_suspend={b('lock_on_suspend')}",
         f"lock_method={int(cfg['lock_method'])}",
         f"caffeine_mode={int(cfg['caffeine_mode'])}",
+        f"widget_grid_px={cfg['widget_grid_px']:.0f}",
         "",
     ]
     with open(tmp, "w", encoding="utf-8") as fp:
@@ -452,6 +455,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._build_canvas_page()
         self._build_osk_page()
         self._build_launcher_page()
+        self._build_widgets_page()
         self._build_security_page()
 
     def _schedule_save(self):
@@ -957,6 +961,116 @@ class SettingsWindow(Adw.PreferencesWindow):
             os.replace(tmp, dst)
         except OSError as exc:
             self.add_toast(Adw.Toast(title=f"Command failed: {exc}"))
+
+    def _build_widgets_page(self):
+        page = Adw.PreferencesPage(
+            title="Widgets", icon_name="preferences-desktop-display-symbolic"
+        )
+        self.add(page)
+
+        layout_grp = Adw.PreferencesGroup(
+            title="Widget Layout & Edit Mode",
+            description="Long-press 1 finger on empty canvas (or tap below) to drag widgets on a fine grid. Drop custom C plugins (*.so) in ~/.config/infiniland/widgets/.",
+        )
+        page.add(layout_grp)
+
+        self._add_spin(
+            layout_grp,
+            "widget_grid_px",
+            "Fine grid snap size (px)",
+            "Alignment step used while dragging widgets in Edit Mode",
+            4,
+            48,
+            2,
+        )
+
+        edit_row = Adw.ActionRow(
+            title="Edit Widget Layout",
+            subtitle="Show fine grid and drag/hide widgets live",
+        )
+        edit_btn = Gtk.Button(label="Enter Edit Mode", valign=Gtk.Align.CENTER)
+        edit_btn.add_css_class("suggested-action")
+        edit_btn.connect("clicked", lambda _b: self._send_lock_cmd("edit_widgets"))
+        edit_row.add_suffix(edit_btn)
+        layout_grp.add(edit_row)
+
+        rst_row = Adw.ActionRow(
+            title="Reset Widget Layout",
+            subtitle="Restore default positions and enable all built-in widgets",
+        )
+        rst_btn = Gtk.Button(label="Reset", valign=Gtk.Align.CENTER)
+        rst_btn.add_css_class("destructive-action")
+        rst_btn.connect("clicked", lambda _b: self._send_lock_cmd("reset_widgets"))
+        rst_row.add_suffix(rst_btn)
+        layout_grp.add(rst_row)
+
+        list_grp = Adw.PreferencesGroup(title="Enabled Widgets")
+        page.add(list_grp)
+
+        labels = {
+            "clock": "Clock & Date",
+            "cpu": "CPU Monitor",
+            "ram": "RAM Monitor",
+            "battery": "Battery & Wattage",
+            "caffeine": "Caffeine Mode",
+            "controls": "Volume & Brightness",
+            "wifi": "Wi-Fi & VPN",
+            "bluetooth": "Bluetooth",
+            "islands": "Spatial Islands",
+            "minimap": "Minimap",
+            "toolbar": "Utility Toolbar",
+            "dock": "Pinned Apps Dock",
+            "media": "Media Controls (MPRIS)",
+        }
+
+        cfg_dir, _ = config_paths()
+        wpath = os.path.join(cfg_dir, "widgets.conf")
+        wstate = {}
+        order = list(labels.keys())
+        if os.path.exists(wpath):
+            try:
+                with open(wpath, "r", encoding="utf-8") as fp:
+                    for raw in fp:
+                        line = raw.strip()
+                        if not line.startswith("widget.") or "=" not in line:
+                            continue
+                        k, v = line.split("=", 1)
+                        wid = k[7:].strip()
+                        parts = [p.strip() for p in v.split(",")]
+                        en = parts[0] != "0" if parts else True
+                        px = parts[1] if len(parts) > 1 else "default"
+                        py = parts[2] if len(parts) > 2 else "default"
+                        wstate[wid] = [en, px, py]
+                        if wid not in order:
+                            order.append(wid)
+            except OSError:
+                pass
+
+        def save_widgets():
+            os.makedirs(cfg_dir, exist_ok=True)
+            tmp = wpath + ".tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as fp:
+                    fp.write("# Infiniland widget layout (widget.<id>=enabled,x,y)\n")
+                    for wid in order:
+                        en, px, py = wstate.get(wid, [True, "default", "default"])
+                        fp.write(f"widget.{wid}={1 if en else 0},{px},{py}\n")
+                os.replace(tmp, wpath)
+            except OSError as exc:
+                self.add_toast(Adw.Toast(title=f"Widget save failed: {exc}"))
+
+        for wid in order:
+            en, px, py = wstate.get(wid, [True, "default", "default"])
+            wstate[wid] = [en, px, py]
+            row = Adw.SwitchRow(title=labels.get(wid, wid), subtitle=f"id: {wid}")
+            row.set_active(bool(en))
+
+            def on_tog(r, _pspec, w_id=wid):
+                wstate[w_id][0] = r.get_active()
+                save_widgets()
+
+            row.connect("notify::active", on_tog)
+            list_grp.add(row)
 
     def _build_security_page(self):
         page = Adw.PreferencesPage(

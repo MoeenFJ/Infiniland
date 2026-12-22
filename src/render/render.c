@@ -560,11 +560,19 @@ void il_render_add_shadow(struct wlr_render_pass *pass, struct wlr_output *outpu
 #define to_buffer_box il_render_to_buffer_box
 #define add_logical_rect il_render_add_rect
 
+static struct il_server *g_active_hud_server = NULL;
+
 struct wlr_box il_render_minimap_box(int vp_w, int vp_h)
 {
+	double x = (double)(vp_w - MINIMAP_W - MINIMAP_MARGIN);
+	double y = (double)(vp_h - MINIMAP_H - MINIMAP_MARGIN);
+	if (g_active_hud_server) {
+		il_widgets_get_pos(&g_active_hud_server->widgets, "minimap",
+				vp_w, vp_h, MINIMAP_W, MINIMAP_H, &x, &y);
+	}
 	return (struct wlr_box){
-		.x = vp_w - MINIMAP_W - MINIMAP_MARGIN,
-		.y = vp_h - MINIMAP_H - MINIMAP_MARGIN,
+		.x = (int)llround(x),
+		.y = (int)llround(y),
 		.width = MINIMAP_W,
 		.height = MINIMAP_H,
 	};
@@ -572,9 +580,19 @@ struct wlr_box il_render_minimap_box(int vp_w, int vp_h)
 
 static struct wlr_box hud_button_box(int vp_h, int index)
 {
+	double bx = HUD_MARGIN;
+	double by = vp_h - HUD_BTN_SIZE - HUD_MARGIN;
+	if (g_active_hud_server) {
+		double total_w = 7 * HUD_BTN_SIZE + 6 * HUD_BTN_GAP;
+		int vp_w = 1280, tmp_h = vp_h;
+		struct il_output *out = il_output_primary(g_active_hud_server);
+		if (out) il_output_logical_size(out, &vp_w, &tmp_h);
+		il_widgets_get_pos(&g_active_hud_server->widgets, "toolbar",
+				vp_w, vp_h, total_w, HUD_BTN_SIZE, &bx, &by);
+	}
 	return (struct wlr_box){
-		.x = HUD_MARGIN + index * (HUD_BTN_SIZE + HUD_BTN_GAP),
-		.y = vp_h - HUD_BTN_SIZE - HUD_MARGIN,
+		.x = (int)llround(bx) + index * (HUD_BTN_SIZE + HUD_BTN_GAP),
+		.y = (int)llround(by),
 		.width = HUD_BTN_SIZE,
 		.height = HUD_BTN_SIZE,
 	};
@@ -610,11 +628,16 @@ static void draw_hud_pill(struct wlr_render_pass *pass,
 static void controls_geometry(int vp_w, int vp_h, struct wlr_box *card,
 		double *track_x, double *track_w)
 {
-	(void)vp_h;
 	const int pw = 212;
 	const int ph = 64;
-	card->x = vp_w - pw - 14;
-	card->y = 44;
+	double x = (double)(vp_w - pw - 14);
+	double y = 44.0;
+	if (g_active_hud_server) {
+		il_widgets_get_pos(&g_active_hud_server->widgets, "controls",
+				vp_w, vp_h, pw, ph, &x, &y);
+	}
+	card->x = (int)llround(x);
+	card->y = (int)llround(y);
 	card->width = pw;
 	card->height = ph;
 	*track_x = (double)card->x + 38.0;
@@ -624,6 +647,7 @@ static void controls_geometry(int vp_w, int vp_h, struct wlr_box *card,
 static bool controls_visible(const struct il_server *server, int vp_w)
 {
 	return il_server_hud_visible(server) &&
+	       il_widgets_is_enabled(&server->widgets, "controls") &&
 	       !server->whiteboard.ink_mode &&
 	       !server->launcher.open &&
 	       !server->power_panel.open &&
@@ -835,6 +859,9 @@ enum il_hud_action il_render_hud_hit_test(int vp_w, int vp_h, double sx, double 
 		IL_HUD_INK,
 		IL_HUD_POWER,
 	};
+	if (g_active_hud_server && !il_widgets_is_enabled(&g_active_hud_server->widgets, "toolbar")) {
+		return IL_HUD_NONE;
+	}
 	for (int i = 0; i < 7; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		if (sx >= b.x && sx <= b.x + b.width &&
@@ -893,6 +920,9 @@ static void compute_minimap_bounds(struct il_server *server, int vp_w, int vp_h,
 bool il_render_minimap_to_world(struct il_server *server, int vp_w, int vp_h,
 		double sx, double sy, double *out_wx, double *out_wy)
 {
+	if (!il_widgets_is_enabled(&server->widgets, "minimap")) {
+		return false;
+	}
 	struct wlr_box mm = il_render_minimap_box(vp_w, vp_h);
 	if (sx < mm.x || sx > mm.x + mm.width || sy < mm.y || sy > mm.y + mm.height) {
 		return false;
@@ -1322,11 +1352,14 @@ static void render_layer_range(struct wlr_render_pass *pass,
 static void render_minimap_hud(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w, int vp_h)
 {
-	if (vp_w < 320 || vp_h < 240) {
+	if (vp_w < 320 || vp_h < 240 || !il_widgets_is_enabled(&output->server->widgets, "minimap")) {
 		return;
 	}
 	struct il_server *server = output->server;
 	const struct il_canvas *c = &server->canvas;
+	if (!il_widgets_is_enabled(&server->widgets, "minimap")) {
+		return;
+	}
 	struct wlr_box mm = il_render_minimap_box(vp_w, vp_h);
 
 	/* Panel backdrop + border */
@@ -1457,6 +1490,9 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 	const struct wlr_render_color fg = il_wlr_col(th->fg);
 	const struct wlr_render_color ac = il_wlr_col(th->accent);
 
+	if (!il_widgets_is_enabled(&output->server->widgets, "toolbar")) {
+		return;
+	}
 	for (int i = 0; i < 7; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		struct wlr_render_color bc = border;
@@ -1631,18 +1667,22 @@ static double render_clock_hud(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w)
 {
 	const struct il_system_stats *st = &output->server->system.stats;
-	if (st->clock_text[0] == '\0' || vp_w < 260) {
+	if (st->clock_text[0] == '\0' || vp_w < 260 ||
+	    !il_widgets_is_enabled(&output->server->widgets, "clock")) {
 		return (double)vp_w;
 	}
 	const double font_px = 1.6;
 	const double ph = 26.0;
-	const double py = 12.0;
+	double py = 12.0;
 	double tw = il_font_measure_width(st->clock_text, font_px);
 	double pw = tw + 24.0;
 	if (pw > (double)vp_w - 28.0) {
 		return (double)vp_w;
 	}
 	double px = ((double)vp_w - pw) * 0.5;
+	int tmp_h = 800;
+	il_output_logical_size(output, &vp_w, &tmp_h);
+	il_widgets_get_pos(&output->server->widgets, "clock", vp_w, tmp_h, pw, ph, &px, &py);
 
 	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
 	il_font_draw(pass, output->wlr_output, st->clock_text, px + 12.0, py + 7.5,
@@ -1653,18 +1693,19 @@ static double render_clock_hud(struct wlr_render_pass *pass,
 static void render_perf_hud(struct wlr_render_pass *pass,
 		struct il_output *output, double clock_left_x)
 {
-	const struct il_system_stats *st = &output->server->system.stats;
-	const double py = 12.0;
-	double x = 14.0;
+	(void)clock_left_x;
+	struct il_server *server = output->server;
+	const struct il_system_stats *st = &server->system.stats;
+	int vp_w = 1280, vp_h = 800;
+	il_output_logical_size(output, &vp_w, &vp_h);
 
 	char cpu_txt[20];
 	snprintf(cpu_txt, sizeof(cpu_txt), "CPU %d%%", st->cpu_percent);
-	double cpu_w_est = 8.0 + 22.0 + 7.0 + il_font_measure_width(cpu_txt, 1.6) + 9.0;
-	if (x + cpu_w_est > clock_left_x - 10.0) {
-		return;
+	double cpu_w = 8.0 + 22.0 + 7.0 + il_font_measure_width(cpu_txt, 1.6) + 9.0;
+	double cx = 14.0, cy = 12.0;
+	if (il_widgets_get_pos(&server->widgets, "cpu", vp_w, vp_h, cpu_w, 26.0, &cx, &cy)) {
+		draw_usage_pill(pass, output->wlr_output, cx, cy, cpu_txt, st->cpu_percent);
 	}
-	double cw = draw_usage_pill(pass, output->wlr_output, x, py, cpu_txt, st->cpu_percent);
-	x += cw + 8.0;
 
 	if (!st->ram_available) {
 		return;
@@ -1673,33 +1714,31 @@ static void render_perf_hud(struct wlr_render_pass *pass,
 	snprintf(ram_txt, sizeof(ram_txt), "RAM %.1f/%.1fG",
 			(double)st->ram_used_mb / 1024.0,
 			(double)st->ram_total_mb / 1024.0);
-	double ram_w_est = 8.0 + 22.0 + 7.0 + il_font_measure_width(ram_txt, 1.6) + 9.0;
-	if (x + ram_w_est > clock_left_x - 10.0) {
-		snprintf(ram_txt, sizeof(ram_txt), "RAM %d%%", st->ram_percent);
-		ram_w_est = 8.0 + 22.0 + 7.0 + il_font_measure_width(ram_txt, 1.6) + 9.0;
-	}
-	if (x + ram_w_est <= clock_left_x - 10.0) {
-		draw_usage_pill(pass, output->wlr_output, x, py, ram_txt, st->ram_percent);
+	double ram_w = 8.0 + 22.0 + 7.0 + il_font_measure_width(ram_txt, 1.6) + 9.0;
+	double rx = 14.0 + cpu_w + 8.0, ry = 12.0;
+	if (il_widgets_get_pos(&server->widgets, "ram", vp_w, vp_h, ram_w, 26.0, &rx, &ry)) {
+		draw_usage_pill(pass, output->wlr_output, rx, ry, ram_txt, st->ram_percent);
 	}
 }
 
 static void caffeine_pill_rect(const struct il_server *server, int vp_w,
 		double *px, double *py, double *pw, double *ph)
 {
-	const struct il_battery_state *bat = &server->system.battery;
-	double bat_w = bat->available ? (bat->power_available ? 152.0 : 86.0) : 0.0;
-	double gap = bat->available ? 8.0 : 0.0;
+	int vp_h = 800;
+	struct il_output *out = il_output_primary((struct il_server *)server);
+	if (out) il_output_logical_size(out, &vp_w, &vp_h);
 	int cm = server->system.caffeine_mode;
 	double w = (cm >= 2) ? 74.0 : 58.0;
 	*pw = w;
 	*ph = 26.0;
-	*px = (double)vp_w - 14.0 - bat_w - gap - w;
-	*py = 12.0;
+	il_widgets_get_pos((struct il_widgets *)&server->widgets, "caffeine",
+			vp_w, vp_h, w, 26.0, px, py);
 }
 
 bool il_render_caffeine_hit_test(const struct il_server *server, int vp_w, double sx, double sy)
 {
-	if (!il_server_hud_visible(server) || vp_w < 380) {
+	if (!il_server_hud_visible(server) ||
+	    !il_widgets_is_enabled(&server->widgets, "caffeine") || vp_w < 380) {
 		return false;
 	}
 	double px, py, pw, ph;
@@ -1711,7 +1750,7 @@ static void render_caffeine_hud(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w)
 {
 	struct il_server *server = output->server;
-	if (vp_w < 380) {
+	if (vp_w < 380 || !il_widgets_is_enabled(&server->widgets, "caffeine")) {
 		return;
 	}
 	double px, py, pw, ph;
@@ -1760,6 +1799,12 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 	double ph = 26.0;
 	double px = (double)vp_w - pw - 14.0;
 	double py = 12.0;
+	int tmp_h = 800;
+	il_output_logical_size(output, &vp_w, &tmp_h);
+	if (!il_widgets_get_pos(&output->server->widgets, "battery",
+			vp_w, tmp_h, pw, ph, &px, &py)) {
+		return;
+	}
 
 	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
 
@@ -1933,17 +1978,24 @@ static double island_chip_width(const char *name)
 
 bool il_render_islands_handle_tap(struct il_server *server, int vp_w, double sx, double sy)
 {
-	if (!il_server_hud_visible(server) || server->whiteboard.ink_mode ||
+	if (!il_server_hud_visible(server) ||
+	    !il_widgets_is_enabled(&server->widgets, "islands") ||
+	    server->whiteboard.ink_mode ||
 	    server->launcher.open || server->power_panel.open ||
 	    server->network_panel.open || server->bluetooth_panel.open || vp_w < 320) {
 		return false;
 	}
-	const double py = 44.0, ph = 24.0;
+	double px = 14.0, py = 44.0;
+	const double ph = 24.0;
+	int tmp_h = 800;
+	struct il_output *out = il_output_primary(server);
+	if (out) il_output_logical_size(out, &vp_w, &tmp_h);
+	il_widgets_get_pos(&server->widgets, "islands", vp_w, tmp_h, 320.0, ph, &px, &py);
 	if (sy < py || sy > py + ph) {
 		return false;
 	}
 
-	double x = 14.0;
+	double x = px;
 	const double add_w = 88.0;
 	if (sx >= x && sx <= x + add_w) {
 		for (size_t i = 0; i < IL_CANVAS_MAX_BOOKMARKS; i++) {
@@ -1993,8 +2045,13 @@ static void render_islands_bar(struct wlr_render_pass *pass,
 	    server->bluetooth_panel.open || vp_w < 320) {
 		return;
 	}
-	const double py = 44.0, ph = 24.0;
-	double x = 14.0;
+	double x = 14.0, py = 44.0;
+	const double ph = 24.0;
+	int tmp_h = 800;
+	il_output_logical_size(output, &vp_w, &tmp_h);
+	if (!il_widgets_get_pos(&server->widgets, "islands", vp_w, tmp_h, 320.0, ph, &x, &py)) {
+		return;
+	}
 	const double add_w = 88.0;
 	draw_hud_pill(pass, output->wlr_output, x, py, add_w, ph);
 	il_font_draw(pass, output->wlr_output, "+ ISLAND", x + 10.0, py + 7.0, 1.4, add_w - 14.0,
@@ -2271,7 +2328,8 @@ void il_render_output(struct il_output *output)
 	render_snap_guides(pass, output, vp_w, vp_h);
 
 	/* Only show HUD controls, minimap, islands, ink bar, dock, and top status pills when HUD visible */
-	if (il_server_hud_visible(server)) {
+	g_active_hud_server = server;
+	if (il_server_hud_visible(server) || server->widgets.edit_mode) {
 		render_minimap_hud(pass, output, vp_w, vp_h);
 		render_hud_buttons(pass, output, vp_w, vp_h);
 		il_launcher_render_dock(pass, output, vp_w, vp_h);
@@ -2284,6 +2342,8 @@ void il_render_output(struct il_output *output)
 		il_bluetooth_panel_render_hud_button(pass, output, vp_w);
 		render_islands_bar(pass, output, vp_w);
 		render_ink_toolbar(pass, output, vp_w);
+		il_widgets_render(pass, output, vp_w, vp_h);
+		il_widgets_render_edit_overlay(pass, output, vp_w, vp_h);
 	}
 
 	il_overview_render(pass, output, vp_w, vp_h, &now);

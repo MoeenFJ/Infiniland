@@ -69,6 +69,7 @@ struct il_tablet_tool {
 	bool has_coords;
 	bool in_proximity;
 	bool tip_down;
+	uint32_t btn_mask; /* bitmask of held stylus barrel buttons */
 	enum il_stylus_mode mode;
 
 	struct il_view *grabbed_view;
@@ -391,6 +392,7 @@ static void on_tablet_proximity(struct wl_listener *listener, void *data)
 			wlr_send_tablet_v2_tablet_tool_proximity_out(tool->v2_tool);
 		}
 		tool->in_proximity = false;
+		tool->btn_mask = 0;
 		input->stylus_in_proximity = false;
 		input->stylus_tip_down = false;
 		input->stylus_last_active_msec = ev->time_msec;
@@ -477,9 +479,10 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 	case IL_STYLUS_INK: {
 		double wx, wy;
 		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
-		if (server->whiteboard.eraser_mode) {
+		bool erasing = server->whiteboard.eraser_mode || (tool->btn_mask != 0);
+		if (erasing) {
 			if (il_whiteboard_erase_at(&server->whiteboard, wx, wy,
-					18.0 / server->canvas.zoom)) {
+					20.0 / server->canvas.zoom)) {
 				full_damage = true;
 			}
 		} else if (il_whiteboard_extend_stroke(&server->whiteboard, wx, wy,
@@ -684,9 +687,9 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		double wx, wy;
 		il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
 		tool->mode = IL_STYLUS_INK;
-		if (server->whiteboard.eraser_mode) {
+		if (server->whiteboard.eraser_mode || (tool->btn_mask != 0)) {
 			il_whiteboard_erase_at(&server->whiteboard, wx, wy,
-					18.0 / server->canvas.zoom);
+					20.0 / server->canvas.zoom);
 		} else {
 			il_whiteboard_begin_stroke(&server->whiteboard, wx, wy,
 					(tool->last_pressure > 0.05f) ? tool->last_pressure : 0.75f);
@@ -805,6 +808,33 @@ static void on_tablet_button(struct wl_listener *listener, void *data)
 		return;
 	}
 	server->input.stylus_last_active_msec = ev->time_msec;
+
+	/* Track held barrel buttons so holding any button while drawing erases */
+	uint32_t bit = 1u << (ev->button & 31u);
+	bool was_held = (tool->btn_mask != 0);
+	if (ev->state == WLR_BUTTON_PRESSED) {
+		tool->btn_mask |= bit;
+	} else {
+		tool->btn_mask &= ~bit;
+	}
+	bool now_held = (tool->btn_mask != 0);
+	if (server->whiteboard.ink_mode) {
+		if (!was_held && now_held && tool->mode == IL_STYLUS_INK && tool->tip_down) {
+			il_whiteboard_end_stroke(&server->whiteboard);
+			il_persistence_mark_dirty(server);
+		} else if (was_held && !now_held && tool->mode == IL_STYLUS_INK && tool->tip_down &&
+		           !server->whiteboard.eraser_mode) {
+			double wx, wy;
+			int vp_w = 1280, vp_h = 800;
+			il_input_primary_viewport(server, &vp_w, &vp_h);
+			il_canvas_screen_to_world(&server->canvas, vp_w, vp_h,
+					server->input.stylus_sx, server->input.stylus_sy, &wx, &wy);
+			il_whiteboard_begin_stroke(&server->whiteboard, wx, wy,
+					(tool->last_pressure > 0.05f) ? tool->last_pressure : 0.75f);
+		}
+		il_outputs_damage_all(server);
+		return;
+	}
 
 	uint32_t mapped_btn = remap_stylus_button(server, ev->button);
 

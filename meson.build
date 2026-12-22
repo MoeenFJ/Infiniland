@@ -33,6 +33,7 @@ pipewire_dep = dependency('libpipewire-0.3')
 cairo_dep = dependency('cairo')
 pangocairo_dep = dependency('pangocairo')
 glib_dep = dependency('glib-2.0')
+gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0')
 rsvg_dep = dependency('librsvg-2.0')
 xcb_dep = dependency('xcb')
 math_dep = cc.find_library('m', required: false)
@@ -76,6 +77,7 @@ sources = files(
   'src/shell/network_panel.c',
   'src/shell/power_panel.c',
   'src/shell/lockscreen.c',
+  'src/shell/widgets.c',
   'src/output/output.c',
   'src/render/background.c',
   'src/render/font.c',
@@ -103,6 +105,7 @@ executable(
     cairo_dep,
     pangocairo_dep,
     glib_dep,
+    gdk_pixbuf_dep,
     rsvg_dep,
     xcb_dep,
     math_dep,

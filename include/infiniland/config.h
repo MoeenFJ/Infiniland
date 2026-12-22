@@ -143,6 +143,7 @@ struct il_config {
 	bool lock_on_suspend;      /* auto-lock before PrepareForSleep / power button */
 	int lock_method;           /* 0 = swipe sequence, 1 = knock code, 2 = password only */
 	int caffeine_mode;         /* 0 = off, 1 = on, 2 = 30m, 3 = 1h, 4 = 2h */
+	double widget_grid_px;     /* fine snap grid size in widget edit mode (px) */
 
 	/* Derived runtime palette (rebuilt by il_config_apply / il_theme_rebuild) */
 	struct il_theme theme;

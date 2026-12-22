@@ -19,6 +19,7 @@
 #include "infiniland/screencast.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
+#include "infiniland/widgets.h"
 
 struct wlr_allocator;
 struct wlr_backend;
@@ -95,6 +96,7 @@ struct il_server {
 	struct il_text_input_relay text_input_relay;
 	struct il_launcher launcher;
 	struct il_lockscreen lockscreen;
+	struct il_widgets widgets;
 	struct il_bluetooth_panel bluetooth_panel;
 	struct il_network_panel network_panel;
 	struct il_power_panel power_panel;

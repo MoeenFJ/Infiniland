@@ -46,6 +46,7 @@ enum il_touch_mode {
 	IL_TOUCH_GESTURE_PILL,    /* Android-style bottom pill (cycle apps / unfocus / overview) */
 	IL_TOUCH_OVERVIEW,        /* All-windows exposé overview */
 	IL_TOUCH_LOCKSCREEN,      /* Built-in touch-first lockscreen */
+	IL_TOUCH_WIDGET_EDIT,     /* Dragging HUD widgets on fine grid */
 };
 
 struct il_touch_slot {
@@ -107,6 +108,8 @@ struct il_input {
 	bool fallback_kb_ready;
 	struct wl_list keyboards;
 	struct wl_list tablets; /* il_tablet.link */
+	struct wl_event_source *widget_lp_timer;
+	bool widget_lp_armed;
 	struct wl_event_source *scroll_snap_timer;
 	struct wl_event_source *hw_key_repeat_timer;
 	uint32_t hw_repeat_keycode;

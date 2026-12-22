@@ -712,7 +712,7 @@ static void card_rect(int vp_w, int vp_h, double *cx, double *cy, double *cw, do
 	*cw = w;
 	*ch = h;
 	*cx = ((double)vp_w - w) * 0.5;
-	*cy = fmax(24.0, ((double)vp_h - h) * 0.5 + 32.0);
+	*cy = fmax(24.0, ((double)vp_h - h) * 0.5 + 50.0);
 }
 
 static bool hit_rect(double sx, double sy, double rx, double ry, double rw, double rh)
@@ -1122,11 +1122,11 @@ void il_lockscreen_render(struct wlr_render_pass *pass, struct il_output *output
 	const struct il_theme *th = &server->config.theme;
 	struct wlr_output *wo = output->wlr_output;
 
-	/* Solid themed backdrop + heavy modal scrim over live background */
+	/* Solid themed backdrop + layered vignette scrim over live background */
 	il_render_add_rect(pass, wo, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			il_wlr_col_a(th->bg, 0.90f));
+			il_wlr_col_a(th->bg, 0.86f));
 	il_render_add_rect(pass, wo, 0.0, 0.0, (double)vp_w, (double)vp_h,
-			il_wlr_col_a(th->scrim, ls->curtain_open ? 0.65f : 0.35f));
+			il_wlr_col_a(th->scrim, ls->curtain_open ? 0.62f : 0.28f));
 
 	/* Live clock & battery strings */
 	time_t t = time(NULL);
@@ -1146,33 +1146,53 @@ void il_lockscreen_render(struct wlr_render_pass *pass, struct il_output *output
 		} else {
 			snprintf(btxt, sizeof(btxt), "%d%%", bat->capacity);
 		}
-		double bw = il_font_measure_width(btxt, 1.45) + 24.0;
-		double bx = (double)vp_w - bw - 16.0;
-		il_render_add_rounded_rect(pass, wo, bx, 14.0, bw, 28.0, 9.0,
-				il_wlr_col_a(th->surface, 0.85f));
-		il_render_add_rounded_outline(pass, wo, bx, 14.0, bw, 28.0, 9.0, 1.0,
+		double bw = il_font_measure_width(btxt, 1.55) + 28.0;
+		double bx = (double)vp_w - bw - 20.0;
+		il_render_add_shadow(pass, wo, bx, 16.0, bw, 32.0, 12.0, 0.45f);
+		il_render_add_rounded_rect(pass, wo, bx, 16.0, bw, 32.0, 12.0,
+				il_wlr_col_a(th->surface, 0.82f));
+		il_render_add_rounded_outline(pass, wo, bx, 16.0, bw, 32.0, 12.0, 1.0,
 				il_wlr_col(th->border));
-		il_font_draw(pass, wo, btxt, bx + 12.0, 21.0, 1.45, bw - 20.0,
+		il_font_draw_bold(pass, wo, btxt, bx + 14.0, 24.0, 1.55, bw - 20.0,
 				bat->charging ? il_wlr_col(th->success) : il_wlr_col(th->fg));
 	}
 
-	/* Curtain view: clean giant clock + swipe-up hint */
+	/* Curtain view: dramatic large clock, clean accent bar, subtle pill hint */
 	if (!ls->curtain_open) {
-		double cy = (double)vp_h * 0.30;
-		draw_centered_text(pass, wo, time_str, cy, 8.0, (double)vp_w - 40.0,
+		double t_px = fmin(16.0, fmax(9.0, (double)vp_h * 0.022));
+		double t_lh = il_font_line_height(t_px);
+		double d_px = fmax(2.2, t_px * 0.19);
+		double cy = ((double)vp_h - (t_lh + 52.0)) * 0.36;
+		if (cy < 48.0) cy = 48.0;
+
+		draw_centered_text(pass, wo, time_str, cy, t_px, (double)vp_w - 40.0,
 				true, il_wlr_col(th->fg));
-		draw_centered_text(pass, wo, date_str, cy + 92.0, 2.3, (double)vp_w - 40.0,
+		/* Subtle centered accent underline divider */
+		double div_w = 72.0;
+		il_render_add_rounded_rect(pass, wo,
+				((double)vp_w - div_w) * 0.5, cy + t_lh + 4.0, div_w, 3.5, 1.75,
+				il_wlr_col_a(th->accent, 0.85f));
+		draw_centered_text(pass, wo, date_str, cy + t_lh + 18.0, d_px, (double)vp_w - 40.0,
 				false, il_wlr_col(th->fg_muted));
-		draw_centered_text(pass, wo, "Tap or swipe up to unlock",
-				(double)vp_h - 68.0, 1.6, (double)vp_w - 40.0,
-				false, il_wlr_col_a(th->accent, 0.90f));
+
+		const char *hint = "Tap or swipe up to unlock";
+		double hw = il_font_measure_width(hint, 1.55) + 34.0;
+		double hx = ((double)vp_w - hw) * 0.5;
+		double hy = (double)vp_h - 82.0;
+		il_render_add_shadow(pass, wo, hx, hy, hw, 36.0, 18.0, 0.45f);
+		il_render_add_rounded_rect(pass, wo, hx, hy, hw, 36.0, 18.0,
+				il_wlr_col_a(th->surface, 0.72f));
+		il_render_add_rounded_outline(pass, wo, hx, hy, hw, 36.0, 18.0, 1.0,
+				il_wlr_col_a(th->accent_border, 0.65f));
+		draw_centered_text(pass, wo, hint, hy + 10.5, 1.55, hw - 16.0,
+				false, il_wlr_col(th->fg));
 		return;
 	}
 
-	/* Smaller clock header above unlock area */
-	draw_centered_text(pass, wo, time_str, 26.0, 3.6, (double)vp_w - 40.0,
+	/* Larger, cleaner clock header above unlock area */
+	draw_centered_text(pass, wo, time_str, 18.0, 6.2, (double)vp_w - 40.0,
 			true, il_wlr_col(th->fg));
-	draw_centered_text(pass, wo, date_str, 70.0, 1.55, (double)vp_w - 40.0,
+	draw_centered_text(pass, wo, date_str, 86.0, 1.75, (double)vp_w - 40.0,
 			false, il_wlr_col(th->fg_muted));
 
 	int active_kind = ls->enrolling ? ls->enroll_kind : effective_touch_kind(ls);
@@ -1183,11 +1203,11 @@ void il_lockscreen_render(struct wlr_render_pass *pass, struct il_output *output
 	if (ls->view == IL_LOCK_VIEW_PASSWORD) {
 		double cx, cy, cw, ch;
 		card_rect(vp_w, vp_h, &cx, &cy, &cw, &ch);
-		double cr = fmin(server->config.corner_radius + 4.0, 16.0);
-		il_render_add_shadow(pass, wo, cx, cy, cw, ch, cr, 1.0f);
+		double cr = fmin(server->config.corner_radius + 6.0, 20.0);
+		il_render_add_shadow(pass, wo, cx, cy, cw, ch, cr, 1.1f);
 		il_render_add_rounded_rect(pass, wo, cx, cy, cw, ch, cr,
-				il_wlr_col_a(th->surface, 0.96f));
-		il_render_add_rounded_outline(pass, wo, cx, cy, cw, ch, cr, 1.4,
+				il_wlr_col_a(th->surface, 0.94f));
+		il_render_add_rounded_outline(pass, wo, cx, cy, cw, ch, cr, 1.5,
 				il_wlr_col(th->border_strong));
 
 		struct passwd *pw = getpwuid(getuid());
@@ -1199,9 +1219,9 @@ void il_lockscreen_render(struct wlr_render_pass *pass, struct il_output *output
 
 		/* Password field */
 		double fx = cx + 22.0, fy = cy + 92.0, fw = cw - 44.0, fh = 48.0;
-		il_render_add_rounded_rect(pass, wo, fx, fy, fw, fh, 10.0,
+		il_render_add_rounded_rect(pass, wo, fx, fy, fw, fh, 12.0,
 				il_wlr_col(th->surface_alt));
-		il_render_add_rounded_outline(pass, wo, fx, fy, fw, fh, 10.0, 1.4,
+		il_render_add_rounded_outline(pass, wo, fx, fy, fw, fh, 12.0, 1.5,
 				il_wlr_col(th->accent_border));
 
 		char dots[40];

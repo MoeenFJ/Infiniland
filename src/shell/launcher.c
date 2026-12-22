@@ -1150,18 +1150,14 @@ static size_t dock_layout(struct il_server *server, int vp_w, int vp_h,
 
 	int dock_w = 14 + (int)resolved * slot_sz + (int)(resolved - 1) * gap;
 	int dock_h = 50;
-	/* True screen center, clamping only when colliding with left HUD or right minimap. */
-	int dock_x = (vp_w - dock_w) / 2;
-	if (dock_x < left_lim) {
-		dock_x = left_lim;
+	double dx = (double)((vp_w - dock_w) / 2);
+	double dy = (double)(vp_h - dock_h - 10);
+	if (!il_widgets_get_pos(&server->widgets, "dock", vp_w, vp_h,
+			dock_w, dock_h, &dx, &dy)) {
+		return 0;
 	}
-	if (dock_x + dock_w > right_lim) {
-		dock_x = right_lim - dock_w;
-		if (dock_x < left_lim) {
-			dock_x = left_lim;
-		}
-	}
-	int dock_y = vp_h - dock_h - 10;
+	int dock_x = (int)llround(dx);
+	int dock_y = (int)llround(dy);
 
 	*out_dock = (struct wlr_box){
 		.x = dock_x, .y = dock_y, .width = dock_w, .height = dock_h,

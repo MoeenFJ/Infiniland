@@ -386,10 +386,13 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 				handled = true;
 			}
 		}
-		if (!handled && (server->overview.active || server->launcher.open || server->power_panel.open ||
+		if (!handled && (server->widgets.edit_mode || server->overview.active || server->launcher.open || server->power_panel.open ||
 		    server->network_panel.open || server->bluetooth_panel.open || server->osk.open)) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
+					if (server->widgets.edit_mode) {
+						il_widgets_set_edit_mode(server, false);
+					}
 					if (server->overview.active) {
 						il_overview_close_restore(server);
 					}
@@ -624,6 +627,10 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 		return;
 	}
 
+	if (server->widgets.edit_mode) {
+		il_widgets_handle_motion(server, vp_w, vp_h, sx, sy);
+		return;
+	}
 	if (input->cursor_mode == IL_CURSOR_RESIZE_VIEW && input->grabbed_view) {
 		il_input_apply_view_resize(input, input->grabbed_view, wx, wy);
 		return;
@@ -688,6 +695,10 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		return;
 	}
 	if (ev->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (server->widgets.edit_mode) {
+			il_widgets_handle_up(server, vp_w, vp_h, sx, sy);
+			return;
+		}
 		if (server->osk.open && server->osk.drag_mode != IL_OSK_DRAG_NONE) {
 			il_osk_handle_touch_up(server, ev->time_msec);
 			return;
@@ -764,6 +775,14 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	}
 	if (ev->button == BTN_LEFT &&
 	    il_launcher_dock_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
+	if (ev->button == BTN_LEFT && server->widgets.edit_mode) {
+		il_widgets_handle_down(server, vp_w, vp_h, sx, sy);
+		return;
+	}
+	if (ev->button == BTN_LEFT &&
+	    il_widgets_handle_down(server, vp_w, vp_h, sx, sy)) {
 		return;
 	}
 	if (ev->button == BTN_LEFT &&
@@ -898,7 +917,11 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 			il_canvas_zoom_at(&server->canvas, vp_w, vp_h,
 					input->cursor->x, input->cursor->y, factor);
 			il_canvas_apply_zoom_detent(&server->canvas);
-			if (input->scroll_snap_timer) {
+			if (input->widget_lp_timer) {
+		wl_event_source_remove(input->widget_lp_timer);
+		input->widget_lp_timer = NULL;
+	}
+	if (input->scroll_snap_timer) {
 				wl_event_source_timer_update(input->scroll_snap_timer, 250);
 			}
 			il_outputs_damage_all(server);
@@ -1206,6 +1229,22 @@ bool il_input_edge_pan_step(struct il_server *server, int vp_w, int vp_h,
 	return true;
 }
 
+static int on_widget_lp_timer(void *data)
+{
+	struct il_server *server = data;
+	struct il_input *input = &server->input;
+	if (!input->widget_lp_armed || input->touch_count != 1 ||
+	    input->touch_mode != IL_TOUCH_CANVAS_PAN) {
+		input->widget_lp_armed = false;
+		return 0;
+	}
+	input->widget_lp_armed = false;
+	input->tap_candidate = false;
+	input->touch_mode = IL_TOUCH_WIDGET_EDIT;
+	il_widgets_set_edit_mode(server, true);
+	return 0;
+}
+
 static int on_scroll_snap_timer(void *data)
 {
 	struct il_server *server = data;
@@ -1219,6 +1258,8 @@ void il_input_init(struct il_server *server)
 	input->server = server;
 	wl_list_init(&input->keyboards);
 	wl_list_init(&input->tablets);
+	input->widget_lp_timer = wl_event_loop_add_timer(
+			server->wl_event_loop, on_widget_lp_timer, server);
 	input->scroll_snap_timer = wl_event_loop_add_timer(
 			server->wl_event_loop, on_scroll_snap_timer, server);
 	input->hw_key_repeat_timer = wl_event_loop_add_timer(
@@ -1313,6 +1354,10 @@ static void safe_remove_listener(struct wl_listener *l)
 void il_input_fini(struct il_server *server)
 {
 	struct il_input *input = &server->input;
+	if (input->widget_lp_timer) {
+		wl_event_source_remove(input->widget_lp_timer);
+		input->widget_lp_timer = NULL;
+	}
 	if (input->scroll_snap_timer) {
 		wl_event_source_remove(input->scroll_snap_timer);
 		input->scroll_snap_timer = NULL;

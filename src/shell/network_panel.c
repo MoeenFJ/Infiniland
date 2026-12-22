@@ -23,17 +23,26 @@
 
 #define NET_POLL_MS 10000
 
-static void hud_button_rect(int vp_w, double *px, double *py, double *pw, double *ph)
+static void hud_button_rect(const struct il_server *server, int vp_w,
+		double *px, double *py, double *pw, double *ph)
 {
+	int vp_h = 800;
+	struct il_output *out = server ? il_output_primary((struct il_server *)server) : NULL;
+	if (out) il_output_logical_size(out, &vp_w, &vp_h);
 	*pw = 212.0;
 	*ph = 30.0;
 	*px = (double)vp_w - *pw - 14.0;
 	*py = 114.0;
+	if (server) {
+		il_widgets_get_pos((struct il_widgets *)&server->widgets, "wifi",
+				vp_w, vp_h, *pw, *ph, px, py);
+	}
 }
 
 static bool hud_button_visible(const struct il_server *server, int vp_w)
 {
 	return il_server_hud_visible(server) &&
+	       il_widgets_is_enabled(&server->widgets, "wifi") &&
 	       !server->whiteboard.ink_mode &&
 	       !server->launcher.open &&
 	       !server->power_panel.open &&
@@ -472,7 +481,7 @@ bool il_network_panel_button_hit_test(struct il_server *server, int vp_w,
 		return false;
 	}
 	double px, py, pw, ph;
-	hud_button_rect(vp_w, &px, &py, &pw, &ph);
+	hud_button_rect(server, vp_w, &px, &py, &pw, &ph);
 	return (sx >= px && sx <= px + pw && sy >= py && sy <= py + ph);
 }
 
@@ -681,7 +690,7 @@ void il_network_panel_render_hud_button(struct wlr_render_pass *pass,
 	const struct il_theme *th = &server->config.theme;
 	const struct il_network_panel *p = &server->network_panel;
 	double px, py, pw, ph;
-	hud_button_rect(vp_w, &px, &py, &pw, &ph);
+	hud_button_rect(server, vp_w, &px, &py, &pw, &ph);
 
 	il_render_add_shadow(pass, output->wlr_output, px, py, pw, ph, 8.0, 0.55f);
 	il_render_add_rounded_rect(pass, output->wlr_output, px, py, pw, ph, 8.0, il_wlr_col(th->surface));

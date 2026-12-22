@@ -5,6 +5,7 @@
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
+#include "infiniland/widgets.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -306,6 +307,7 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->lock_on_suspend = true;
 	cfg->lock_method = 0;           /* swipe sequence */
 	cfg->caffeine_mode = 0;         /* off */
+	cfg->widget_grid_px = 16.0;     /* fine grid snap */
 	il_theme_rebuild(cfg);
 }
 
@@ -494,6 +496,8 @@ bool il_config_load(struct il_config *cfg)
 			cfg->lock_method = clampi(atoi(v), 0, 2);
 		} else if (strcmp(k, "caffeine_mode") == 0) {
 			cfg->caffeine_mode = clampi(atoi(v), 0, 4);
+		} else if (strcmp(k, "widget_grid_px") == 0) {
+			cfg->widget_grid_px = clampd(atof(v), 4.0, 48.0);
 		}
 	}
 
@@ -603,6 +607,7 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "lock_on_suspend=%d\n", cfg->lock_on_suspend ? 1 : 0);
 	fprintf(fp, "lock_method=%d\n", cfg->lock_method);
 	fprintf(fp, "caffeine_mode=%d\n", cfg->caffeine_mode);
+	fprintf(fp, "widget_grid_px=%.0f\n", cfg->widget_grid_px);
 
 	if (fclose(fp) != 0) {
 		unlink(tmp);
@@ -621,6 +626,7 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 	struct il_config *cfg = data;
 	char buf[4096];
 	bool changed = false;
+	bool widgets_changed = false;
 	bool lock_cmd = false;
 
 	for (;;) {
@@ -633,6 +639,8 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 			const struct inotify_event *ev = (const struct inotify_event *)(buf + off);
 			if (ev->len > 0 && strcmp(ev->name, "config.conf") == 0) {
 				changed = true;
+			} else if (ev->len > 0 && strcmp(ev->name, "widgets.conf") == 0) {
+				widgets_changed = true;
 			} else if (ev->len > 0 && strcmp(ev->name, "lock.cmd") == 0) {
 				lock_cmd = true;
 			}
@@ -643,6 +651,10 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 	if (changed) {
 		il_config_load(cfg);
 		il_config_apply(cfg);
+	}
+	if (widgets_changed && cfg->server) {
+		il_widgets_load_config(&cfg->server->widgets);
+		il_outputs_damage_all(cfg->server);
 	}
 	if (lock_cmd && cfg->server) {
 		char cpath[580];
@@ -664,6 +676,10 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 					il_lockscreen_clear_secrets(&cfg->server->lockscreen, 2);
 				} else if (strcmp(c, "clear_all") == 0) {
 					il_lockscreen_clear_secrets(&cfg->server->lockscreen, 0);
+				} else if (strcmp(c, "edit_widgets") == 0) {
+					il_widgets_set_edit_mode(cfg->server, true);
+				} else if (strcmp(c, "reset_widgets") == 0) {
+					il_widgets_reset_layout(&cfg->server->widgets);
 				}
 			}
 			fclose(cf);
