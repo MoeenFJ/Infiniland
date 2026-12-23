@@ -229,6 +229,7 @@ bool il_server_init(struct il_server *server)
 	il_config_apply(&server->config);
 	il_bluetooth_panel_init(&server->bluetooth_panel, server);
 	il_network_panel_init(&server->network_panel, server);
+	il_mixer_panel_init(&server->mixer_panel, server);
 	il_power_panel_init(&server->power_panel, server);
 	il_lockscreen_init(&server->lockscreen, server);
 	il_widgets_init(&server->widgets, server);
@@ -335,6 +336,7 @@ void il_server_fini(struct il_server *server)
 	il_lockscreen_fini(&server->lockscreen);
 	il_bluetooth_panel_fini(&server->bluetooth_panel);
 	il_network_panel_fini(&server->network_panel);
+	il_mixer_panel_fini(&server->mixer_panel);
 	il_power_panel_fini(&server->power_panel);
 	il_xwayland_fini(server);
 	il_background_fini();

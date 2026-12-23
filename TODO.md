@@ -55,9 +55,9 @@
   - Connect to the user's phone over Bluetooth LE as a companion authenticator and unlock Infiniland using the phone's fingerprint reader (paired with PAM fallback)
 - [ ] **Canvas Background / Wallpapers**
   - Support solid/gradient themes and image wallpapers (`PNG`/`JPG`/`WebP`) with viewport-fixed, subtle parallax (`0.2x`–`0.4x`), and tiled world-space paper/blueprint modes, plus optional Unfocused/Overview dimming
-- [ ] **Audio Mixer (PipeWire Native)**
-  - Leverage already-linked `libpipewire-0.3` on a background thread (`pw_registry` + wake pipe) for per-app playback stream sliders, input/output device switching, mute toggles, and optional low-FPS level meters while visible
-  - Expose via a compact `≡` mixer button on the Volume & Brightness widget opening a themed modal, plus an optional standalone `mixer` built-in widget
+- [x] **Volume Mixer (`mixer_panel.c`)**
+  - Compact `≡` button on the Volume & Brightness widget opens an animated, async `wpctl` mixer modal with Output/Input device switching (set default), mute toggles, and per-app playback stream sliders
+  - Optional future polish: native `pw_registry` peak meters while mixer is open
 - [ ] **Additional Lightweight Animations**
   - Window open/close subtle scale (`0.94 -> 1.0`) + alpha fade
   - Smooth Focus <-> Unfocus HUD opacity transition across the `60%` threshold

@@ -367,6 +367,7 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		    input->touch_mode != IL_TOUCH_POWER_PANEL &&
 		    input->touch_mode != IL_TOUCH_NET_PANEL &&
 		    input->touch_mode != IL_TOUCH_BT_PANEL &&
+		    input->touch_mode != IL_TOUCH_MIXER_PANEL &&
 		    input->touch_mode != IL_TOUCH_HUD_SLIDER &&
 		    input->touch_mode != IL_TOUCH_MINIMAP &&
 		    input->touch_mode != IL_TOUCH_GESTURE_PILL &&
@@ -438,6 +439,12 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		input->tap_candidate = true;
 		return;
 	}
+	if (server->mixer_panel.open) {
+		input->touch_mode = IL_TOUCH_MIXER_PANEL;
+		il_mixer_panel_handle_down(server, vp_w, vp_h, sx, sy);
+		input->tap_candidate = false;
+		return;
+	}
 	if (server->power_panel.open) {
 		input->touch_mode = IL_TOUCH_POWER_PANEL;
 		input->tap_candidate = true;
@@ -458,6 +465,12 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 	}
 	{
 		enum il_hud_control ctrl = il_render_controls_hit_test(server, vp_w, vp_h, sx, sy);
+		if (ctrl == IL_CTRL_MIXER) {
+			il_mixer_panel_toggle(server);
+			input->touch_mode = IL_TOUCH_IDLE;
+			input->tap_candidate = false;
+			return;
+		}
 		if (ctrl == IL_CTRL_MUTE) {
 			il_system_toggle_mute(server);
 			input->touch_mode = IL_TOUCH_IDLE;
@@ -730,6 +743,9 @@ void il_touch_on_motion(struct wl_listener *listener, void *data)
 		il_bluetooth_panel_scroll(server, dy);
 		return;
 	}
+	case IL_TOUCH_MIXER_PANEL:
+		il_mixer_panel_handle_motion(server, vp_w, vp_h, sx, sy);
+		return;
 	case IL_TOUCH_MINIMAP: {
 		double jump_wx, jump_wy;
 		if (il_render_minimap_to_world(server, vp_w, vp_h, sx, sy, &jump_wx, &jump_wy)) {
@@ -972,6 +988,10 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 				il_osk_toggle(server);
 			}
 			il_outputs_damage_all(server);
+		} else if (input->touch_mode == IL_TOUCH_MIXER_PANEL) {
+			int mvp_w = 1280, mvp_h = 800;
+			il_input_primary_viewport(server, &mvp_w, &mvp_h);
+			il_mixer_panel_handle_up(server, mvp_w, mvp_h, up_sx, up_sy);
 		} else if (input->touch_mode == IL_TOUCH_CANVAS_PAN) {
 			if (input->tap_candidate) {
 				uint32_t gap = ev->time_msec - input->last_canvas_tap_msec;

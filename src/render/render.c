@@ -636,7 +636,7 @@ static void controls_geometry(int vp_w, int vp_h, struct wlr_box *card,
 	card->width = pw;
 	card->height = ph;
 	*track_x = (double)card->x + 38.0;
-	*track_w = 120.0;
+	*track_w = 96.0;
 }
 
 static bool controls_visible(const struct il_server *server, int vp_w)
@@ -648,6 +648,7 @@ static bool controls_visible(const struct il_server *server, int vp_w)
 	       !server->power_panel.open &&
 	       !server->network_panel.open &&
 	       !server->bluetooth_panel.open &&
+	       !server->mixer_panel.open &&
 	       vp_w >= 460;
 }
 
@@ -666,6 +667,9 @@ enum il_hud_control il_render_controls_hit_test(struct il_server *server,
 	}
 	bool top_row = (sy < (double)card.y + (double)card.height * 0.5);
 	if (top_row) {
+		if (sx >= (double)card.x + (double)card.width - 28.0) {
+			return IL_CTRL_MIXER;
+		}
 		if (sx < track_x - 4.0) {
 			return IL_CTRL_MUTE;
 		}
@@ -783,6 +787,18 @@ static void render_controls_hud(struct wlr_render_pass *pass,
 	}
 	render_slider_row(pass, output->wlr_output, tx, r1y + 7.5, tw, r1y,
 			au->muted ? 0 : au->percent, vcol, vtxt);
+
+	/* Compact [≡] Volume Mixer button on top-right of controls widget */
+	double mx = (double)card.x + (double)card.width - 26.0;
+	double my = r1y + 2.0;
+	il_render_add_rounded_rect(pass, output->wlr_output, mx, my, 20.0, 18.0, 5.0,
+			il_wlr_col(server->config.theme.surface_alt));
+	il_render_add_rounded_rect(pass, output->wlr_output, mx + 4.0, my + 4.5, 12.0, 2.0, 1.0,
+			il_wlr_col(server->config.theme.accent));
+	il_render_add_rounded_rect(pass, output->wlr_output, mx + 4.0, my + 8.5, 12.0, 2.0, 1.0,
+			il_wlr_col(server->config.theme.accent));
+	il_render_add_rounded_rect(pass, output->wlr_output, mx + 4.0, my + 12.5, 12.0, 2.0, 1.0,
+			il_wlr_col(server->config.theme.accent));
 
 	/* Row 2: Sun icon + Brightness slider */
 	double r2y = (double)card.y + 36.0;
@@ -2397,6 +2413,7 @@ void il_render_output(struct il_output *output)
 	il_launcher_render(pass, output, vp_w, vp_h);
 	il_network_panel_render(pass, output, vp_w, vp_h);
 	il_bluetooth_panel_render(pass, output, vp_w, vp_h);
+	il_mixer_panel_render(pass, output, vp_w, vp_h);
 	if (server->lockscreen.locked) {
 		il_lockscreen_render(pass, output, vp_w, vp_h);
 		il_osk_render(pass, output, vp_w, vp_h);

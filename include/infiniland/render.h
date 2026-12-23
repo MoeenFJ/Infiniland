@@ -38,6 +38,7 @@ enum il_hud_control {
 	IL_CTRL_MUTE,
 	IL_CTRL_VOLUME,
 	IL_CTRL_BRIGHTNESS,
+	IL_CTRL_MIXER,
 };
 
 /* Active frame damage clip region during il_render_output (NULL outside frame). */

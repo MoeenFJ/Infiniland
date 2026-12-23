@@ -46,6 +46,7 @@ enum il_stylus_mode {
 	IL_STYLUS_PAN_CANVAS,
 	IL_STYLUS_INK,
 	IL_STYLUS_WIDGET_EDIT,
+	IL_STYLUS_MIXER,
 };
 
 struct il_tablet {
@@ -358,6 +359,12 @@ static void finish_tip_down_state(struct il_tablet *tablet, struct il_tablet_too
 		il_widgets_handle_up(server, vp_w, vp_h, input->stylus_sx, input->stylus_sy);
 		break;
 	}
+	case IL_STYLUS_MIXER: {
+		int vp_w = 1280, vp_h = 800;
+		il_input_primary_viewport(server, &vp_w, &vp_h);
+		il_mixer_panel_handle_up(server, vp_w, vp_h, input->stylus_sx, input->stylus_sy);
+		break;
+	}
 	default:
 		break;
 	}
@@ -465,6 +472,9 @@ static void on_tablet_axis(struct wl_listener *listener, void *data)
 		}
 		il_bluetooth_panel_scroll(server, sy - tool->prev_sy);
 		full_damage = true;
+		break;
+	case IL_STYLUS_MIXER:
+		il_mixer_panel_handle_motion(server, vp_w, vp_h, sx, sy);
 		break;
 	case IL_STYLUS_SLIDER:
 		il_render_controls_drag(server, vp_w, vp_h,
@@ -638,6 +648,11 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		tool->tap_candidate = true;
 		return;
 	}
+	if (server->mixer_panel.open) {
+		il_mixer_panel_handle_down(server, vp_w, vp_h, sx, sy);
+		tool->mode = IL_STYLUS_MIXER;
+		return;
+	}
 	if (server->power_panel.open) {
 		il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy);
 		tool->mode = IL_STYLUS_UI_SWALLOW;
@@ -656,6 +671,11 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 	}
 	{
 		enum il_hud_control ctrl = il_render_controls_hit_test(server, vp_w, vp_h, sx, sy);
+		if (ctrl == IL_CTRL_MIXER) {
+			il_mixer_panel_toggle(server);
+			tool->mode = IL_STYLUS_UI_SWALLOW;
+			return;
+		}
 		if (ctrl == IL_CTRL_MUTE) {
 			il_system_toggle_mute(server);
 			tool->mode = IL_STYLUS_UI_SWALLOW;

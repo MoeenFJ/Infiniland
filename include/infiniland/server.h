@@ -11,6 +11,7 @@
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
 #include "infiniland/lockscreen.h"
+#include "infiniland/mixer_panel.h"
 #include "infiniland/network_panel.h"
 #include "infiniland/notes.h"
 #include "infiniland/osk.h"
@@ -104,6 +105,7 @@ struct il_server {
 	struct il_widgets widgets;
 	struct il_bluetooth_panel bluetooth_panel;
 	struct il_network_panel network_panel;
+	struct il_mixer_panel mixer_panel;
 	struct il_power_panel power_panel;
 	struct il_osk osk;
 	struct il_system system;
@@ -135,7 +137,8 @@ static inline bool il_server_hud_visible(const struct il_server *server)
 	        il_canvas_is_unfocused(&server->canvas) ||
 	        server->whiteboard.ink_mode ||
 	        server->launcher.open || server->power_panel.open ||
-	        server->network_panel.open || server->bluetooth_panel.open);
+	        server->network_panel.open || server->bluetooth_panel.open ||
+	        server->mixer_panel.open);
 }
 
 #endif

@@ -387,7 +387,7 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 			}
 		}
 		if (!handled && (server->widgets.edit_mode || server->overview.active || server->launcher.open || server->power_panel.open ||
-		    server->network_panel.open || server->bluetooth_panel.open || server->osk.open)) {
+		    server->network_panel.open || server->bluetooth_panel.open || server->mixer_panel.open || server->osk.open)) {
 			for (int i = 0; i < nsyms; i++) {
 				if (syms[i] == XKB_KEY_Escape) {
 					if (server->widgets.edit_mode) {
@@ -400,6 +400,7 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 					il_power_panel_close(server);
 					il_network_panel_close(server);
 					il_bluetooth_panel_close(server);
+					il_mixer_panel_close(server);
 					il_osk_builtin_close(server);
 					handled = true;
 					break;
@@ -622,6 +623,10 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 	double wx, wy;
 	il_canvas_screen_to_world(&server->canvas, vp_w, vp_h, sx, sy, &wx, &wy);
 
+	if (server->mixer_panel.open &&
+	    il_mixer_panel_handle_motion(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
 	if (input->cursor_mode == IL_CURSOR_MOVE_VIEW && input->grabbed_view) {
 		il_view_move_snapped(input->grabbed_view, wx - input->grab_wx, wy - input->grab_wy);
 		return;
@@ -722,6 +727,14 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 			}
 			return;
 		}
+		if (server->mixer_panel.open &&
+		    il_mixer_panel_handle_up(server, vp_w, vp_h, sx, sy)) {
+			return;
+		}
+		if (server->mixer_panel.open &&
+		    il_mixer_panel_handle_up(server, vp_w, vp_h, sx, sy)) {
+			return;
+		}
 		if (server->widgets.edit_mode) {
 			il_widgets_handle_up(server, vp_w, vp_h, sx, sy);
 			return;
@@ -765,6 +778,12 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		}
 		return;
 	}
+	if (server->mixer_panel.open) {
+		if (ev->button == BTN_LEFT) {
+			il_mixer_panel_handle_down(server, vp_w, vp_h, sx, sy);
+		}
+		return;
+	}
 	if (server->power_panel.open) {
 		if (ev->button == BTN_LEFT) {
 			il_power_panel_handle_tap(server, vp_w, vp_h, sx, sy);
@@ -795,6 +814,10 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	}
 	if (ev->button == BTN_LEFT) {
 		enum il_hud_control ctrl = il_render_controls_hit_test(server, vp_w, vp_h, sx, sy);
+		if (ctrl == IL_CTRL_MIXER) {
+			il_mixer_panel_toggle(server);
+			return;
+		}
 		if (ctrl == IL_CTRL_MUTE) {
 			il_system_toggle_mute(server);
 			il_outputs_damage_all(server);
@@ -904,7 +927,8 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
 	if (server->lockscreen.locked || server->overview.active ||
-	    server->power_panel.open || server->osk.open || server->widgets.edit_mode) {
+	    server->power_panel.open || server->mixer_panel.open ||
+	    server->osk.open || server->widgets.edit_mode) {
 		return;
 	}
 	if (server->network_panel.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {

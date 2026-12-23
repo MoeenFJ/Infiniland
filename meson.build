@@ -1,7 +1,7 @@
 project(
   'infiniland',
   'c',
-  version: '0.2.1',
+  version: '0.2.2',
   license: 'MIT',
   default_options: [
     'c_std=c11',
@@ -78,6 +78,7 @@ sources = files(
   'src/shell/overview.c',
   'src/shell/bluetooth_panel.c',
   'src/shell/network_panel.c',
+  'src/shell/mixer_panel.c',
   'src/shell/power_panel.c',
   'src/shell/lockscreen.c',
   'src/shell/widgets.c',

@@ -165,6 +165,7 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 	bool launcher_active = il_launcher_tick(server, anim_dt);
 	bool overview_active = il_overview_tick(server, anim_dt);
 	bool widgets_active = il_widgets_tick(server, anim_dt);
+	bool mixer_active = il_mixer_panel_tick(server, anim_dt);
 	bool rot_active = false;
 	if (output->rot_fade > 0.005) {
 		output->rot_fade -= anim_dt * 6.5;
@@ -176,7 +177,7 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 	}
 
 	bool any_anim = moved || edge_panning || launcher_active || overview_active ||
-	                widgets_active || rot_active || server->bg_pending;
+	                widgets_active || mixer_active || rot_active || server->bg_pending;
 	if (any_anim) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
@@ -192,7 +193,7 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 
 	if (server->canvas.animating || server->canvas.inertia_active ||
 	    edge_panning || launcher_active || overview_active ||
-	    widgets_active || rot_active || server->bg_pending) {
+	    widgets_active || mixer_active || rot_active || server->bg_pending) {
 		wlr_output_schedule_frame(output->wlr_output);
 	}
 }

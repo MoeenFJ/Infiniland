@@ -641,6 +641,7 @@ void il_lockscreen_lock(struct il_server *server)
 	il_power_panel_close(server);
 	il_network_panel_close(server);
 	il_bluetooth_panel_close(server);
+	il_mixer_panel_close(server);
 	il_osk_builtin_close(server);
 	if (server->widgets.edit_mode) {
 		il_widgets_set_edit_mode(server, false);
