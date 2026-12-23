@@ -240,23 +240,18 @@ static void *sensor_worker_main(void *arg)
 
 static enum wl_output_transform orient_to_transform(struct il_output *out, int orient)
 {
-	/* Portrait panels (width < height) use 270° as natural landscape. */
-	bool portrait_panel = (out->wlr_output->width < out->wlr_output->height);
-	if (portrait_panel) {
-		switch (orient) {
-		case 0: return WL_OUTPUT_TRANSFORM_270;
-		case 1: return WL_OUTPUT_TRANSFORM_NORMAL;
-		case 2: return WL_OUTPUT_TRANSFORM_90;
-		case 3: return WL_OUTPUT_TRANSFORM_180;
-		default: return WL_OUTPUT_TRANSFORM_270;
-		}
-	}
+	(void)out;
+	/* Standard iio-sensor-proxy -> wl_output_transform mapping (CCW rotation):
+	 *   normal    (0) -> NORMAL (0°)
+	 *   right-up  (1) -> 270°   (90° CW; natural landscape on SM8250 portrait panel)
+	 *   bottom-up (2) -> 180°
+	 *   left-up   (3) -> 90°    (90° CCW) */
 	switch (orient) {
 	case 0: return WL_OUTPUT_TRANSFORM_NORMAL;
-	case 1: return WL_OUTPUT_TRANSFORM_90;
+	case 1: return WL_OUTPUT_TRANSFORM_270;
 	case 2: return WL_OUTPUT_TRANSFORM_180;
-	case 3: return WL_OUTPUT_TRANSFORM_270;
-	default: return WL_OUTPUT_TRANSFORM_NORMAL;
+	case 3: return WL_OUTPUT_TRANSFORM_90;
+	default: return WL_OUTPUT_TRANSFORM_270;
 	}
 }
 
