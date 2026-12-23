@@ -1821,7 +1821,8 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 {
 	const struct il_battery_state *bat = &output->server->system.battery;
 	const struct il_pen_state *pen = &output->server->system.pen;
-	if ((!bat->available && !pen->available) || vp_w < 240) {
+	bool show_pen = pen->available && pen->present;
+	if ((!bat->available && !show_pen) || vp_w < 240) {
 		return;
 	}
 	char ptxt[16] = {0};
@@ -1836,7 +1837,7 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 	}
 
 	double bat_w = bat->available ? (bat->power_available ? 152.0 : 86.0) : 0.0;
-	double pen_w = pen->available ? 88.0 : 0.0;
+	double pen_w = show_pen ? 88.0 : 0.0;
 	double pw = bat_w + pen_w;
 	double ph = 26.0;
 	double px = (double)vp_w - pw - 16.0;
@@ -1893,7 +1894,7 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 		}
 	}
 
-	if (pen->available) {
+	if (show_pen) {
 		double sx = px + bat_w;
 		if (bat->available) {
 			add_logical_rect(pass, output->wlr_output, sx, py + 5.0, 1.0, ph - 10.0,

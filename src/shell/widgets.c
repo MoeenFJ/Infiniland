@@ -1283,7 +1283,7 @@ bool il_widgets_get_pos(struct il_widgets *ws, const char *id,
 		} else if (s->desc->default_x < 0.0) {
 			double dx = s->desc->default_x;
 			if (strcmp(id, "caffeine") == 0 && ws->server &&
-			    ws->server->system.pen.available) {
+			    ws->server->system.pen.available && ws->server->system.pen.present) {
 				dx -= 88.0; /* Leave clean gap for merged Stylus section inside battery widget */
 			}
 			x = (double)vp_w - w + dx;
