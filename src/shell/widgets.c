@@ -967,6 +967,47 @@ static bool widget_media_tap(struct il_server *server, void *user_data,
 	return true;
 }
 
+/* ---- Built-in Stylus / Pen Presence & Charge Widget (fuda power_supply) ---- */
+
+static void widget_pen_render(struct il_widget_ctx *ctx, struct wlr_render_pass *pass,
+		struct il_output *out, double x, double y, double w, double h)
+{
+	const struct il_pen_state *pen = &ctx->server->system.pen;
+	if (!pen->available && !ctx->server->widgets.edit_mode) {
+		return;
+	}
+	const struct il_theme *th = ctx->theme;
+	const struct il_widget_api *a = ctx->api;
+
+	a->draw_pill(pass, out, x, y, w, h);
+
+	struct il_color dot_col = th->fg_muted;
+	if (pen->charging) {
+		dot_col = th->success;
+	} else if (pen->present) {
+		if (pen->capacity >= 0 && pen->capacity <= 15) dot_col = th->danger;
+		else if (pen->capacity >= 0 && pen->capacity <= 30) dot_col = th->warn;
+		else dot_col = th->accent;
+	}
+	/* Status dot + active charging outline ring */
+	if (pen->present && pen->charging) {
+		double r = fmin(ctx->server->config.corner_radius, h * 0.45);
+		a->draw_rounded_outline(pass, out, x, y, w, h, r, 1.3, th->success);
+	}
+	a->draw_rounded_rect(pass, out, x + 9.0, y + (h - 8.0) * 0.5, 8.0, 8.0, 4.0, dot_col);
+
+	char lbl[24];
+	if (pen->capacity >= 0) {
+		snprintf(lbl, sizeof(lbl), pen->charging ? "PEN %d%%+" : "PEN %d%%", pen->capacity);
+	} else if (pen->present) {
+		snprintf(lbl, sizeof(lbl), pen->charging ? "PEN CHG" : "PEN ON");
+	} else {
+		snprintf(lbl, sizeof(lbl), "PEN --");
+	}
+	struct il_color fg = pen->present ? (pen->charging ? th->success : th->fg) : th->fg_muted;
+	a->draw_text_bold(pass, out, lbl, x + 22.0, y + 7.5, 1.35, w - 28.0, fg);
+}
+
 /* ---- Built-in descriptor table (legacy HUD widgets are rendered by render.c at slot pos) ---- */
 
 static const struct il_widget_desc g_builtins[] = {
@@ -975,6 +1016,7 @@ static const struct il_widget_desc g_builtins[] = {
 	{ IL_WIDGET_API_VERSION, "ram",       "RAM Monitor",         true,  144, 26, 128,              16,  NULL, NULL, NULL, NULL, NULL, NULL },
 	{ IL_WIDGET_API_VERSION, "battery",   "Battery & Wattage",   true,  152, 26, -16,              16,  NULL, NULL, NULL, NULL, NULL, NULL },
 	{ IL_WIDGET_API_VERSION, "caffeine",  "Caffeine Mode",       true,  58,  26, -176,             16,  NULL, NULL, NULL, NULL, NULL, NULL },
+	{ IL_WIDGET_API_VERSION, "pen",       "Stylus & Charge",     true,  96,  26, -240,             16,  NULL, NULL, NULL, widget_pen_render, NULL, NULL },
 	{ IL_WIDGET_API_VERSION, "controls",  "Volume & Brightness", true,  212, 64, -16,              48,  NULL, NULL, NULL, NULL, NULL, NULL },
 	{ IL_WIDGET_API_VERSION, "wifi",      "Wi-Fi & VPN",         true,  212, 30, -16,              120, NULL, NULL, NULL, NULL, NULL, NULL },
 	{ IL_WIDGET_API_VERSION, "bluetooth", "Bluetooth",           true,  212, 30, -16,              160, NULL, NULL, NULL, NULL, NULL, NULL },

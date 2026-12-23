@@ -8,11 +8,14 @@
 #include "infiniland/util.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <linux/netlink.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <systemd/sd-bus.h>
 #include <time.h>
@@ -127,6 +130,112 @@ static bool poll_battery(struct il_system *sys)
 	return (bat->capacity != prev_cap || bat->charging != prev_chg ||
 	        bat->power_available != prev_pwr_avail ||
 	        fabs(bat->power_watts - prev_watts) >= 0.05);
+}
+
+static bool apply_pen_kv(struct il_pen_state *pen, const char *kv)
+{
+	if (strncmp(kv, "POWER_SUPPLY_PRESENT=", 21) == 0) {
+		bool v = (atoi(kv + 21) != 0);
+		bool ch = (pen->present != v);
+		pen->present = v;
+		return ch;
+	}
+	if (strncmp(kv, "POWER_SUPPLY_ONLINE=", 20) == 0) {
+		bool v = (atoi(kv + 20) != 0);
+		bool ch = (pen->charging != v);
+		pen->charging = v;
+		return ch;
+	}
+	if (strncmp(kv, "POWER_SUPPLY_CAPACITY=", 22) == 0) {
+		int cap = il_clampi(atoi(kv + 22), 0, 100);
+		bool ch = (pen->capacity != cap);
+		pen->capacity = cap;
+		return ch;
+	}
+	if (strncmp(kv, "POWER_SUPPLY_VOLTAGE_NOW=", 25) == 0) {
+		pen->voltage_uv = atoi(kv + 25);
+	} else if (strncmp(kv, "POWER_SUPPLY_CURRENT_NOW=", 25) == 0) {
+		pen->current_ua = atoi(kv + 25);
+	} else if (strncmp(kv, "POWER_SUPPLY_TEMP=", 18) == 0) {
+		pen->temp_decideg = atoi(kv + 18);
+	}
+	return false;
+}
+
+static bool poll_pen(struct il_system *sys)
+{
+	struct il_pen_state *pen = &sys->pen;
+	FILE *fp = fopen("/sys/class/power_supply/fuda/uevent", "r");
+	if (!fp) {
+		return false;
+	}
+	bool was_avail = pen->available;
+	pen->available = true;
+	bool changed = !was_avail;
+	char line[160];
+	while (fgets(line, sizeof(line), fp)) {
+		size_t n = strlen(line);
+		while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+			line[--n] = '\0';
+		}
+		if (apply_pen_kv(pen, line)) {
+			changed = true;
+		}
+	}
+	fclose(fp);
+	return changed;
+}
+
+static int on_uevent_fd(int fd, uint32_t mask, void *data)
+{
+	(void)mask;
+	struct il_system *sys = data;
+	char buf[4096];
+	bool any_changed = false;
+
+	for (;;) {
+		ssize_t n = recv(fd, buf, sizeof(buf) - 1, MSG_DONTWAIT);
+		if (n <= 0) {
+			break;
+		}
+		buf[n] = '\0';
+
+		/* Parse NUL-separated kernel uevent properties for power_supply/fuda */
+		bool is_change = false;
+		bool is_power_supply = false;
+		bool is_fuda = false;
+		size_t pos = 0;
+		while (pos < (size_t)n) {
+			const char *kv = buf + pos;
+			if (strcmp(kv, "ACTION=change") == 0) is_change = true;
+			else if (strcmp(kv, "SUBSYSTEM=power_supply") == 0) is_power_supply = true;
+			else if (strcmp(kv, "POWER_SUPPLY_NAME=fuda") == 0) is_fuda = true;
+			else if (strncmp(kv, "DEVPATH=", 8) == 0) {
+				size_t kl = strlen(kv);
+				if (kl >= 18 && strcmp(kv + kl - 18, "/power_supply/fuda") == 0) {
+					is_fuda = true;
+				}
+			}
+			pos += strlen(kv) + 1;
+		}
+		if (!is_change || !is_power_supply || !is_fuda) {
+			continue;
+		}
+
+		sys->pen.available = true;
+		pos = 0;
+		while (pos < (size_t)n) {
+			const char *kv = buf + pos;
+			if (apply_pen_kv(&sys->pen, kv)) {
+				any_changed = true;
+			}
+			pos += strlen(kv) + 1;
+		}
+	}
+	if (any_changed && sys->server && il_server_hud_visible(sys->server)) {
+		il_outputs_damage_all(sys->server);
+	}
+	return 0;
 }
 
 static bool poll_cpu_ram(struct il_system *sys)
@@ -494,6 +603,7 @@ static int on_battery_timer(void *data)
 	if (++sys->battery_tick_div >= BATTERY_POLL_DIV) {
 		sys->battery_tick_div = 0;
 		changed = poll_battery(sys) || changed;
+		changed = poll_pen(sys) || changed;
 	}
 
 	tick_idle_power(sys);
@@ -593,14 +703,34 @@ void il_system_init(struct il_server *server)
 	sys->server = server;
 	sys->power_inhibit_fd = -1;
 	sys->idle_inhibit_fd = -1;
+	sys->uevent_fd = -1;
+	sys->pen.capacity = -1;
 	sys->last_activity_ms = sys_now_ms();
 	sys->caffeine_mode = server->config.caffeine_mode;
 
 	poll_battery(sys);
+	poll_pen(sys);
 	poll_backlight(sys);
 	poll_audio(sys);
 	poll_cpu_ram(sys);
 	poll_clock(sys);
+
+	/* Listen for instant kernel power_supply/fuda uevents (pen attach/detach/charge) */
+	int ufd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC,
+			NETLINK_KOBJECT_UEVENT);
+	if (ufd >= 0) {
+		struct sockaddr_nl nl = {
+			.nl_family = AF_NETLINK,
+			.nl_groups = 1, /* kernel uevents */
+		};
+		if (bind(ufd, (struct sockaddr *)&nl, sizeof(nl)) == 0) {
+			sys->uevent_fd = ufd;
+			sys->uevent_ev = wl_event_loop_add_fd(server->wl_event_loop,
+					ufd, WL_EVENT_READABLE, on_uevent_fd, sys);
+		} else {
+			close(ufd);
+		}
+	}
 	sys->battery_timer = wl_event_loop_add_timer(
 			server->wl_event_loop, on_battery_timer, sys);
 	wl_event_source_timer_update(sys->battery_timer, SYSTEM_POLL_MS);
@@ -663,6 +793,14 @@ void il_system_fini(struct il_server *server)
 	if (sys->bus_fd_source) {
 		wl_event_source_remove(sys->bus_fd_source);
 		sys->bus_fd_source = NULL;
+	}
+	if (sys->uevent_ev) {
+		wl_event_source_remove(sys->uevent_ev);
+		sys->uevent_ev = NULL;
+	}
+	if (sys->uevent_fd >= 0) {
+		close(sys->uevent_fd);
+		sys->uevent_fd = -1;
 	}
 	if (sys->idle_inhibit_fd >= 0) {
 		close(sys->idle_inhibit_fd);

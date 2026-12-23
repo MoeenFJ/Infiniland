@@ -18,6 +18,16 @@ struct il_battery_state {
 	char sysfs_dir[512];
 };
 
+struct il_pen_state {
+	bool available;
+	bool present;       /* POWER_SUPPLY_PRESENT=1/0 */
+	bool charging;      /* POWER_SUPPLY_ONLINE=1/0 */
+	int capacity;       /* 0..100, or -1 if unknown */
+	int voltage_uv;
+	int current_ua;
+	int temp_decideg;
+};
+
 struct il_backlight_state {
 	bool available;
 	char dev_name[64];
@@ -51,11 +61,15 @@ struct il_system_stats {
 struct il_system {
 	struct il_server *server;
 	struct il_battery_state battery;
+	struct il_pen_state pen;
 	struct il_backlight_state backlight;
 	struct il_audio_state audio;
 	struct il_system_stats stats;
 	struct wl_event_source *battery_timer;
 	int battery_tick_div;
+
+	int uevent_fd;
+	struct wl_event_source *uevent_ev;
 
 	struct sd_bus *bus;
 	struct wl_event_source *bus_fd_source;
