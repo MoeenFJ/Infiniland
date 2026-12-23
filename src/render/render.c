@@ -1820,11 +1820,12 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 		struct il_output *output, int vp_w)
 {
 	const struct il_battery_state *bat = &output->server->system.battery;
-	if (!bat->available || vp_w < 240) {
+	const struct il_pen_state *pen = &output->server->system.pen;
+	if ((!bat->available && !pen->available) || vp_w < 240) {
 		return;
 	}
 	char ptxt[16] = {0};
-	if (bat->power_available) {
+	if (bat->available && bat->power_available) {
 		double aw = fabs(bat->power_watts);
 		if (aw < 0.05) {
 			snprintf(ptxt, sizeof(ptxt), "0.0W");
@@ -1834,7 +1835,9 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 		}
 	}
 
-	double pw = bat->power_available ? 152.0 : 86.0;
+	double bat_w = bat->available ? (bat->power_available ? 152.0 : 86.0) : 0.0;
+	double pen_w = pen->available ? 88.0 : 0.0;
+	double pw = bat_w + pen_w;
 	double ph = 26.0;
 	double px = (double)vp_w - pw - 16.0;
 	double py = 16.0;
@@ -1848,43 +1851,94 @@ static void render_battery_hud(struct wlr_render_pass *pass,
 	draw_hud_pill(pass, output->wlr_output, px, py, pw, ph);
 
 	const struct il_theme *th = &output->server->config.theme;
-	/* Battery icon */
-	double bx = px + 8.0, by = py + 7.0, bw = 20.0, bh = 12.0;
 	struct wlr_render_color bcol = il_wlr_col(th->fg_muted);
-	add_logical_rect(pass, output->wlr_output, bx, by, bw, 1.5, bcol);
-	add_logical_rect(pass, output->wlr_output, bx, by + bh - 1.5, bw, 1.5, bcol);
-	add_logical_rect(pass, output->wlr_output, bx, by, 1.5, bh, bcol);
-	add_logical_rect(pass, output->wlr_output, bx + bw - 1.5, by, 1.5, bh, bcol);
-	add_logical_rect(pass, output->wlr_output, bx + bw, by + 3.0, 2.5, 6.0, bcol);
 
-	struct wlr_render_color fill_col;
-	if (bat->charging) {
-		fill_col = il_wlr_col(th->success);
-	} else if (bat->capacity <= 15) {
-		fill_col = il_wlr_col(th->danger);
-	} else if (bat->capacity <= 30) {
-		fill_col = il_wlr_col(th->warn);
-	} else {
-		fill_col = il_wlr_col(th->accent);
+	if (bat->available) {
+		/* Tablet battery icon */
+		double bx = px + 8.0, by = py + 7.0, bw = 20.0, bh = 12.0;
+		add_logical_rect(pass, output->wlr_output, bx, by, bw, 1.5, bcol);
+		add_logical_rect(pass, output->wlr_output, bx, by + bh - 1.5, bw, 1.5, bcol);
+		add_logical_rect(pass, output->wlr_output, bx, by, 1.5, bh, bcol);
+		add_logical_rect(pass, output->wlr_output, bx + bw - 1.5, by, 1.5, bh, bcol);
+		add_logical_rect(pass, output->wlr_output, bx + bw, by + 3.0, 2.5, 6.0, bcol);
+
+		struct wlr_render_color fill_col;
+		if (bat->charging) {
+			fill_col = il_wlr_col(th->success);
+		} else if (bat->capacity <= 15) {
+			fill_col = il_wlr_col(th->danger);
+		} else if (bat->capacity <= 30) {
+			fill_col = il_wlr_col(th->warn);
+		} else {
+			fill_col = il_wlr_col(th->accent);
+		}
+		double fw = ((bw - 5.0) * (double)bat->capacity) / 100.0;
+		if (fw > 0.5) {
+			il_render_add_rounded_rect(pass, output->wlr_output, bx + 2.5, by + 2.5, fw, bh - 5.0,
+					fmin(2.0, (bh - 5.0) * 0.5), fill_col);
+		}
+
+		char txt[16];
+		snprintf(txt, sizeof(txt), bat->charging ? "%d%%+" : "%d%%", bat->capacity);
+		il_font_draw(pass, output->wlr_output, txt, px + 34.0, py + 7.5, 1.6, 52.0,
+				il_wlr_col(th->fg));
+
+		if (bat->power_available) {
+			add_logical_rect(pass, output->wlr_output, px + 84.0, py + 5.0, 1.0, ph - 10.0,
+					il_wlr_col(th->border));
+			struct wlr_render_color wcol = (bat->power_watts > 0.05)
+				? il_wlr_col(th->success)
+				: il_wlr_col(th->fg_muted);
+			il_font_draw(pass, output->wlr_output, ptxt, px + 91.0, py + 8.0, 1.55, 56.0, wcol);
+		}
 	}
-	double fw = ((bw - 5.0) * (double)bat->capacity) / 100.0;
-	if (fw > 0.5) {
-		il_render_add_rounded_rect(pass, output->wlr_output, bx + 2.5, by + 2.5, fw, bh - 5.0,
-				fmin(2.0, (bh - 5.0) * 0.5), fill_col);
-	}
 
-	char txt[16];
-	snprintf(txt, sizeof(txt), bat->charging ? "%d%%+" : "%d%%", bat->capacity);
-	il_font_draw(pass, output->wlr_output, txt, px + 34.0, py + 7.5, 1.6, 52.0,
-			il_wlr_col(th->fg));
+	if (pen->available) {
+		double sx = px + bat_w;
+		if (bat->available) {
+			add_logical_rect(pass, output->wlr_output, sx, py + 5.0, 1.0, ph - 10.0,
+					il_wlr_col(th->border));
+		}
+		/* Compact vertical stylus battery glyph matching the tablet battery style */
+		double ix = sx + 8.0, iy = py + 7.0, iw = 16.0, ih = 12.0;
+		add_logical_rect(pass, output->wlr_output, ix, iy, iw, 1.5, bcol);
+		add_logical_rect(pass, output->wlr_output, ix, iy + ih - 1.5, iw, 1.5, bcol);
+		add_logical_rect(pass, output->wlr_output, ix, iy, 1.5, ih, bcol);
+		add_logical_rect(pass, output->wlr_output, ix + iw - 1.5, iy, 1.5, ih, bcol);
+		add_logical_rect(pass, output->wlr_output, ix + iw, iy + 3.5, 2.0, 5.0, bcol);
 
-	if (bat->power_available) {
-		add_logical_rect(pass, output->wlr_output, px + 84.0, py + 5.0, 1.0, ph - 10.0,
-				il_wlr_col(th->border));
-		struct wlr_render_color wcol = (bat->power_watts > 0.05)
-			? il_wlr_col(th->success)
+		struct wlr_render_color pfill = il_wlr_col(th->fg_muted);
+		if (pen->charging) {
+			pfill = il_wlr_col(th->success);
+		} else if (pen->present) {
+			if (pen->capacity >= 0 && pen->capacity <= 15) pfill = il_wlr_col(th->danger);
+			else if (pen->capacity >= 0 && pen->capacity <= 30) pfill = il_wlr_col(th->warn);
+			else pfill = il_wlr_col(th->accent);
+		}
+		if (pen->capacity >= 0) {
+			double pfw = ((iw - 5.0) * (double)pen->capacity) / 100.0;
+			if (pfw > 0.5) {
+				il_render_add_rounded_rect(pass, output->wlr_output, ix + 2.5, iy + 2.5,
+						pfw, ih - 5.0, fmin(2.0, (ih - 5.0) * 0.5), pfill);
+			}
+		} else if (pen->present) {
+			il_render_add_rounded_rect(pass, output->wlr_output, ix + 2.5, iy + 2.5,
+					iw - 5.0, ih - 5.0, 1.5, pfill);
+		}
+
+		/* Tiny "P" label + percentage using exact same font/height as battery pill */
+		char pen_txt[16];
+		if (pen->capacity >= 0) {
+			snprintf(pen_txt, sizeof(pen_txt), pen->charging ? "P%d%%+" : "P%d%%", pen->capacity);
+		} else if (pen->present) {
+			snprintf(pen_txt, sizeof(pen_txt), pen->charging ? "CHG" : "ON");
+		} else {
+			snprintf(pen_txt, sizeof(pen_txt), "P--");
+		}
+		struct wlr_render_color pfg = pen->present
+			? (pen->charging ? il_wlr_col(th->success) : il_wlr_col(th->fg))
 			: il_wlr_col(th->fg_muted);
-		il_font_draw(pass, output->wlr_output, ptxt, px + 91.0, py + 8.0, 1.55, 56.0, wcol);
+		il_font_draw(pass, output->wlr_output, pen_txt, sx + 30.0, py + 7.5, 1.55, 54.0, pfg);
 	}
 }
 
