@@ -3,6 +3,7 @@
 #include "infiniland/lockscreen.h"
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
+#include "infiniland/sensors.h"
 #include "infiniland/server.h"
 #include "infiniland/util.h"
 
@@ -876,6 +877,7 @@ void il_system_adjust_brightness(struct il_server *server, int delta)
 	int pct = sys->backlight.percent + delta;
 	if (pct < 2) pct = 2;
 	if (pct > 100) pct = 100;
+	il_sensors_note_manual_brightness(&server->sensors);
 	il_system_set_brightness(server, pct);
 	il_system_show_osd(server, 2);
 }

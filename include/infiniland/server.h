@@ -7,6 +7,7 @@
 #include "infiniland/bluetooth_panel.h"
 #include "infiniland/canvas.h"
 #include "infiniland/config.h"
+#include "infiniland/gamepad.h"
 #include "infiniland/input.h"
 #include "infiniland/launcher.h"
 #include "infiniland/lockscreen.h"
@@ -17,6 +18,7 @@
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/screencast.h"
+#include "infiniland/sensors.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
 #include "infiniland/widgets.h"
@@ -105,6 +107,8 @@ struct il_server {
 	struct il_power_panel power_panel;
 	struct il_osk osk;
 	struct il_system system;
+	struct il_sensors sensors;
+	struct il_gamepad gamepad;
 	struct il_screencast screencast;
 	struct il_snap_guide snap_guide;
 

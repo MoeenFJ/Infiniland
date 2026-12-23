@@ -541,11 +541,26 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 	double tb_h = unfocused ? fmax(IL_VIEW_TITLEBAR_H, 28.0 / zoom) : IL_VIEW_TITLEBAR_H;
 	double btn_w = unfocused ? fmax(IL_VIEW_BTN_W, 28.0 / zoom) : IL_VIEW_BTN_W;
 
+	/* Always check titlebar close/maximize buttons before corner resize brackets
+	 * so zoomed-out resize grips never block closing a window. */
+	if (wx >= vx && wx <= vx + vw &&
+	    wy >= vy - tb_h && wy <= vy) {
+		if (wx >= vx + vw - btn_w) {
+			return IL_CHROME_CLOSE;
+		}
+		if (vw >= btn_w * 2.5 &&
+		    wx >= vx + vw - btn_w * 2.0) {
+			return IL_CHROME_MAXIMIZE;
+		}
+	}
+
 	if (unfocused) {
 		/* Flush inside-corner resize brackets matching visual grips */
 		double hsz = view->server->config.resize_handle_size;
-		double cs = fmax(hsz, 24.0) / zoom;
-		double pad = 8.0 / zoom;
+		double max_cs_px = fmin(vw * zoom, vh * zoom) * 0.25;
+		double cs_px = fmin(fmax(hsz, 16.0), fmax(12.0, max_cs_px));
+		double cs = cs_px / zoom;
+		double pad = 6.0 / zoom;
 		double top_y = vy - tb_h;
 		if (wx >= vx - pad && wx <= vx + cs &&
 		    wy >= top_y - pad && wy <= top_y + cs) {
@@ -571,16 +586,9 @@ enum il_chrome_hit il_view_chrome_hit_test(const struct il_view *view,
 		}
 	}
 
-	/* Titlebar above the window */
+	/* Remaining titlebar area drags the window */
 	if (wx >= vx && wx <= vx + vw &&
 	    wy >= vy - tb_h && wy <= vy) {
-		if (wx >= vx + vw - btn_w) {
-			return IL_CHROME_CLOSE;
-		}
-		if (vw >= btn_w * 2.5 &&
-		    wx >= vx + vw - btn_w * 2.0) {
-			return IL_CHROME_MAXIMIZE;
-		}
 		return IL_CHROME_DRAG;
 	}
 

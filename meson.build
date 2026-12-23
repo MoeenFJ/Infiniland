@@ -1,7 +1,7 @@
 project(
   'infiniland',
   'c',
-  version: '0.2.0',
+  version: '0.2.1',
   license: 'MIT',
   default_options: [
     'c_std=c11',
@@ -66,6 +66,7 @@ sources = files(
   'src/core/config.c',
   'src/core/screencast.c',
   'src/core/system.c',
+  'src/core/sensors.c',
   'src/core/persistence.c',
   'src/core/util.c',
   'src/canvas/canvas.c',
@@ -87,6 +88,7 @@ sources = files(
   'src/input/input.c',
   'src/input/touch.c',
   'src/input/tablet.c',
+  'src/input/gamepad.c',
   'src/input/osk.c',
   'src/input/text_input.c',
 )

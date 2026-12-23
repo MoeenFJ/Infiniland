@@ -40,6 +40,11 @@ DEFAULTS = {
     "polish_titlebar_icons": True,
     "polish_refined_origin": True,
     "polish_focus_glow": True,
+    "polish_animations": True,
+    # Sensors (iio-sensor-proxy)
+    "sensor_auto_rotate": True,
+    "sensor_rotation_lock": False,
+    "sensor_auto_brightness": False,
     # Canvas & Gestures
     "zoom_unfocus_threshold": 0.60,
     "zoom_min": 0.12,
@@ -228,6 +233,10 @@ BOOL_KEYS = {
     "polish_titlebar_icons",
     "polish_refined_origin",
     "polish_focus_glow",
+    "polish_animations",
+    "sensor_auto_rotate",
+    "sensor_rotation_lock",
+    "sensor_auto_brightness",
     "magnetic_focus_snap",
     "stylus_swap_buttons",
     "osk_floating",
@@ -374,6 +383,12 @@ def save_config(cfg):
         f"polish_titlebar_icons={b('polish_titlebar_icons')}",
         f"polish_refined_origin={b('polish_refined_origin')}",
         f"polish_focus_glow={b('polish_focus_glow')}",
+        f"polish_animations={b('polish_animations')}",
+        "",
+        "[sensors]",
+        f"sensor_auto_rotate={b('sensor_auto_rotate')}",
+        f"sensor_rotation_lock={b('sensor_rotation_lock')}",
+        f"sensor_auto_brightness={b('sensor_auto_brightness')}",
         "",
         "[canvas]",
         f"zoom_unfocus_threshold={cfg['zoom_unfocus_threshold']:.2f}",
@@ -697,6 +712,16 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._add_switch(polish_grp, "polish_titlebar_icons", "Titlebar app icons", "Reuse cached launcher icons in window titlebars")
         self._add_switch(polish_grp, "polish_refined_origin", "Refined origin compass", "Subtle ring and ticks at canvas origin (0, 0)")
         self._add_switch(polish_grp, "polish_focus_glow", "Active window focus glow", "Soft accent halo around the focused window")
+        self._add_switch(polish_grp, "polish_animations", "Lightweight animations", "Smooth fades for Widget Edit Mode, rotation, and overlays (0% idle CPU)")
+
+        sensor_grp = Adw.PreferencesGroup(
+            title="Sensors (iio-sensor-proxy)",
+            description="Uses systemd-logind / iio-sensor-proxy when available; pauses automatically when screen is blanked.",
+        )
+        page.add(sensor_grp)
+        self._add_switch(sensor_grp, "sensor_auto_rotate", "Auto-rotate screen", "Follow tablet accelerometer orientation with 600 ms debounce")
+        self._add_switch(sensor_grp, "sensor_rotation_lock", "Rotation lock", "Temporarily lock current orientation")
+        self._add_switch(sensor_grp, "sensor_auto_brightness", "Auto-brightness", "Adapt backlight from ambient light sensor (pauses 30 s after manual change)")
 
         reset_grp = Adw.PreferencesGroup()
         page.add(reset_grp)

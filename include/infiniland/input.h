@@ -151,6 +151,7 @@ struct il_input {
 
 void il_input_init(struct il_server *server);
 void il_input_fini(struct il_server *server);
+void il_input_cycle_spatial_app(struct il_server *server, int dir);
 
 /* Re-evaluate drag target surface after edge auto-pan moves the canvas. */
 void il_input_refresh_drag_target(struct il_server *server, uint32_t time_msec);

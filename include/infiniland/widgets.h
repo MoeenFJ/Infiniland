@@ -141,6 +141,8 @@ struct il_widgets {
 	size_t count;
 
 	bool edit_mode;
+	bool picker_open;
+	double edit_anim; /* 0..1 smooth fade-in */
 	int drag_idx;
 	double drag_off_x;
 	double drag_off_y;
@@ -160,6 +162,7 @@ void il_widgets_reset_layout(struct il_widgets *ws);
 
 void il_widgets_set_edit_mode(struct il_server *server, bool active);
 void il_widgets_toggle_edit_mode(struct il_server *server);
+bool il_widgets_tick(struct il_server *server, double dt);
 
 /* Compute resolved (x, y, w, h) for a widget slot on current viewport */
 bool il_widgets_resolve_rect(struct il_widgets *ws, size_t idx,

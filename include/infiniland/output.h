@@ -22,6 +22,7 @@ struct il_output {
 	bool needs_frame;
 	bool has_pending_transform;
 	enum wl_output_transform pending_transform;
+	double rot_fade; /* 0..1 brief rotation veil fade-out */
 	struct timespec last_frame;
 
 	struct wl_listener frame;
@@ -41,5 +42,6 @@ void il_outputs_damage_box(struct il_server *server,
 struct il_output *il_output_primary(struct il_server *server);
 void il_output_logical_size(struct il_output *output, int *w, int *h);
 void il_output_rotate_cw(struct il_output *output);
+void il_output_set_transform(struct il_output *output, enum wl_output_transform transform);
 
 #endif

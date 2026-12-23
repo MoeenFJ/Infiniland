@@ -79,6 +79,26 @@ void il_output_logical_size(struct il_output *output, int *w, int *h)
 	wlr_output_effective_resolution(output->wlr_output, w, h);
 }
 
+void il_output_set_transform(struct il_output *output, enum wl_output_transform transform)
+{
+	if (!output || !output->wlr_output) {
+		return;
+	}
+	enum wl_output_transform cur = output->has_pending_transform
+		? output->pending_transform
+		: output->wlr_output->transform;
+	if (cur == transform) {
+		return;
+	}
+	/* Queue onto next output frame to avoid mid-flip DRM EBUSY atomic errors. */
+	output->pending_transform = transform;
+	output->has_pending_transform = true;
+	if (output->server && output->server->config.polish_animations) {
+		output->rot_fade = 0.85;
+	}
+	il_output_schedule_frame(output);
+}
+
 void il_output_rotate_cw(struct il_output *output)
 {
 	if (!output || !output->wlr_output) {
@@ -103,11 +123,7 @@ void il_output_rotate_cw(struct il_output *output)
 		next = WL_OUTPUT_TRANSFORM_NORMAL;
 		break;
 	}
-
-	/* Queue onto next output frame to avoid mid-flip DRM EBUSY atomic errors. */
-	output->pending_transform = next;
-	output->has_pending_transform = true;
-	il_output_schedule_frame(output);
+	il_output_set_transform(output, next);
 }
 
 static void on_output_frame(struct wl_listener *listener, void *data)
@@ -148,24 +164,35 @@ static void on_output_frame(struct wl_listener *listener, void *data)
 	double anim_dt = (dt > 0.0 && dt < 0.1) ? dt : 0.016;
 	bool launcher_active = il_launcher_tick(server, anim_dt);
 	bool overview_active = il_overview_tick(server, anim_dt);
+	bool widgets_active = il_widgets_tick(server, anim_dt);
+	bool rot_active = false;
+	if (output->rot_fade > 0.005) {
+		output->rot_fade -= anim_dt * 6.5;
+		if (output->rot_fade <= 0.005) {
+			output->rot_fade = 0.0;
+		} else {
+			rot_active = true;
+		}
+	}
 
-	if (moved || edge_panning || launcher_active || overview_active || server->bg_pending) {
+	bool any_anim = moved || edge_panning || launcher_active || overview_active ||
+	                widgets_active || rot_active || server->bg_pending;
+	if (any_anim) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
-	if (output->wlr_output->needs_frame && !output->needs_frame &&
-	    !moved && !edge_panning && !launcher_active && !overview_active && !server->bg_pending) {
+	if (output->wlr_output->needs_frame && !output->needs_frame && !any_anim) {
 		wlr_damage_ring_add_whole(&output->damage_ring);
 	}
 
-	if (output->needs_frame || output->wlr_output->needs_frame ||
-	    moved || edge_panning || launcher_active || overview_active || server->bg_pending) {
+	if (output->needs_frame || output->wlr_output->needs_frame || any_anim) {
 		output->needs_frame = false;
 		il_render_output(output);
 	}
 
 	if (server->canvas.animating || server->canvas.inertia_active ||
-	    edge_panning || launcher_active || overview_active || server->bg_pending) {
+	    edge_panning || launcher_active || overview_active ||
+	    widgets_active || rot_active || server->bg_pending) {
 		wlr_output_schedule_frame(output->wlr_output);
 	}
 }

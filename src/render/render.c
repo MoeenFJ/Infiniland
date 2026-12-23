@@ -693,6 +693,7 @@ void il_render_controls_drag(struct il_server *server, int vp_w, int vp_h,
 		il_outputs_damage_box(server, card.x - 4.0, card.y - 4.0,
 				card.width + 8.0, card.height + 8.0);
 	} else if (ctrl == IL_CTRL_BRIGHTNESS) {
+		il_sensors_note_manual_brightness(&server->sensors);
 		il_system_set_brightness(server, pct);
 		il_outputs_damage_box(server, card.x - 4.0, card.y - 4.0,
 				card.width + 8.0, card.height + 8.0);
@@ -1289,7 +1290,7 @@ static void render_views(struct wlr_render_pass *pass, struct il_output *output,
 			double bw_tot = sw + 2.0 * bw;
 			double bh_tot = sh + tb_h + 2.0 * bw;
 			double cs = fmin(server->config.resize_handle_size,
-					fmin(bw_tot, bh_tot) * 0.42);
+					fmin(bw_tot, bh_tot) * 0.25);
 			double grip_t = fmin(5.5, fmax(3.5, cs * 0.26));
 			struct wlr_render_color sq_fill = is_active
 				? il_wlr_col_a(th->accent, 0.96f)
@@ -2373,7 +2374,8 @@ void il_render_output(struct il_output *output)
 
 	/* Only show HUD controls, minimap, islands, ink bar, dock, and top status pills when HUD visible */
 	g_active_hud_server = server;
-	if (il_server_hud_visible(server) || server->widgets.edit_mode) {
+	if (il_server_hud_visible(server) || server->widgets.edit_mode ||
+	    server->widgets.edit_anim > 0.01) {
 		render_minimap_hud(pass, output, vp_w, vp_h);
 		render_hud_buttons(pass, output, vp_w, vp_h);
 		il_launcher_render_dock(pass, output, vp_w, vp_h);
@@ -2435,6 +2437,12 @@ void il_render_output(struct il_output *output)
 			il_render_add_rounded_rect(pass, wlr_output, sx - 1.5, sy - 1.5, 3.0, 3.0, 1.5,
 					il_wlr_col(server->config.theme.fg));
 		}
+	}
+
+	/* Subtle crossfade veil when rotating output (manual or auto-rotate) */
+	if (output->rot_fade > 0.005) {
+		add_logical_rect(pass, wlr_output, 0.0, 0.0, (double)vp_w, (double)vp_h,
+				il_wlr_col_a(server->config.theme.bg, (float)output->rot_fade));
 	}
 
 	g_render_clip = NULL;

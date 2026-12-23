@@ -263,6 +263,10 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->polish_titlebar_icons = true;
 	cfg->polish_refined_origin = true;
 	cfg->polish_focus_glow = true;
+	cfg->polish_animations = true;
+	cfg->sensor_auto_rotate = true;
+	cfg->sensor_rotation_lock = false;
+	cfg->sensor_auto_brightness = false;
 
 	cfg->zoom_unfocus_threshold = 0.60;
 	cfg->zoom_min = 0.12;
@@ -357,6 +361,7 @@ void il_config_apply(struct il_config *cfg)
 				}
 			}
 		}
+		il_sensors_update_claims(&cfg->server->sensors);
 		il_outputs_damage_all(cfg->server);
 	}
 }
@@ -430,6 +435,14 @@ bool il_config_load(struct il_config *cfg)
 			cfg->polish_refined_origin = parse_bool(v, cfg->polish_refined_origin);
 		} else if (strcmp(k, "polish_focus_glow") == 0) {
 			cfg->polish_focus_glow = parse_bool(v, cfg->polish_focus_glow);
+		} else if (strcmp(k, "polish_animations") == 0) {
+			cfg->polish_animations = parse_bool(v, cfg->polish_animations);
+		} else if (strcmp(k, "sensor_auto_rotate") == 0) {
+			cfg->sensor_auto_rotate = parse_bool(v, cfg->sensor_auto_rotate);
+		} else if (strcmp(k, "sensor_rotation_lock") == 0) {
+			cfg->sensor_rotation_lock = parse_bool(v, cfg->sensor_rotation_lock);
+		} else if (strcmp(k, "sensor_auto_brightness") == 0) {
+			cfg->sensor_auto_brightness = parse_bool(v, cfg->sensor_auto_brightness);
 		} else if (strcmp(k, "zoom_unfocus_threshold") == 0) {
 			cfg->zoom_unfocus_threshold = clampd(atof(v), 0.25, 0.95);
 		} else if (strcmp(k, "zoom_min") == 0) {
@@ -575,7 +588,13 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "polish_shadows=%d\n", cfg->polish_shadows ? 1 : 0);
 	fprintf(fp, "polish_titlebar_icons=%d\n", cfg->polish_titlebar_icons ? 1 : 0);
 	fprintf(fp, "polish_refined_origin=%d\n", cfg->polish_refined_origin ? 1 : 0);
-	fprintf(fp, "polish_focus_glow=%d\n\n", cfg->polish_focus_glow ? 1 : 0);
+	fprintf(fp, "polish_focus_glow=%d\n", cfg->polish_focus_glow ? 1 : 0);
+	fprintf(fp, "polish_animations=%d\n\n", cfg->polish_animations ? 1 : 0);
+
+	fprintf(fp, "[sensors]\n");
+	fprintf(fp, "sensor_auto_rotate=%d\n", cfg->sensor_auto_rotate ? 1 : 0);
+	fprintf(fp, "sensor_rotation_lock=%d\n", cfg->sensor_rotation_lock ? 1 : 0);
+	fprintf(fp, "sensor_auto_brightness=%d\n\n", cfg->sensor_auto_brightness ? 1 : 0);
 
 	fprintf(fp, "[canvas]\n");
 	fprintf(fp, "zoom_unfocus_threshold=%.2f\n", cfg->zoom_unfocus_threshold);
@@ -675,6 +694,7 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 	}
 	if (widgets_changed && cfg->server) {
 		il_widgets_load_config(&cfg->server->widgets);
+		il_sensors_update_claims(&cfg->server->sensors);
 		il_outputs_damage_all(cfg->server);
 	}
 	if (lock_cmd && cfg->server) {

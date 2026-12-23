@@ -56,7 +56,12 @@
 - [ ] **Canvas Background / Wallpapers**
   - Support solid/gradient themes and image wallpapers (`PNG`/`JPG`/`WebP`) with viewport-fixed, subtle parallax (`0.2x`–`0.4x`), and tiled world-space paper/blueprint modes, plus optional Unfocused/Overview dimming
 - [ ] **Audio Mixer (PipeWire Native)**
-  - Leverage already-linked `libpipewire-0.3` for per-app playback stream sliders, input/output device switching, mute toggles, and optional level meters in both a quick HUD drawer and a Settings app tab
+  - Leverage already-linked `libpipewire-0.3` on a background thread (`pw_registry` + wake pipe) for per-app playback stream sliders, input/output device switching, mute toggles, and optional low-FPS level meters while visible
+  - Expose via a compact `≡` mixer button on the Volume & Brightness widget opening a themed modal, plus an optional standalone `mixer` built-in widget
+- [ ] **Additional Lightweight Animations**
+  - Window open/close subtle scale (`0.94 -> 1.0`) + alpha fade
+  - Smooth Focus <-> Unfocus HUD opacity transition across the `60%` threshold
+  - Modal fade/slide transitions for `network_panel`, `bluetooth_panel`, and `power_panel` (matching `launcher`'s `open_anim`)
 - [ ] **Widget Popover Anchoring Option**
   - Optionally anchor compact panels (`wifi`, `bluetooth`, `power_panel`) near their triggering widget when moved away from the default corner (currently centered modal overlays)
 - [ ] **0.2.x Further Module Decomposition**

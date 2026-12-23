@@ -96,6 +96,12 @@ struct il_config {
 	bool polish_titlebar_icons;
 	bool polish_refined_origin;
 	bool polish_focus_glow;
+	bool polish_animations;
+
+	/* Sensors (iio-sensor-proxy) */
+	bool sensor_auto_rotate;
+	bool sensor_rotation_lock;
+	bool sensor_auto_brightness;
 
 	/* Canvas & Gestures */
 	double zoom_unfocus_threshold;

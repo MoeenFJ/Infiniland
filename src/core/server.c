@@ -233,6 +233,8 @@ bool il_server_init(struct il_server *server)
 	il_lockscreen_init(&server->lockscreen, server);
 	il_widgets_init(&server->widgets, server);
 	il_system_init(server);
+	il_sensors_init(&server->sensors, server);
+	il_gamepad_init(&server->gamepad, server);
 
 	server->seat = wlr_seat_create(server->wl_display, "seat0");
 	if (!server->seat) {
@@ -327,6 +329,8 @@ void il_server_fini(struct il_server *server)
 	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
 	il_system_fini(server);
+	il_gamepad_fini(&server->gamepad);
+	il_sensors_fini(&server->sensors);
 	il_widgets_fini(&server->widgets);
 	il_lockscreen_fini(&server->lockscreen);
 	il_bluetooth_panel_fini(&server->bluetooth_panel);

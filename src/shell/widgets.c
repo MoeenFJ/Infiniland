@@ -1336,12 +1336,34 @@ void il_widgets_set_edit_mode(struct il_server *server, bool active)
 		return;
 	}
 	ws->edit_mode = active;
+	ws->picker_open = false;
 	ws->drag_idx = -1;
 	ws->drag_moved = false;
+	if (!server->config.polish_animations) {
+		ws->edit_anim = active ? 1.0 : 0.0;
+	}
 	if (!active) {
 		il_widgets_save_config(ws);
 	}
 	il_outputs_damage_all(server);
+}
+
+bool il_widgets_tick(struct il_server *server, double dt)
+{
+	struct il_widgets *ws = &server->widgets;
+	double target = ws->edit_mode ? 1.0 : 0.0;
+	if (!server->config.polish_animations) {
+		ws->edit_anim = target;
+		return false;
+	}
+	double diff = target - ws->edit_anim;
+	if (fabs(diff) < 0.004) {
+		ws->edit_anim = target;
+		return false;
+	}
+	double step = fmin(1.0, dt * 10.0);
+	ws->edit_anim += diff * step;
+	return true;
 }
 
 void il_widgets_toggle_edit_mode(struct il_server *server)
@@ -1351,10 +1373,35 @@ void il_widgets_toggle_edit_mode(struct il_server *server)
 
 static void edit_banner_rect(int vp_w, double *bx, double *by, double *bw, double *bh)
 {
-	*bw = fmin(420.0, (double)vp_w - 32.0);
-	*bh = 36.0;
+	*bw = fmin(460.0, (double)vp_w - 32.0);
+	*bh = 40.0;
 	*bx = ((double)vp_w - *bw) * 0.5;
 	*by = 54.0;
+}
+
+static void picker_modal_rect(int vp_w, int vp_h, int item_count,
+		double *px, double *py, double *pw, double *ph)
+{
+	int rows = (item_count > 0) ? item_count : 1;
+	if (rows > 8) rows = 8;
+	*pw = fmin(380.0, (double)vp_w - 40.0);
+	*ph = 58.0 + (double)rows * 46.0 + 14.0;
+	if (*ph > (double)vp_h - 140.0) {
+		*ph = fmax(160.0, (double)vp_h - 140.0);
+	}
+	*px = ((double)vp_w - *pw) * 0.5;
+	*py = ((double)vp_h - *ph) * 0.5;
+}
+
+static int count_disabled_widgets(const struct il_widgets *ws)
+{
+	int n = 0;
+	for (size_t i = 0; i < ws->count; i++) {
+		if (ws->slots[i].desc && !ws->slots[i].enabled) {
+			n++;
+		}
+	}
+	return n;
 }
 
 bool il_widgets_handle_down(struct il_server *server, int vp_w, int vp_h,
@@ -1362,10 +1409,54 @@ bool il_widgets_handle_down(struct il_server *server, int vp_w, int vp_h,
 {
 	struct il_widgets *ws = &server->widgets;
 	if (ws->edit_mode) {
+		if (ws->picker_open) {
+			int dis_n = count_disabled_widgets(ws);
+			double px, py, pw, ph;
+			picker_modal_rect(vp_w, vp_h, dis_n, &px, &py, &pw, &ph);
+			/* Close [×] button */
+			if (sx >= px + pw - 38.0 && sx <= px + pw - 8.0 &&
+			    sy >= py + 10.0 && sy <= py + 40.0) {
+				ws->picker_open = false;
+				il_outputs_damage_all(server);
+				return true;
+			}
+			/* Tap outside picker closes picker */
+			if (sx < px || sx > px + pw || sy < py || sy > py + ph) {
+				ws->picker_open = false;
+				il_outputs_damage_all(server);
+				return true;
+			}
+			/* Tap a disabled widget row to add it back */
+			double ry = py + 54.0;
+			int added = 0;
+			for (size_t i = 0; i < ws->count && added < 8; i++) {
+				struct il_widget_slot *s = &ws->slots[i];
+				if (!s->desc || s->enabled) continue;
+				if (sx >= px + 14.0 && sx <= px + pw - 14.0 &&
+				    sy >= ry && sy <= ry + 40.0) {
+					s->enabled = true;
+					il_widgets_save_config(ws);
+					if (count_disabled_widgets(ws) == 0) {
+						ws->picker_open = false;
+					}
+					il_outputs_damage_all(server);
+					return true;
+				}
+				ry += 46.0;
+				added++;
+			}
+			return true;
+		}
+
 		double bx, by, bw, bh;
 		edit_banner_rect(vp_w, &bx, &by, &bw, &bh);
 		if (sx >= bx && sx <= bx + bw && sy >= by && sy <= by + bh) {
-			/* Tapping DONE (or banner) exits edit mode */
+			/* Left [+ ADD] opens widget picker; right [DONE] exits edit mode */
+			if (sx <= bx + 92.0) {
+				ws->picker_open = !ws->picker_open;
+				il_outputs_damage_all(server);
+				return true;
+			}
 			il_widgets_set_edit_mode(server, false);
 			return true;
 		}
@@ -1492,15 +1583,22 @@ void il_widgets_render_edit_overlay(struct wlr_render_pass *pass, struct il_outp
 {
 	struct il_server *server = output->server;
 	struct il_widgets *ws = &server->widgets;
-	if (!ws->edit_mode) {
+	if (!ws->edit_mode && ws->edit_anim < 0.01) {
 		return;
 	}
 	const struct il_theme *th = &server->config.theme;
 	struct wlr_output *wo = output->wlr_output;
+	float ea = (float)fmax(0.0, fmin(1.0, ws->edit_mode ? (ws->edit_anim > 0.0 ? ws->edit_anim : 1.0) : ws->edit_anim));
+	if (server->config.polish_animations) {
+		ea = (float)ws->edit_anim;
+	}
+	if (ea <= 0.01f) {
+		return;
+	}
 
 	/* Fine snap grid across entire viewport */
 	double g = fmax(4.0, server->config.widget_grid_px);
-	struct wlr_render_color gcol = il_wlr_col_a(th->accent, 0.22f);
+	struct wlr_render_color gcol = il_wlr_col_a(th->accent, 0.22f * ea);
 	for (double x = g; x < (double)vp_w; x += g) {
 		il_render_add_rect(pass, wo, x, 0.0, 1.0, (double)vp_h, gcol);
 	}
@@ -1520,22 +1618,86 @@ void il_widgets_render_edit_overlay(struct wlr_render_pass *pass, struct il_outp
 		double r = fmin(server->config.corner_radius, fmin(rw, rh) * 0.45);
 		il_render_add_rounded_outline(pass, wo, rx - 2.0, ry - 2.0, rw + 4.0, rh + 4.0,
 				r + 2.0, dragging ? 2.6 : 1.8,
-				il_wlr_col_a(th->accent_border, dragging ? 1.0f : 0.85f));
+				il_wlr_col_a(th->accent_border, (dragging ? 1.0f : 0.85f) * ea));
 		/* Top-right circular hide [x] badge */
 		il_render_add_rounded_rect(pass, wo, rx + rw - 11.0, ry - 9.0, 20.0, 20.0, 10.0,
-				il_wlr_col(th->danger));
+				il_wlr_col_a(th->danger, ea));
 		il_font_draw_bold(pass, wo, "×", rx + rw - 5.0, ry - 6.0, 1.4, 16.0,
-				il_wlr_col(th->fg));
+				il_wlr_col_a(th->fg, ea));
 	}
 
-	/* Floating Edit Mode banner */
+	/* Floating Edit Mode banner: [+ ADD] | title | [DONE] */
 	double bx, by, bw, bh;
 	edit_banner_rect(vp_w, &bx, &by, &bw, &bh);
-	il_render_add_shadow(pass, wo, bx, by, bw, bh, 12.0, 0.8f);
-	il_render_add_rounded_rect(pass, wo, bx, by, bw, bh, 12.0, il_wlr_col(th->surface));
-	il_render_add_rounded_outline(pass, wo, bx, by, bw, bh, 12.0, 1.5, il_wlr_col(th->accent_border));
-	const char *txt = "WIDGET EDIT MODE  ·  drag to move  ·  DONE";
-	double tw = il_font_measure_width(txt, 1.35);
-	il_font_draw_bold(pass, wo, txt, bx + (bw - tw) * 0.5, by + 11.0, 1.35, bw - 20.0,
-			il_wlr_col(th->accent));
+	double slide = (1.0 - (double)ea) * -10.0;
+	by += slide;
+	double br = fmin(server->config.corner_radius + 2.0, bh * 0.45);
+	il_render_add_shadow(pass, wo, bx, by, bw, bh, br, 0.8f * ea);
+	il_render_add_rounded_rect(pass, wo, bx, by, bw, bh, br, il_wlr_col_a(th->surface, ea));
+	il_render_add_rounded_outline(pass, wo, bx, by, bw, bh, br, 1.5, il_wlr_col_a(th->accent_border, ea));
+
+	/* [+ ADD] pill button */
+	il_render_add_rounded_rect(pass, wo, bx + 6.0, by + 6.0, 82.0, bh - 12.0, 8.0,
+			il_wlr_col_a(ws->picker_open ? th->accent : th->accent_soft, ea));
+	double aw = il_font_measure_width_bold("+ ADD", 1.3);
+	il_font_draw_bold(pass, wo, "+ ADD", bx + 6.0 + (82.0 - aw) * 0.5, by + 12.5, 1.3, 76.0,
+			il_wlr_col_a(ws->picker_open ? th->accent_fg : th->accent, ea));
+
+	/* Center hint */
+	const char *mid = "drag widgets to move";
+	double mw = il_font_measure_width(mid, 1.25);
+	il_font_draw(pass, wo, mid, bx + (bw - mw) * 0.5, by + 13.0, 1.25, bw - 190.0,
+			il_wlr_col_a(th->fg_muted, ea));
+
+	/* [DONE] pill button */
+	double dx = bx + bw - 82.0;
+	il_render_add_rounded_rect(pass, wo, dx, by + 6.0, 76.0, bh - 12.0, 8.0,
+			il_wlr_col_a(th->surface_alt, ea));
+	double dw = il_font_measure_width_bold("DONE", 1.3);
+	il_font_draw_bold(pass, wo, "DONE", dx + (76.0 - dw) * 0.5, by + 12.5, 1.3, 70.0,
+			il_wlr_col_a(th->fg, ea));
+
+	/* In-compositor Widget Picker modal */
+	if (ws->picker_open) {
+		int dis_n = count_disabled_widgets(ws);
+		double px, py, pw, ph;
+		picker_modal_rect(vp_w, vp_h, dis_n, &px, &py, &pw, &ph);
+		double pr = fmin(server->config.corner_radius + 4.0, 18.0);
+		il_render_add_rect(pass, wo, 0.0, 0.0, (double)vp_w, (double)vp_h,
+				il_wlr_col_a(th->scrim, 0.55f * ea));
+		il_render_add_shadow(pass, wo, px, py, pw, ph, pr, 1.0f * ea);
+		il_render_add_rounded_rect(pass, wo, px, py, pw, ph, pr, il_wlr_col_a(th->surface, ea));
+		il_render_add_rounded_outline(pass, wo, px, py, pw, ph, pr, 1.5, il_wlr_col_a(th->border_strong, ea));
+
+		il_font_draw_bold(pass, wo, "Add Widget", px + 18.0, py + 16.0, 1.75, pw - 70.0,
+				il_wlr_col_a(th->fg, ea));
+		il_render_add_rounded_rect(pass, wo, px + pw - 38.0, py + 12.0, 26.0, 26.0, 7.0,
+				il_wlr_col_a(th->danger_soft, ea));
+		il_font_draw_bold(pass, wo, "×", px + pw - 30.0, py + 16.0, 1.5, 16.0,
+				il_wlr_col_a(th->danger, ea));
+
+		if (dis_n == 0) {
+			const char *empty = "All widgets are already enabled";
+			double ew = il_font_measure_width(empty, 1.35);
+			il_font_draw(pass, wo, empty, px + (pw - ew) * 0.5, py + 66.0, 1.35, pw - 32.0,
+					il_wlr_col_a(th->fg_muted, ea));
+		} else {
+			double ry = py + 54.0;
+			int shown = 0;
+			for (size_t i = 0; i < ws->count && shown < 8; i++) {
+				const struct il_widget_slot *s = &ws->slots[i];
+				if (!s->desc || s->enabled) continue;
+				il_render_add_rounded_rect(pass, wo, px + 14.0, ry, pw - 28.0, 40.0, 8.0,
+						il_wlr_col_a(th->surface_alt, ea));
+				il_font_draw_bold(pass, wo, s->desc->name, px + 26.0, ry + 12.5, 1.4, pw - 116.0,
+						il_wlr_col_a(th->fg, ea));
+				il_render_add_rounded_rect(pass, wo, px + pw - 76.0, ry + 8.0, 52.0, 24.0, 6.0,
+						il_wlr_col_a(th->accent_soft, ea));
+				il_font_draw_bold(pass, wo, "ADD", px + pw - 64.0, ry + 13.0, 1.25, 40.0,
+						il_wlr_col_a(th->accent, ea));
+				ry += 46.0;
+				shown++;
+			}
+		}
+	}
 }

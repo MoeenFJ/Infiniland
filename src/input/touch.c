@@ -49,7 +49,7 @@ static int cmp_view_spatial(const void *pa, const void *pb)
 	return 0;
 }
 
-static void cycle_spatial_app(struct il_server *server, int dir)
+void il_input_cycle_spatial_app(struct il_server *server, int dir)
 {
 	struct view_pos_entry entries[64];
 	int count = 0;
@@ -907,7 +907,7 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 			double need = fmax(20.0, server->config.edge_swipe_dist);
 			if (inward >= need && inward >= dy * 0.8) {
 				if (il_canvas_is_focused(&server->canvas)) {
-					cycle_spatial_app(server, input->side_edge_dir);
+					il_input_cycle_spatial_app(server, input->side_edge_dir);
 				} else {
 					il_canvas_cycle_bookmark(&server->canvas, input->side_edge_dir);
 				}
@@ -931,7 +931,7 @@ void il_touch_on_up(struct wl_listener *listener, void *data)
 							server->canvas.cam_x, server->canvas.cam_y, 0.48);
 				}
 			} else if (fabs(dx) >= 34.0 && fabs(dx) > fabs(dy)) {
-				cycle_spatial_app(server, (dx < 0.0) ? 1 : -1);
+				il_input_cycle_spatial_app(server, (dx < 0.0) ? 1 : -1);
 			}
 			il_outputs_damage_all(server);
 		} else if (input->touch_mode == IL_TOUCH_LAUNCHER) {
