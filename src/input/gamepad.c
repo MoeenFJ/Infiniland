@@ -120,6 +120,7 @@ static void gp_close_dev(struct il_gamepad_dev *d)
 	d->lx = d->ly = d->rx = d->ry = d->l2 = d->r2 = 0.0;
 	d->home_down = false;
 	d->home_chord_used = false;
+	d->hid_generic_ps = false;
 }
 
 static void gp_emit_button(struct il_gamepad *gp, uint32_t btn, bool pressed, uint32_t msec)
@@ -138,7 +139,17 @@ static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
 	uint32_t msec = (uint32_t)((int64_t)ev->time.tv_sec * 1000LL + ev->time.tv_usec / 1000LL);
 
 	if (ev->type == EV_KEY) {
-		if (ev->code == BTN_MODE) {
+		/* Normalize DualShock 4 / DualSense button codes under hid-generic */
+		uint16_t code = ev->code;
+		if (d->hid_generic_ps) {
+			if (code == BTN_WEST) code = BTN_TL;       /* L1 */
+			else if (code == BTN_Z) code = BTN_TR;     /* R1 */
+			else if (code == BTN_TL) code = BTN_TL2;   /* L2 digital */
+			else if (code == BTN_TR) code = BTN_TR2;   /* R2 digital */
+			else if (code == BTN_TR2) code = BTN_START;/* Options */
+			else if (code == BTN_TL2) code = BTN_SELECT;
+		}
+		if (code == BTN_MODE) {
 			if (ev->value == 1) {
 				d->home_down = true;
 				d->home_chord_used = false;
@@ -166,7 +177,7 @@ static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
 		}
 
 		if (d->home_down && ev->value == 1) {
-			if (ev->code == BTN_START) {
+			if (code == BTN_START) {
 				d->home_chord_used = true;
 				gp->desktop_mode = !gp->desktop_mode;
 				wlr_log(WLR_INFO, "Gamepad mode: %s",
@@ -174,22 +185,22 @@ static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
 				return;
 			}
 			if (gp->desktop_mode && !srv->lockscreen.locked) {
-				if (ev->code == BTN_TL) {
+				if (code == BTN_TL) {
 					d->home_chord_used = true;
 					il_input_cycle_spatial_app(srv, -1);
 					return;
 				}
-				if (ev->code == BTN_TR) {
+				if (code == BTN_TR) {
 					d->home_chord_used = true;
 					il_input_cycle_spatial_app(srv, 1);
 					return;
 				}
-				if (ev->code == BTN_TL2) {
+				if (code == BTN_TL2) {
 					d->home_chord_used = true;
 					il_canvas_cycle_bookmark(&srv->canvas, -1);
 					return;
 				}
-				if (ev->code == BTN_TR2) {
+				if (code == BTN_TR2) {
 					d->home_chord_used = true;
 					il_canvas_cycle_bookmark(&srv->canvas, 1);
 					return;
@@ -199,26 +210,36 @@ static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
 
 		if (!gp->desktop_mode || srv->lockscreen.locked) return;
 
-		if (ev->code == BTN_TL && ev->value != 2) {
+		if (code == BTN_TL && ev->value != 2) {
 			gp_emit_button(gp, BTN_LEFT, ev->value == 1, msec);
-		} else if (ev->code == BTN_TR && ev->value != 2) {
+		} else if (code == BTN_TR && ev->value != 2) {
 			gp_emit_button(gp, BTN_RIGHT, ev->value == 1, msec);
-		} else if (ev->code == BTN_TL2) {
+		} else if (code == BTN_TL2) {
 			d->l2 = (ev->value > 0) ? 1.0 : 0.0;
-		} else if (ev->code == BTN_TR2) {
+		} else if (code == BTN_TR2) {
 			d->r2 = (ev->value > 0) ? 1.0 : 0.0;
 		}
 		return;
 	}
 
 	if (ev->type == EV_ABS) {
-		switch (ev->code) {
-		case ABS_X:  d->lx = apply_deadzone(norm_axis(d, ABS_X, ev->value, false)); break;
-		case ABS_Y:  d->ly = apply_deadzone(norm_axis(d, ABS_Y, ev->value, false)); break;
-		case ABS_RX: d->rx = apply_deadzone(norm_axis(d, ABS_RX, ev->value, false)); break;
-		case ABS_RY: d->ry = apply_deadzone(norm_axis(d, ABS_RY, ev->value, false)); break;
+		int acode = ev->code;
+		if (d->hid_generic_ps) {
+			/* DualShock 4 / DualSense under hid-generic swaps right stick and triggers:
+			 *   ABS_Z (2)  -> Right stick X    ABS_RX (3) -> L2
+			 *   ABS_RZ (5) -> Right stick Y    ABS_RY (4) -> R2 */
+			if (acode == ABS_Z)       acode = ABS_RX;
+			else if (acode == ABS_RZ) acode = ABS_RY;
+			else if (acode == ABS_RX) acode = ABS_Z;
+			else if (acode == ABS_RY) acode = ABS_RZ;
+		}
+		switch (acode) {
+		case ABS_X:  d->lx = apply_deadzone(norm_axis(d, ev->code, ev->value, false)); break;
+		case ABS_Y:  d->ly = apply_deadzone(norm_axis(d, ev->code, ev->value, false)); break;
+		case ABS_RX: d->rx = apply_deadzone(norm_axis(d, ev->code, ev->value, false)); break;
+		case ABS_RY: d->ry = apply_deadzone(norm_axis(d, ev->code, ev->value, false)); break;
 		case ABS_Z:
-			d->l2 = norm_axis(d, ABS_Z, ev->value, true);
+			d->l2 = norm_axis(d, ev->code, ev->value, true);
 			if (d->home_down && gp->desktop_mode && !srv->lockscreen.locked) {
 				if (d->l2 > 0.65 && !gp->l2_chord_armed) {
 					gp->l2_chord_armed = true;
@@ -230,7 +251,7 @@ static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
 			}
 			break;
 		case ABS_RZ:
-			d->r2 = norm_axis(d, ABS_RZ, ev->value, true);
+			d->r2 = norm_axis(d, ev->code, ev->value, true);
 			if (d->home_down && gp->desktop_mode && !srv->lockscreen.locked) {
 				if (d->r2 > 0.65 && !gp->r2_chord_armed) {
 					gp->r2_chord_armed = true;
@@ -388,6 +409,20 @@ static void gp_scan(struct il_gamepad *gp)
 		struct il_gamepad_dev *d = &gp->devs[slot];
 		d->fd = fd;
 		snprintf(d->path, sizeof(d->path), "%s", path);
+		d->hid_generic_ps = false;
+		struct input_id id = {0};
+		if (ioctl(fd, EVIOCGID, &id) == 0 && id.vendor == 0x054c &&
+		    (id.product == 0x05c4 || id.product == 0x09cc ||
+		     id.product == 0x0ce6 || id.product == 0x0df2)) {
+			/* Distinguish hid-generic (driver symlink) from hid-sony / hid-playstation */
+			char drv_link[160], drv_target[256] = {0};
+			snprintf(drv_link, sizeof(drv_link),
+					"/sys/class/input/%.48s/device/device/driver", ent->d_name);
+			ssize_t rl = readlink(drv_link, drv_target, sizeof(drv_target) - 1);
+			if (rl > 0 && strstr(drv_target, "hid-generic") != NULL) {
+				d->hid_generic_ps = true;
+			}
+		}
 		for (int a = 0; a < 64; a++) {
 			struct input_absinfo ai;
 			if (ioctl(fd, EVIOCGABS(a), &ai) == 0) {
@@ -397,7 +432,8 @@ static void gp_scan(struct il_gamepad *gp)
 		}
 		d->ev = wl_event_loop_add_fd(gp->server->wl_event_loop, fd,
 				WL_EVENT_READABLE, on_gp_readable, gp);
-		wlr_log(WLR_INFO, "Gamepad connected: %s", path);
+		wlr_log(WLR_INFO, "Gamepad connected: %s (vid=%04x pid=%04x hid_generic_ps=%d)",
+				path, id.vendor, id.product, d->hid_generic_ps ? 1 : 0);
 	}
 	closedir(dir);
 }
