@@ -4,6 +4,8 @@
 *.a
 *.so
 *.so.*
+*.mp4
+SHOWCASE_SCRIPT.md
 
 # Local cross-compile sysroot/scripts and Arch package artifacts
 /cross/
