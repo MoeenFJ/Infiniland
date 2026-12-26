@@ -123,6 +123,8 @@ void il_view_clear_focus_refs(struct il_view *view);
 void il_view_focus(struct il_view *view);
 /* Activate view and smoothly zoom/pan camera so the full window fits the screen. */
 bool il_view_focus_frame(struct il_view *view);
+/* Resize view minimally (expand shorter axis only) to match screen aspect ratio, then focus/frame it. */
+bool il_view_fit_and_focus(struct il_view *view);
 void il_view_move_world(struct il_view *view, double wx, double wy);
 
 /* Move view with magnetic edge-to-edge snapping against neighboring views. */

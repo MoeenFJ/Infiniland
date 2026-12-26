@@ -404,9 +404,13 @@ void il_sensors_toggle_rotation_lock(struct il_sensors *s)
 	if (!s || !s->server) return;
 	struct il_server *srv = s->server;
 	srv->config.sensor_rotation_lock = !srv->config.sensor_rotation_lock;
+	/* Keep toolbar Rotation Lock authoritative over Auto-Rotate so unlocking always resumes auto-rotate. */
+	srv->config.sensor_auto_rotate = !srv->config.sensor_rotation_lock;
 	s->rotate_prompt_active = false;
 	s->last_prompted_orient = -1;
 	s->applied_orient = -1;
+	s->candidate_orient = -1;
+	s->candidate_since_ms = 0;
 	if (s->prompt_timer) {
 		wl_event_source_timer_update(s->prompt_timer, 0);
 	}

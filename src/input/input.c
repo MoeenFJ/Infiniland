@@ -157,7 +157,7 @@ static bool handle_compositor_keybind(struct il_server *server, xkb_keysym_t sym
 			}
 		}
 		if (fv) {
-			il_view_focus_frame(fv);
+			il_view_fit_and_focus(fv);
 		}
 		return true;
 	}

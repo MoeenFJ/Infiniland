@@ -333,7 +333,7 @@ void il_view_toggle_maximize(struct il_view *view)
 	if (!view || !view->mapped) {
 		return;
 	}
-	il_view_focus_frame(view);
+	il_view_fit_and_focus(view);
 }
 
 static bool compute_view_fit(const struct il_view *view, int vp_w, int vp_h,
@@ -373,6 +373,73 @@ bool il_view_focus_frame(struct il_view *view)
 	if (!compute_view_fit(view, vp_w, vp_h, &cx, &cy, &fit_zoom)) {
 		return false;
 	}
+
+	il_view_focus(view);
+	il_canvas_fly_to(&server->canvas, cx, cy, fit_zoom);
+	server->canvas.snap_focused = true;
+	il_outputs_damage_all(server);
+	return true;
+}
+
+bool il_view_fit_and_focus(struct il_view *view)
+{
+	if (!il_view_is_visible(view)) {
+		return false;
+	}
+	struct il_server *server = view->server;
+	struct il_output *output = il_output_primary(server);
+	if (!output) {
+		return false;
+	}
+	int vp_w = 0, vp_h = 0;
+	il_output_logical_size(output, &vp_w, &vp_h);
+	if (vp_w <= 0 || vp_h <= 0) {
+		return false;
+	}
+
+	double wx, wy, ww, wh;
+	il_view_get_world_box(view, &wx, &wy, &ww, &wh);
+	if (ww <= 16.0 || wh <= 16.0) {
+		return false;
+	}
+
+	double cx = wx + ww * 0.5;
+	double cy = wy + wh * 0.5;
+	double screen_ar = (double)vp_w / (double)vp_h;
+	double cur_ar = ww / wh;
+
+	int target_w = (int)llround(ww);
+	int target_h = (int)llround(wh);
+	bool need_resize = (fabs(cur_ar - screen_ar) > 0.02);
+	if (need_resize) {
+		if (cur_ar < screen_ar) {
+			/* Narrower/taller than screen: expand width just enough to match aspect ratio */
+			target_h = (int)llround(wh);
+			target_w = (int)llround(wh * screen_ar);
+		} else {
+			/* Wider/shorter than screen: expand height just enough to match aspect ratio */
+			target_w = (int)llround(ww);
+			target_h = (int)llround(ww / screen_ar);
+		}
+		if (target_w < 240) target_w = 240;
+		if (target_h < 180) target_h = 180;
+
+		int geo_x = 0, geo_y = 0;
+		if (view->type == IL_VIEW_XDG && view->xdg_toplevel && view->xdg_toplevel->base) {
+			struct wlr_box geo = view->xdg_toplevel->base->geometry;
+			geo_x = geo.x;
+			geo_y = geo.y;
+		}
+		view->pin_right = false;
+		view->pin_bottom = false;
+		view->wx = cx - ((double)target_w * 0.5) - (double)geo_x;
+		view->wy = cy - ((double)target_h * 0.5) - (double)geo_y;
+		il_view_set_size(view, target_w, target_h);
+	}
+
+	double fit_zoom = fmin((double)vp_w / (double)target_w, (double)vp_h / (double)target_h);
+	if (fit_zoom < IL_CANVAS_MIN_ZOOM) fit_zoom = IL_CANVAS_MIN_ZOOM;
+	if (fit_zoom > IL_CANVAS_MAX_ZOOM) fit_zoom = IL_CANVAS_MAX_ZOOM;
 
 	il_view_focus(view);
 	il_canvas_fly_to(&server->canvas, cx, cy, fit_zoom);
