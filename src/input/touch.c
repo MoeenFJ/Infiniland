@@ -367,9 +367,14 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	/* 2 fingers: zoom/pan in Unfocused mode; reserved for apps in Focus mode */
+	/* 2 fingers:
+	 * - Started on empty canvas -> ALWAYS pinch/zoom/pan canvas (even in Focus mode)
+	 * - Started on a client window in Focus mode -> pass finger 2 through to that window
+	 * - Unfocused mode -> always grab for canvas pinch/pan (except modal/HUD/edge gestures) */
 	if (input->touch_count == 2) {
-		if (il_canvas_is_unfocused(&server->canvas) &&
+		bool allow_pinch = (input->touch_mode == IL_TOUCH_CANVAS_PAN) ||
+		                   il_canvas_is_unfocused(&server->canvas);
+		if (allow_pinch &&
 		    input->touch_mode != IL_TOUCH_OSK &&
 		    input->touch_mode != IL_TOUCH_LAUNCHER &&
 		    input->touch_mode != IL_TOUCH_POWER_PANEL &&
@@ -386,6 +391,10 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 				cancel_all_client_touches(input);
 			} else if (input->touch_mode == IL_TOUCH_VIEW_MOVE) {
 				il_view_clear_snap_guides(server);
+			}
+			if (input->widget_lp_armed) {
+				input->widget_lp_armed = false;
+				if (input->widget_lp_timer) wl_event_source_timer_update(input->widget_lp_timer, 0);
 			}
 			il_canvas_stop_motion(&server->canvas);
 			input->touch_mode = IL_TOUCH_CANVAS_PINCH;
