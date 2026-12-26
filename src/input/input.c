@@ -11,6 +11,7 @@
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
 #include "infiniland/render.h"
+#include "infiniland/sensors.h"
 #include "infiniland/server.h"
 #include "infiniland/system.h"
 #include "infiniland/text_input.h"
@@ -68,7 +69,7 @@ bool il_input_trigger_hud_action(struct il_server *server, enum il_hud_action ac
 		il_outputs_damage_all(server);
 		return true;
 	case IL_HUD_ROTATE:
-		il_output_rotate_cw(il_output_primary(server));
+		il_sensors_toggle_rotation_lock(&server->sensors);
 		return true;
 	case IL_HUD_OSK:
 		il_osk_toggle(server);
@@ -142,6 +143,24 @@ static bool handle_compositor_keybind(struct il_server *server, xkb_keysym_t sym
 		il_canvas_fly_to(&server->canvas, 0.0, 0.0, 1.0);
 		il_outputs_damage_all(server);
 		return true;
+	case XKB_KEY_f:
+	case XKB_KEY_F: {
+		struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+		struct il_view *fv = focused ? il_view_from_wlr_surface(server, focused) : NULL;
+		if (!fv) {
+			struct il_view *v;
+			wl_list_for_each(v, &server->views, link) {
+				if (il_view_is_visible(v)) {
+					fv = v;
+					break;
+				}
+			}
+		}
+		if (fv) {
+			il_view_focus_frame(fv);
+		}
+		return true;
+	}
 	case XKB_KEY_l:
 	case XKB_KEY_L:
 		server->canvas.locked = !server->canvas.locked;
@@ -330,9 +349,42 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	bool is_super_key = (event->keycode == KEY_LEFTMETA || event->keycode == KEY_RIGHTMETA);
+	for (int i = 0; !is_super_key && i < nsyms; i++) {
+		if (syms[i] == XKB_KEY_Super_L || syms[i] == XKB_KEY_Super_R) {
+			is_super_key = true;
+		}
+	}
+	if (is_super_key) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			if (!input->super_down) {
+				input->super_down = true;
+				input->super_used = false;
+			}
+		} else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+			bool tap_super = input->super_down && !input->super_used;
+			input->super_down = false;
+			input->super_used = false;
+			if (tap_super) {
+				il_power_panel_close(server);
+				il_network_panel_close(server);
+				il_bluetooth_panel_close(server);
+				il_mixer_panel_close(server);
+				il_launcher_toggle(server);
+			}
+		}
+		wlr_seat_set_keyboard(server->seat, kb->wlr_keyboard);
+		wlr_seat_keyboard_notify_key(server->seat, event->time_msec,
+				event->keycode, event->state);
+		return;
+	}
+
 	bool handled = false;
 	uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (input->super_down) {
+			input->super_used = true;
+		}
 		if (server->canvas.editing_bookmark >= 0) {
 			int idx = server->canvas.editing_bookmark;
 			char utf8[16] = {0};
@@ -747,6 +799,13 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	if (input->super_down) {
+		input->super_used = true;
+	}
+	if (ev->button == BTN_LEFT &&
+	    il_render_rotate_prompt_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		return;
+	}
 	if (ev->button == BTN_LEFT && server->osk.open &&
 	    il_osk_handle_click(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
 		return;
@@ -926,9 +985,14 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 	int vp_w = 1280, vp_h = 800;
 	il_input_primary_viewport(server, &vp_w, &vp_h);
 
+	bool logo_held = (mods & WLR_MODIFIER_LOGO) != 0 || input->super_down;
+	if (logo_held) {
+		input->super_used = true;
+	}
+
 	if (server->lockscreen.locked || server->overview.active ||
 	    server->power_panel.open || server->mixer_panel.open ||
-	    server->osk.open || server->widgets.edit_mode) {
+	    server->widgets.edit_mode || (!logo_held && server->osk.open)) {
 		return;
 	}
 	if (server->network_panel.open && ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
@@ -949,14 +1013,18 @@ static void on_cursor_axis(struct wl_listener *listener, void *data)
 			input->cursor->x, input->cursor->y, &wx, &wy);
 
 	bool over_view = il_view_at(server, wx, wy, NULL, NULL, NULL) != NULL;
-	if ((mods & (WLR_MODIFIER_LOGO | WLR_MODIFIER_CTRL)) || !over_view) {
+	if (logo_held || (mods & WLR_MODIFIER_CTRL) || !over_view) {
 		if (ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 			double factor = (ev->delta < 0) ? 1.10 : (1.0 / 1.10);
 			il_canvas_zoom_at(&server->canvas, vp_w, vp_h,
 					input->cursor->x, input->cursor->y, factor);
-			il_canvas_apply_zoom_detent(&server->canvas);
-			if (input->scroll_snap_timer) {
-				wl_event_source_timer_update(input->scroll_snap_timer, 250);
+			if (!logo_held) {
+				il_canvas_apply_zoom_detent(&server->canvas);
+				if (input->scroll_snap_timer) {
+					wl_event_source_timer_update(input->scroll_snap_timer, 250);
+				}
+			} else if (input->scroll_snap_timer) {
+				wl_event_source_timer_update(input->scroll_snap_timer, 0);
 			}
 			il_outputs_damage_all(server);
 			return;

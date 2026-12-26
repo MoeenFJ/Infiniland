@@ -333,61 +333,7 @@ void il_view_toggle_maximize(struct il_view *view)
 	if (!view || !view->mapped) {
 		return;
 	}
-	if (view->type == IL_VIEW_XDG &&
-	    (!view->xdg_toplevel || !view->xdg_toplevel->base->initialized)) {
-		return;
-	}
-	struct il_server *server = view->server;
-	struct il_output *output = il_output_primary(server);
-	if (!output) {
-		return;
-	}
-
-	if (!view->maximized) {
-		int vp_w, vp_h;
-		il_output_logical_size(output, &vp_w, &vp_h);
-
-		view->saved_wx = view->wx;
-		view->saved_wy = view->wy;
-		view->saved_w = view->width;
-		view->saved_h = view->height;
-		view->maximized = true;
-
-		const double pad = 16.0;
-		const double top_reserve = IL_VIEW_TITLEBAR_H + pad;
-		const double bot_reserve = 72.0; /* Leave room for HUD bar */
-		int target_w = (int)fmax(240.0, ((double)vp_w - pad * 2.0) / server->canvas.zoom);
-		int target_h = (int)fmax(180.0, ((double)vp_h - top_reserve - bot_reserve) / server->canvas.zoom);
-
-		int geo_x = 0, geo_y = 0;
-		if (view->type == IL_VIEW_XDG) {
-			struct wlr_box geo = view->xdg_toplevel->base->geometry;
-			geo_x = geo.x;
-			geo_y = geo.y;
-		}
-		view->wx = server->canvas.cam_x - ((double)target_w * 0.5) - (double)geo_x;
-		view->wy = server->canvas.cam_y - (((double)vp_h * 0.5 - top_reserve) / server->canvas.zoom) - (double)geo_y;
-
-		if (view->type == IL_VIEW_XDG) {
-			wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, true);
-		} else if (view->xwayland_surface) {
-			wlr_xwayland_surface_set_maximized(view->xwayland_surface, true, true);
-		}
-		il_view_set_size(view, target_w, target_h);
-	} else {
-		view->maximized = false;
-		view->wx = view->saved_wx;
-		view->wy = view->saved_wy;
-		if (view->type == IL_VIEW_XDG) {
-			wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, false);
-		} else if (view->xwayland_surface) {
-			wlr_xwayland_surface_set_maximized(view->xwayland_surface, false, false);
-		}
-		il_view_set_size(view,
-				view->saved_w > 0 ? view->saved_w : 640,
-				view->saved_h > 0 ? view->saved_h : 480);
-	}
-	il_outputs_damage_all(server);
+	il_view_focus_frame(view);
 }
 
 static bool compute_view_fit(const struct il_view *view, int vp_w, int vp_h,

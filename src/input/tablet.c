@@ -617,6 +617,10 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
+	if (il_render_rotate_prompt_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		tool->mode = IL_STYLUS_UI_SWALLOW;
+		return;
+	}
 	if (server->widgets.edit_mode) {
 		il_widgets_handle_down(server, vp_w, vp_h, sx, sy);
 		tool->mode = IL_STYLUS_WIDGET_EDIT;

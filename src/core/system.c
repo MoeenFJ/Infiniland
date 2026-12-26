@@ -1,5 +1,6 @@
 #include "infiniland/system.h"
 #include "infiniland/canvas.h"
+#include "infiniland/config.h"
 #include "infiniland/lockscreen.h"
 #include "infiniland/output.h"
 #include "infiniland/persistence.h"
@@ -822,6 +823,11 @@ void il_system_suspend(struct il_server *server)
 	if (sys->suspended) {
 		il_system_wake(server);
 		return;
+	}
+
+	if (sys->caffeine_mode > 0) {
+		il_system_set_caffeine(server, 0);
+		il_config_save(&server->config);
 	}
 
 	if (server->config.lock_on_suspend && !server->lockscreen.locked) {

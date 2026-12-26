@@ -336,6 +336,14 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	/* Android-style temporary rotate suggestion button (when rotation is locked) */
+	if (input->touch_count == 1 &&
+	    il_render_rotate_prompt_handle_tap(server, vp_w, vp_h, sx, sy)) {
+		input->touch_mode = IL_TOUCH_IDLE;
+		input->tap_candidate = false;
+		return;
+	}
+
 	/* Widget Edit Mode captures touches for dragging widgets onto fine grid */
 	if (server->widgets.edit_mode) {
 		int vp_w2 = vp_w, vp_h2 = vp_h;

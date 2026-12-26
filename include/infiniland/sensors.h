@@ -43,11 +43,22 @@ struct il_sensors {
 	double smoothed_lux;
 	bool lux_inited;
 	int64_t manual_brightness_until_ms;
+
+	/* Android-style rotate suggestion prompt when rotation is locked */
+	bool rotate_prompt_active;
+	int rotate_prompt_orient;
+	int last_prompted_orient;
+	int64_t rotate_prompt_until_ms;
+	struct wl_event_source *prompt_timer;
 };
 
 void il_sensors_init(struct il_sensors *s, struct il_server *server);
 void il_sensors_fini(struct il_sensors *s);
 void il_sensors_update_claims(struct il_sensors *s);
 void il_sensors_note_manual_brightness(struct il_sensors *s);
+void il_sensors_toggle_rotation_lock(struct il_sensors *s);
+bool il_sensors_rotate_prompt_visible(const struct il_sensors *s);
+double il_sensors_rotate_prompt_remaining(const struct il_sensors *s);
+void il_sensors_apply_rotate_prompt(struct il_sensors *s);
 
 #endif

@@ -105,6 +105,10 @@ void il_render_controls_drag(struct il_server *server, int vp_w, int vp_h,
 /* Hit-test top-right Caffeine keep-awake pill (next to battery). */
 bool il_render_caffeine_hit_test(const struct il_server *server, int vp_w, double sx, double sy);
 
+/* Hit-test & apply temporary Android-style rotate suggestion button. */
+bool il_render_rotate_prompt_handle_tap(struct il_server *server, int vp_w, int vp_h,
+		double sx, double sy);
+
 /*
  * Map a screen point inside the minimap HUD to the corresponding world-space
  * coordinates so tapping/dragging on the minimap teleports the camera.

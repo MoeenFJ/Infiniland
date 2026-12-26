@@ -87,7 +87,7 @@ struct il_system {
 	int caffeine_mode;        /* 0=off, 1=indefinite, 2=30m, 3=1h, 4=2h */
 	int64_t caffeine_until_ms;
 
-	int osd_kind; /* 0=none, 1=volume, 2=brightness, 3=caffeine */
+	int osd_kind; /* 0=none, 1=volume, 2=brightness, 3=caffeine, 4=rotation lock */
 	struct wl_event_source *osd_timer;
 };
 

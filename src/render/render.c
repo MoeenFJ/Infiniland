@@ -13,6 +13,7 @@
 #include "infiniland/overview.h"
 #include "infiniland/persistence.h"
 #include "infiniland/power_panel.h"
+#include "infiniland/sensors.h"
 #include "infiniland/screencast.h"
 #include "infiniland/server.h"
 #include "infiniland/system.h"
@@ -858,6 +859,83 @@ static void render_osd_hud(struct wlr_render_pass *pass,
 		il_font_draw_bold(pass, output->wlr_output, clbls[cm],
 				px + (pw - tw) * 0.5, py + 10.0, 1.55, pw - 16.0,
 				cm > 0 ? il_wlr_col(th->accent) : il_wlr_col(th->fg_muted));
+	} else if (sys->osd_kind == 4) {
+		const struct il_theme *th = &output->server->config.theme;
+		bool locked = output->server->config.sensor_rotation_lock;
+		const char *lbl = locked ? "ROTATION LOCKED" : "AUTO ROTATE ON";
+		double tw = il_font_measure_width(lbl, 1.55);
+		il_font_draw_bold(pass, output->wlr_output, lbl,
+				px + (pw - tw) * 0.5, py + 10.0, 1.55, pw - 16.0,
+				locked ? il_wlr_col(th->accent) : il_wlr_col(th->fg));
+	}
+}
+
+static void rotate_prompt_rect(const struct il_server *server, int vp_w, int vp_h,
+		double *ox, double *oy, double *ow, double *oh)
+{
+	double sz = 46.0;
+	*ow = sz;
+	*oh = sz;
+	*ox = (double)vp_w - sz - 16.0;
+	if (il_server_hud_visible(server) &&
+	    il_widgets_is_enabled((struct il_widgets *)&server->widgets, "minimap")) {
+		*oy = (double)vp_h - MINIMAP_H - MINIMAP_MARGIN - sz - 12.0;
+	} else {
+		*oy = (double)vp_h - sz - 16.0;
+	}
+}
+
+bool il_render_rotate_prompt_handle_tap(struct il_server *server, int vp_w, int vp_h,
+		double sx, double sy)
+{
+	if (!il_sensors_rotate_prompt_visible(&server->sensors) || server->osk.open) {
+		return false;
+	}
+	double bx, by, bw, bh;
+	rotate_prompt_rect(server, vp_w, vp_h, &bx, &by, &bw, &bh);
+	if (sx >= bx && sx <= bx + bw && sy >= by && sy <= by + bh) {
+		il_sensors_apply_rotate_prompt(&server->sensors);
+		return true;
+	}
+	return false;
+}
+
+static void render_rotate_prompt(struct wlr_render_pass *pass,
+		struct il_output *output, int vp_w, int vp_h)
+{
+	struct il_server *server = output->server;
+	if (!il_sensors_rotate_prompt_visible(&server->sensors) || server->osk.open) {
+		return;
+	}
+	double rem = il_sensors_rotate_prompt_remaining(&server->sensors);
+	double bx, by, bw, bh;
+	rotate_prompt_rect(server, vp_w, vp_h, &bx, &by, &bw, &bh);
+
+	const struct il_theme *th = &server->config.theme;
+	double r = fmin(server->config.corner_radius, 12.0);
+	struct wlr_render_color ac = il_wlr_col(th->accent);
+	struct wlr_render_color fg = il_wlr_col(th->fg);
+
+	il_render_add_shadow(pass, output->wlr_output, bx, by, bw, bh, r, 0.75f);
+	il_render_add_rounded_rect(pass, output->wlr_output, bx, by, bw, bh, r,
+			il_wlr_col_a(th->surface, 0.96f));
+	il_render_add_rounded_outline(pass, output->wlr_output, bx, by, bw, bh, r, 1.8, ac);
+
+	/* Rotating-screen glyph */
+	double cx = bx + bw * 0.5;
+	double cy = by + bh * 0.5 - 1.5;
+	add_logical_rect(pass, output->wlr_output, cx - 8.5, cy - 8.5, 17.0, 2.0, fg);
+	add_logical_rect(pass, output->wlr_output, cx + 6.5, cy - 8.5, 2.0, 14.0, fg);
+	add_logical_rect(pass, output->wlr_output, cx - 8.5, cy + 6.5, 12.0, 2.0, fg);
+	add_logical_rect(pass, output->wlr_output, cx - 8.5, cy - 2.5, 2.0, 9.0, fg);
+	add_logical_rect(pass, output->wlr_output, cx + 3.5, cy - 11.5, 5.5, 3.0, ac);
+	add_logical_rect(pass, output->wlr_output, cx - 3.5, cy - 4.0, 7.0, 8.0, ac);
+
+	/* Subtle countdown bar along bottom inside pill */
+	double bar_w = (bw - 14.0) * rem;
+	if (bar_w > 1.0) {
+		il_render_add_rounded_rect(pass, output->wlr_output,
+				bx + 7.0, by + bh - 6.0, bar_w, 2.5, 1.25, ac);
 	}
 }
 
@@ -1525,6 +1603,7 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 	if (!il_widgets_is_enabled(&output->server->widgets, "toolbar")) {
 		return;
 	}
+	const bool rot_locked = output->server->config.sensor_rotation_lock;
 	for (int i = 0; i < 7; i++) {
 		struct wlr_box b = hud_button_box(vp_h, i);
 		struct wlr_render_color bc = border;
@@ -1532,6 +1611,8 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			bc = ac;
 		} else if (i == 2 && c->locked) {
 			bc = (struct wlr_render_color){0.95f, 0.62f, 0.22f, 0.95f};
+		} else if (i == 3 && rot_locked) {
+			bc = ac;
 		} else if (i == 4 && osk_on) {
 			bc = ac;
 		} else if (i == 5 && ink_on) {
@@ -1569,12 +1650,19 @@ static void render_hud_buttons(struct wlr_render_pass *pass,
 			}
 			add_logical_rect(pass, output->wlr_output, cx - 7.0, cy - 2.0, 14.0, 10.0, lc);
 		} else if (i == 3) {
-			/* Rotate icon */
-			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 8.0, 16.0, 2.0, fg);
-			add_logical_rect(pass, output->wlr_output, cx + 6.0, cy - 8.0, 2.0, 14.0, fg);
-			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy + 6.0, 12.0, 2.0, fg);
-			add_logical_rect(pass, output->wlr_output, cx - 8.0, cy - 2.0, 2.0, 8.0, fg);
-			add_logical_rect(pass, output->wlr_output, cx + 3.0, cy - 11.0, 5.0, 3.0, ac);
+			/* Rotation lock icon: rotating loop + padlock center when locked */
+			struct wlr_render_color rc = rot_locked ? ac : fg;
+			add_logical_rect(pass, output->wlr_output, cx - 8.5, cy - 8.5, 17.0, 2.0, rc);
+			add_logical_rect(pass, output->wlr_output, cx + 6.5, cy - 8.5, 2.0, 14.0, rc);
+			add_logical_rect(pass, output->wlr_output, cx - 8.5, cy + 6.5, 12.0, 2.0, rc);
+			add_logical_rect(pass, output->wlr_output, cx - 8.5, cy - 2.5, 2.0, 9.0, rc);
+			add_logical_rect(pass, output->wlr_output, cx + 3.5, cy - 11.5, 5.0, 3.0, ac);
+			if (rot_locked) {
+				add_logical_rect(pass, output->wlr_output, cx - 3.0, cy - 5.0, 6.0, 1.5, rc);
+				add_logical_rect(pass, output->wlr_output, cx - 3.0, cy - 5.0, 1.5, 4.0, rc);
+				add_logical_rect(pass, output->wlr_output, cx + 1.5, cy - 5.0, 1.5, 4.0, rc);
+				add_logical_rect(pass, output->wlr_output, cx - 4.0, cy - 1.5, 8.0, 6.0, rc);
+			}
 		} else if (i == 4) {
 			/* Keyboard icon: toggle OSK */
 			struct wlr_render_color kc = osk_on ? ac : fg;
@@ -2477,6 +2565,7 @@ void il_render_output(struct il_output *output)
 		render_layer_range(pass, output, vp_w, vp_h, 2, 3, &now);
 		render_osd_hud(pass, output, vp_w);
 		render_gesture_pill(pass, output, vp_w, vp_h);
+		render_rotate_prompt(pass, output, vp_w, vp_h);
 		render_edge_feedback(pass, output, vp_w, vp_h);
 	}
 

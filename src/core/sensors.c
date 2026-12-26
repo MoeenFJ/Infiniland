@@ -1,4 +1,5 @@
 #include "infiniland/sensors.h"
+#include "infiniland/config.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
 #include "infiniland/system.h"
@@ -20,6 +21,8 @@
 #define SENSOR_ORIENT_HOLD_MS  600LL
 #define SENSOR_MANUAL_PAUSE_MS 30000LL
 #define SENSOR_POLL_MS         1000
+#define SENSOR_PROMPT_MS       6000LL
+#define SENSOR_PROMPT_TICK_MS  100
 
 struct sensor_worker_ctx {
 	struct sd_bus *bus;
@@ -281,17 +284,49 @@ static int on_sensor_wake(int fd, uint32_t mask, void *data)
 	}
 	int64_t now = il_now_ms();
 
-	if (snap.has_orient && server->config.sensor_auto_rotate &&
-	    !server->config.sensor_rotation_lock) {
+	if (snap.has_orient &&
+	    (server->config.sensor_auto_rotate || server->config.sensor_rotation_lock)) {
 		if (snap.orient != s->candidate_orient) {
 			s->candidate_orient = snap.orient;
 			s->candidate_since_ms = now;
-		} else if (snap.orient != s->applied_orient &&
-		           now - s->candidate_since_ms >= SENSOR_ORIENT_HOLD_MS) {
+		} else if (now - s->candidate_since_ms >= SENSOR_ORIENT_HOLD_MS) {
 			struct il_output *primary = il_output_primary(server);
-			if (primary) {
-				s->applied_orient = snap.orient;
-				il_output_set_transform(primary, orient_to_transform(primary, snap.orient));
+			enum wl_output_transform want_tr = orient_to_transform(primary, snap.orient);
+			if (primary && primary->wlr_output) {
+				bool differs = (want_tr != primary->wlr_output->transform);
+				if (!server->config.sensor_rotation_lock && server->config.sensor_auto_rotate) {
+					if (s->rotate_prompt_active) {
+						s->rotate_prompt_active = false;
+						if (s->prompt_timer) wl_event_source_timer_update(s->prompt_timer, 0);
+						il_outputs_damage_all(server);
+					}
+					if (differs || snap.orient != s->applied_orient) {
+						s->applied_orient = snap.orient;
+						s->last_prompted_orient = snap.orient;
+						if (differs) {
+							il_output_set_transform(primary, want_tr);
+						}
+					}
+				} else if (server->config.sensor_rotation_lock) {
+					if (!differs) {
+						s->applied_orient = snap.orient;
+						s->last_prompted_orient = snap.orient;
+						if (s->rotate_prompt_active) {
+							s->rotate_prompt_active = false;
+							if (s->prompt_timer) wl_event_source_timer_update(s->prompt_timer, 0);
+							il_outputs_damage_all(server);
+						}
+					} else if (snap.orient != s->last_prompted_orient) {
+						s->rotate_prompt_active = true;
+						s->rotate_prompt_orient = snap.orient;
+						s->last_prompted_orient = snap.orient;
+						s->rotate_prompt_until_ms = now + SENSOR_PROMPT_MS;
+						if (s->prompt_timer) {
+							wl_event_source_timer_update(s->prompt_timer, SENSOR_PROMPT_TICK_MS);
+						}
+						il_outputs_damage_all(server);
+					}
+				}
 			}
 		}
 	}
@@ -328,7 +363,7 @@ void il_sensors_update_claims(struct il_sensors *s)
 	if (!s || !s->started || !s->server) return;
 	const struct il_server *srv = s->server;
 	bool active = !srv->system.screen_blanked && !srv->system.suspended;
-	bool wa = active && srv->config.sensor_auto_rotate && !srv->config.sensor_rotation_lock;
+	bool wa = active && (srv->config.sensor_auto_rotate || srv->config.sensor_rotation_lock);
 	bool wl = active && srv->config.sensor_auto_brightness;
 
 	pthread_mutex_lock(&s->mu);
@@ -347,6 +382,72 @@ void il_sensors_note_manual_brightness(struct il_sensors *s)
 	s->manual_brightness_until_ms = il_now_ms() + SENSOR_MANUAL_PAUSE_MS;
 }
 
+static int on_prompt_timer(void *data)
+{
+	struct il_sensors *s = data;
+	if (!s || !s->rotate_prompt_active) {
+		return 0;
+	}
+	int64_t now = il_now_ms();
+	if (now >= s->rotate_prompt_until_ms) {
+		s->rotate_prompt_active = false;
+		il_outputs_damage_all(s->server);
+		return 0;
+	}
+	il_outputs_damage_all(s->server);
+	wl_event_source_timer_update(s->prompt_timer, SENSOR_PROMPT_TICK_MS);
+	return 0;
+}
+
+void il_sensors_toggle_rotation_lock(struct il_sensors *s)
+{
+	if (!s || !s->server) return;
+	struct il_server *srv = s->server;
+	srv->config.sensor_rotation_lock = !srv->config.sensor_rotation_lock;
+	s->rotate_prompt_active = false;
+	s->last_prompted_orient = -1;
+	s->applied_orient = -1;
+	if (s->prompt_timer) {
+		wl_event_source_timer_update(s->prompt_timer, 0);
+	}
+	il_config_save(&srv->config);
+	il_sensors_update_claims(s);
+	il_system_show_osd(srv, 4);
+	il_outputs_damage_all(srv);
+}
+
+bool il_sensors_rotate_prompt_visible(const struct il_sensors *s)
+{
+	if (!s || !s->rotate_prompt_active || !s->server) return false;
+	if (!s->server->config.sensor_rotation_lock) return false;
+	if (s->server->lockscreen.locked || s->server->system.screen_blanked) return false;
+	return il_now_ms() < s->rotate_prompt_until_ms;
+}
+
+double il_sensors_rotate_prompt_remaining(const struct il_sensors *s)
+{
+	if (!il_sensors_rotate_prompt_visible(s)) return 0.0;
+	double rem = (double)(s->rotate_prompt_until_ms - il_now_ms()) / (double)SENSOR_PROMPT_MS;
+	return il_clampd(rem, 0.0, 1.0);
+}
+
+void il_sensors_apply_rotate_prompt(struct il_sensors *s)
+{
+	if (!s || !s->server || !s->rotate_prompt_active) return;
+	struct il_output *primary = il_output_primary(s->server);
+	int orient = s->rotate_prompt_orient;
+	s->rotate_prompt_active = false;
+	s->applied_orient = orient;
+	s->last_prompted_orient = orient;
+	if (s->prompt_timer) {
+		wl_event_source_timer_update(s->prompt_timer, 0);
+	}
+	if (primary) {
+		il_output_set_transform(primary, orient_to_transform(primary, orient));
+	}
+	il_outputs_damage_all(s->server);
+}
+
 void il_sensors_init(struct il_sensors *s, struct il_server *server)
 {
 	memset(s, 0, sizeof(*s));
@@ -355,6 +456,7 @@ void il_sensors_init(struct il_sensors *s, struct il_server *server)
 	s->wake_pipe_w = -1;
 	s->candidate_orient = -1;
 	s->applied_orient = -1;
+	s->last_prompted_orient = -1;
 
 	int fds[2];
 	if (il_pipe_nonblock_cloexec(fds) == 0) {
@@ -371,6 +473,7 @@ void il_sensors_init(struct il_sensors *s, struct il_server *server)
 		}
 	}
 	s->poll_timer = wl_event_loop_add_timer(server->wl_event_loop, on_sensor_timer, s);
+	s->prompt_timer = wl_event_loop_add_timer(server->wl_event_loop, on_prompt_timer, s);
 	wl_event_source_timer_update(s->poll_timer, 1500);
 	il_sensors_update_claims(s);
 }
@@ -378,6 +481,10 @@ void il_sensors_init(struct il_sensors *s, struct il_server *server)
 void il_sensors_fini(struct il_sensors *s)
 {
 	if (!s) return;
+	if (s->prompt_timer) {
+		wl_event_source_remove(s->prompt_timer);
+		s->prompt_timer = NULL;
+	}
 	if (s->poll_timer) {
 		wl_event_source_remove(s->poll_timer);
 		s->poll_timer = NULL;

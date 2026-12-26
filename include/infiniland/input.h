@@ -114,6 +114,8 @@ struct il_input {
 	struct wl_event_source *scroll_snap_timer;
 	struct wl_event_source *hw_key_repeat_timer;
 	uint32_t hw_repeat_keycode;
+	bool super_down;
+	bool super_used;
 
 	/* Stylus / pen state (for hover reticle & touch palm rejection) */
 	bool stylus_in_proximity;
