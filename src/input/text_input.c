@@ -198,17 +198,31 @@ void il_osk_toggle(struct il_server *server)
 void il_text_input_focus_surface(struct il_server *server, struct wlr_surface *surface)
 {
 	struct il_text_input_relay *relay = &server->text_input_relay;
-	if (relay->active_text_input &&
-	    relay->active_text_input->wlr_text_input->focused_surface != surface) {
-		wlr_text_input_v3_send_leave(relay->active_text_input->wlr_text_input);
+	if (relay->active_text_input) {
+		struct wlr_text_input_v3 *cur = relay->active_text_input->wlr_text_input;
+		if (surface && cur->focused_surface == surface) {
+			update_im_active(relay);
+			return;
+		}
+		if (cur->focused_surface != NULL) {
+			wlr_text_input_v3_send_leave(cur);
+		}
 		relay->active_text_input = NULL;
 	}
 
 	if (surface) {
 		struct il_text_input *ti = find_text_input_for_surface(relay, surface);
 		if (ti) {
-			relay->active_text_input = ti;
-			wlr_text_input_v3_send_enter(ti->wlr_text_input, surface);
+			struct wlr_text_input_v3 *wti = ti->wlr_text_input;
+			if (wti->focused_surface == surface) {
+				relay->active_text_input = ti;
+			} else {
+				if (wti->focused_surface != NULL) {
+					wlr_text_input_v3_send_leave(wti);
+				}
+				relay->active_text_input = ti;
+				wlr_text_input_v3_send_enter(wti, surface);
+			}
 		}
 	}
 	update_im_active(relay);

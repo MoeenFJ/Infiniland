@@ -359,6 +359,9 @@ void il_server_fini(struct il_server *server)
 		wl_list_remove(&server->new_surface.link);
 		wl_list_remove(&server->text_input_relay.new_text_input.link);
 		wl_list_remove(&server->text_input_relay.new_input_method.link);
+		if (server->idle_inhibit_mgr && server->new_idle_inhibitor.link.next) {
+			wl_list_remove(&server->new_idle_inhibitor.link);
+		}
 		wl_display_destroy(server->wl_display);
 		server->wl_display = NULL;
 	}
