@@ -4,6 +4,7 @@
 #include "infiniland/osk.h"
 #include "infiniland/output.h"
 #include "infiniland/server.h"
+#include "infiniland/system.h"
 #include "infiniland/util.h"
 #include "infiniland/view.h"
 
@@ -106,6 +107,39 @@ static int on_home_tap_timer(void *data)
 	return 0;
 }
 
+static bool gp_desktop_active(const struct il_gamepad *gp)
+{
+	const struct il_server *srv = gp->server;
+	return gp->desktop_mode &&
+	       !srv->lockscreen.locked &&
+	       !srv->overview.active &&
+	       il_canvas_is_unfocused(&srv->canvas);
+}
+
+static void gp_emit_button(struct il_gamepad *gp, uint32_t btn, bool pressed, uint32_t msec)
+{
+	struct il_server *srv = gp->server;
+	if (!srv->seat || srv->lockscreen.locked) return;
+	wlr_seat_pointer_notify_button(srv->seat, msec, btn,
+			pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+	wlr_seat_pointer_notify_frame(srv->seat);
+}
+
+static void gp_release_pointer_buttons(struct il_gamepad *gp, uint32_t msec)
+{
+	for (int i = 0; i < IL_GAMEPAD_MAX; i++) {
+		struct il_gamepad_dev *d = &gp->devs[i];
+		if (d->l1_down) {
+			d->l1_down = false;
+			gp_emit_button(gp, BTN_LEFT, false, msec);
+		}
+		if (d->r1_down) {
+			d->r1_down = false;
+			gp_emit_button(gp, BTN_RIGHT, false, msec);
+		}
+	}
+}
+
 static void gp_close_dev(struct il_gamepad_dev *d)
 {
 	if (d->ev) {
@@ -121,15 +155,8 @@ static void gp_close_dev(struct il_gamepad_dev *d)
 	d->home_down = false;
 	d->home_chord_used = false;
 	d->hid_generic_ps = false;
-}
-
-static void gp_emit_button(struct il_gamepad *gp, uint32_t btn, bool pressed, uint32_t msec)
-{
-	struct il_server *srv = gp->server;
-	if (!srv->seat || srv->lockscreen.locked) return;
-	wlr_seat_pointer_notify_button(srv->seat, msec, btn,
-			pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
-	wlr_seat_pointer_notify_frame(srv->seat);
+	d->l1_down = false;
+	d->r1_down = false;
 }
 
 static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
@@ -180,6 +207,10 @@ static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
 			if (code == BTN_START) {
 				d->home_chord_used = true;
 				gp->desktop_mode = !gp->desktop_mode;
+				if (!gp->desktop_mode) {
+					gp_release_pointer_buttons(gp, msec);
+				}
+				il_system_show_osd(srv, 5);
 				wlr_log(WLR_INFO, "Gamepad mode: %s",
 						gp->desktop_mode ? "Desktop" : "Game Passthrough");
 				return;
@@ -208,16 +239,34 @@ static void gp_handle_event(struct il_gamepad *gp, struct il_gamepad_dev *d,
 			}
 		}
 
-		if (!gp->desktop_mode || srv->lockscreen.locked) return;
-
-		if (code == BTN_TL && ev->value != 2) {
-			gp_emit_button(gp, BTN_LEFT, ev->value == 1, msec);
-		} else if (code == BTN_TR && ev->value != 2) {
-			gp_emit_button(gp, BTN_RIGHT, ev->value == 1, msec);
-		} else if (code == BTN_TL2) {
+		if (code == BTN_TL2) {
 			d->l2 = (ev->value > 0) ? 1.0 : 0.0;
-		} else if (code == BTN_TR2) {
+			return;
+		}
+		if (code == BTN_TR2) {
 			d->r2 = (ev->value > 0) ? 1.0 : 0.0;
+			return;
+		}
+
+		bool active = gp_desktop_active(gp);
+		if (code == BTN_TL && ev->value != 2) {
+			bool down = (ev->value == 1);
+			if (down && active) {
+				d->l1_down = true;
+				gp_emit_button(gp, BTN_LEFT, true, msec);
+			} else if (!down && d->l1_down) {
+				d->l1_down = false;
+				gp_emit_button(gp, BTN_LEFT, false, msec);
+			}
+		} else if (code == BTN_TR && ev->value != 2) {
+			bool down = (ev->value == 1);
+			if (down && active) {
+				d->r1_down = true;
+				gp_emit_button(gp, BTN_RIGHT, true, msec);
+			} else if (!down && d->r1_down) {
+				d->r1_down = false;
+				gp_emit_button(gp, BTN_RIGHT, false, msec);
+			}
 		}
 		return;
 	}
@@ -305,7 +354,8 @@ static int on_gp_tick(void *data)
 {
 	struct il_gamepad *gp = data;
 	struct il_server *srv = gp->server;
-	if (!gp->desktop_mode || srv->lockscreen.locked) {
+	if (!gp_desktop_active(gp)) {
+		gp_release_pointer_buttons(gp, (uint32_t)il_now_ms());
 		wl_event_source_timer_update(gp->tick_timer, GP_TICK_MS);
 		return 0;
 	}

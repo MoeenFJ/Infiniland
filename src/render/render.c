@@ -867,6 +867,14 @@ static void render_osd_hud(struct wlr_render_pass *pass,
 		il_font_draw_bold(pass, output->wlr_output, lbl,
 				px + (pw - tw) * 0.5, py + 10.0, 1.55, pw - 16.0,
 				locked ? il_wlr_col(th->accent) : il_wlr_col(th->fg));
+	} else if (sys->osd_kind == 5) {
+		const struct il_theme *th = &output->server->config.theme;
+		bool desktop = output->server->gamepad.desktop_mode;
+		const char *lbl = desktop ? "GAMEPAD DESKTOP" : "GAME PASSTHROUGH";
+		double tw = il_font_measure_width(lbl, 1.50);
+		il_font_draw_bold(pass, output->wlr_output, lbl,
+				px + (pw - tw) * 0.5, py + 10.0, 1.50, pw - 16.0,
+				desktop ? il_wlr_col(th->fg) : il_wlr_col(th->accent));
 	}
 }
 

@@ -26,6 +26,8 @@ struct il_gamepad_dev {
 	bool home_chord_used;
 	int64_t home_last_tap_ms;
 	bool hid_generic_ps; /* DualShock 4 / DualSense bound to hid-generic */
+	bool l1_down;
+	bool r1_down;
 };
 
 struct il_gamepad {
