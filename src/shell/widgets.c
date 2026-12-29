@@ -7,6 +7,7 @@
 #include "infiniland/render.h"
 #include "infiniland/server.h"
 #include "infiniland/system.h"
+#include "infiniland/weather_widget.h"
 
 #include <cairo.h>
 #include <ctype.h>
@@ -1164,6 +1165,8 @@ void il_widgets_init(struct il_widgets *ws, struct il_server *server)
 	memset(ws, 0, sizeof(*ws));
 	ws->server = server;
 	ws->drag_idx = -1;
+	ws->resize_idx = -1;
+	ws->active_drag_idx = -1;
 	ws->media.wake_pipe_r = -1;
 	ws->media.wake_pipe_w = -1;
 
@@ -1173,6 +1176,19 @@ void il_widgets_init(struct il_widgets *ws, struct il_server *server)
 		s->desc = &g_builtins[i];
 		s->is_builtin = true;
 		s->enabled = g_builtins[i].default_enabled;
+	}
+	if (ws->count < IL_WIDGET_MAX) {
+		const struct il_widget_desc *wdesc = il_weather_widget_desc();
+		if (wdesc) {
+			struct il_widget_slot *s = &ws->slots[ws->count++];
+			memset(s, 0, sizeof(*s));
+			s->desc = wdesc;
+			s->is_builtin = true;
+			s->enabled = wdesc->default_enabled;
+			if (wdesc->init) {
+				s->user_data = wdesc->init(ws->server);
+			}
+		}
 	}
 
 	if (server->config.config_dir[0]) {
@@ -1343,6 +1359,8 @@ void il_widgets_set_edit_mode(struct il_server *server, bool active)
 	ws->edit_mode = active;
 	ws->picker_open = false;
 	ws->drag_idx = -1;
+	ws->resize_idx = -1;
+	ws->active_drag_idx = -1;
 	ws->drag_moved = false;
 	if (!server->config.polish_animations) {
 		ws->edit_anim = active ? 1.0 : 0.0;
@@ -1356,15 +1374,16 @@ void il_widgets_set_edit_mode(struct il_server *server, bool active)
 bool il_widgets_tick(struct il_server *server, double dt)
 {
 	struct il_widgets *ws = &server->widgets;
+	bool weather_active = il_weather_widget_tick(server, dt);
 	double target = ws->edit_mode ? 1.0 : 0.0;
 	if (!server->config.polish_animations) {
 		ws->edit_anim = target;
-		return false;
+		return weather_active;
 	}
 	double diff = target - ws->edit_anim;
 	if (fabs(diff) < 0.004) {
 		ws->edit_anim = target;
-		return false;
+		return weather_active;
 	}
 	double step = fmin(1.0, dt * 10.0);
 	ws->edit_anim += diff * step;
@@ -1480,6 +1499,14 @@ bool il_widgets_handle_down(struct il_server *server, int vp_w, int vp_h,
 				il_outputs_damage_all(server);
 				return true;
 			}
+			/* Bottom-right corner resize grip for square resizable widgets */
+			if (s->desc && strcmp(s->desc->id, "weather") == 0 &&
+			    sx >= rx + rw - 28.0 && sx <= rx + rw + 12.0 &&
+			    sy >= ry + rh - 28.0 && sy <= ry + rh + 12.0) {
+				ws->resize_idx = i;
+				ws->drag_moved = false;
+				return true;
+			}
 			if (sx >= rx && sx <= rx + rw && sy >= ry && sy <= ry + rh) {
 				ws->drag_idx = i;
 				ws->drag_off_x = sx - rx;
@@ -1499,7 +1526,7 @@ bool il_widgets_handle_down(struct il_server *server, int vp_w, int vp_h,
 	}
 	for (int i = (int)ws->count - 1; i >= 0; i--) {
 		struct il_widget_slot *s = &ws->slots[i];
-		if (!s->enabled || !s->desc || !s->desc->on_tap) {
+		if (!s->enabled || !s->desc || (!s->desc->on_tap && !s->desc->on_drag)) {
 			continue;
 		}
 		double rx, ry, rw, rh;
@@ -1507,7 +1534,15 @@ bool il_widgets_handle_down(struct il_server *server, int vp_w, int vp_h,
 			continue;
 		}
 		if (sx >= rx && sx <= rx + rw && sy >= ry && sy <= ry + rh) {
-			return s->desc->on_tap(server, s->user_data, sx - rx, sy - ry, rw, rh);
+			if (s->desc->on_drag &&
+			    s->desc->on_drag(server, s->user_data, sx - rx, sy - ry, rw, rh, false)) {
+				ws->active_drag_idx = i;
+				return true;
+			}
+			if (s->desc->on_tap) {
+				return s->desc->on_tap(server, s->user_data, sx - rx, sy - ry, rw, rh);
+			}
+			return false;
 		}
 	}
 	return false;
@@ -1517,7 +1552,37 @@ bool il_widgets_handle_motion(struct il_server *server, int vp_w, int vp_h,
 		double sx, double sy)
 {
 	struct il_widgets *ws = &server->widgets;
-	if (!ws->edit_mode || ws->drag_idx < 0 || (size_t)ws->drag_idx >= ws->count) {
+	if (!ws->edit_mode) {
+		if (ws->active_drag_idx >= 0 && (size_t)ws->active_drag_idx < ws->count) {
+			struct il_widget_slot *s = &ws->slots[ws->active_drag_idx];
+			if (s->enabled && s->desc && s->desc->on_drag) {
+				double rx, ry, rw, rh;
+				if (il_widgets_resolve_rect(ws, (size_t)ws->active_drag_idx, vp_w, vp_h, &rx, &ry, &rw, &rh)) {
+					return s->desc->on_drag(server, s->user_data, sx - rx, sy - ry, rw, rh, false);
+				}
+			}
+		}
+		return false;
+	}
+	if (ws->resize_idx >= 0 && (size_t)ws->resize_idx < ws->count) {
+		struct il_widget_slot *s = &ws->slots[ws->resize_idx];
+		double grid = fmax(4.0, server->config.widget_grid_px);
+		double step = fmax(4.0, grid * 0.5);
+		double raw = fmax(sx - s->rx, sy - s->ry);
+		double side = round(raw / step) * step;
+		double max_side = fmin((double)IL_WEATHER_MAX_SIZE,
+				fmin((double)vp_w - s->rx, (double)vp_h - s->ry));
+		if (max_side < (double)IL_WEATHER_MIN_SIZE) max_side = (double)IL_WEATHER_MIN_SIZE;
+		if (side < (double)IL_WEATHER_MIN_SIZE) side = (double)IL_WEATHER_MIN_SIZE;
+		if (side > max_side) side = floor(max_side / step) * step;
+		s->rw = side;
+		s->rh = side;
+		il_weather_widget_set_size(server, side, false);
+		ws->drag_moved = true;
+		il_outputs_damage_all(server);
+		return true;
+	}
+	if (ws->drag_idx < 0 || (size_t)ws->drag_idx >= ws->count) {
 		return false;
 	}
 	struct il_widget_slot *s = &ws->slots[ws->drag_idx];
@@ -1542,10 +1607,29 @@ bool il_widgets_handle_motion(struct il_server *server, int vp_w, int vp_h,
 bool il_widgets_handle_up(struct il_server *server, int vp_w, int vp_h,
 		double sx, double sy)
 {
-	(void)vp_w; (void)vp_h; (void)sx; (void)sy;
 	struct il_widgets *ws = &server->widgets;
 	if (!ws->edit_mode) {
+		if (ws->active_drag_idx >= 0 && (size_t)ws->active_drag_idx < ws->count) {
+			int idx = ws->active_drag_idx;
+			ws->active_drag_idx = -1;
+			struct il_widget_slot *s = &ws->slots[idx];
+			if (s->enabled && s->desc && s->desc->on_drag) {
+				double rx, ry, rw, rh;
+				if (il_widgets_resolve_rect(ws, (size_t)idx, vp_w, vp_h, &rx, &ry, &rw, &rh)) {
+					s->desc->on_drag(server, s->user_data, sx - rx, sy - ry, rw, rh, true);
+				}
+			}
+			return true;
+		}
 		return false;
+	}
+	if (ws->resize_idx >= 0) {
+		if ((size_t)ws->resize_idx < ws->count) {
+			struct il_widget_slot *s = &ws->slots[ws->resize_idx];
+			il_weather_widget_set_size(server, s->rw, true);
+		}
+		ws->resize_idx = -1;
+		ws->drag_moved = false;
 	}
 	if (ws->drag_idx >= 0) {
 		if (ws->drag_moved) {
@@ -1619,7 +1703,7 @@ void il_widgets_render_edit_overlay(struct wlr_render_pass *pass, struct il_outp
 		if (!il_widgets_resolve_rect(ws, i, vp_w, vp_h, &rx, &ry, &rw, &rh)) {
 			continue;
 		}
-		bool dragging = ((int)i == ws->drag_idx);
+		bool dragging = ((int)i == ws->drag_idx || (int)i == ws->resize_idx);
 		double r = fmin(server->config.corner_radius, fmin(rw, rh) * 0.45);
 		il_render_add_rounded_outline(pass, wo, rx - 2.0, ry - 2.0, rw + 4.0, rh + 4.0,
 				r + 2.0, dragging ? 2.6 : 1.8,
@@ -1629,6 +1713,26 @@ void il_widgets_render_edit_overlay(struct wlr_render_pass *pass, struct il_outp
 				il_wlr_col_a(th->danger, ea));
 		il_font_draw_bold(pass, wo, "×", rx + rw - 5.0, ry - 6.0, 1.4, 16.0,
 				il_wlr_col_a(th->fg, ea));
+		/* Bottom-right corner resize badge (square-locked) for Pixel Weather */
+		if (strcmp(s->desc->id, "weather") == 0) {
+			il_render_add_rounded_rect(pass, wo, rx + rw - 12.0, ry + rh - 12.0, 22.0, 22.0, 11.0,
+					il_wlr_col_a(th->accent, ea));
+			il_font_draw_bold(pass, wo, "↘", rx + rw - 6.5, ry + rh - 9.0, 1.3, 18.0,
+					il_wlr_col_a(th->accent_fg, ea));
+			if ((int)i == ws->resize_idx) {
+				char sz_txt[32];
+				snprintf(sz_txt, sizeof(sz_txt), "%.0f×%.0f", rw, rh);
+				double sw = il_font_measure_width_bold(sz_txt, 1.3) + 18.0;
+				double sxp = rx + (rw - sw) * 0.5;
+				double syp = ry + (rh - 26.0) * 0.5;
+				il_render_add_rounded_rect(pass, wo, sxp, syp, sw, 26.0, 8.0,
+						il_wlr_col_a(th->surface, 0.92f * ea));
+				il_render_add_rounded_outline(pass, wo, sxp, syp, sw, 26.0, 8.0, 1.0,
+						il_wlr_col_a(th->accent_border, ea));
+				il_font_draw_bold(pass, wo, sz_txt, sxp + 9.0, syp + 6.0, 1.3, sw - 12.0,
+						il_wlr_col_a(th->fg, ea));
+			}
+		}
 	}
 
 	/* Floating Edit Mode banner: [+ ADD] | title | [DONE] */

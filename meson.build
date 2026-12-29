@@ -81,6 +81,7 @@ sources = files(
   'src/shell/mixer_panel.c',
   'src/shell/power_panel.c',
   'src/shell/lockscreen.c',
+  'src/shell/weather_widget.c',
   'src/shell/widgets.c',
   'src/output/output.c',
   'src/render/background.c',

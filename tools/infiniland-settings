@@ -5,6 +5,7 @@ Writes ~/.config/infiniland/config.conf atomically (tmp + os.replace) so the
 running Infiniland compositor reloads changes immediately via inotify.
 """
 
+import configparser
 import os
 import random
 import sys
@@ -1076,6 +1077,7 @@ class SettingsWindow(Adw.PreferencesWindow):
             "toolbar": "Utility Toolbar",
             "dock": "Pinned Apps Dock",
             "media": "Media Controls",
+            "weather": "Pixel Weather",
         }
 
         cfg_dir, _ = config_paths()
@@ -1126,6 +1128,124 @@ class SettingsWindow(Adw.PreferencesWindow):
 
             row.connect("notify::active", on_tog)
             list_grp.add(row)
+
+        # Pixel Weather widget settings (~/.config/infiniland/weather.conf)
+        wx_grp = Adw.PreferencesGroup(
+            title="Pixel Weather",
+            description="Procedural pixel-art weather scene powered by Open-Meteo. Tap the scene to cycle landscapes, tap temperature to switch °C/°F, or drag the hour bars.",
+        )
+        page.add(wx_grp)
+
+        wx_path = os.path.join(cfg_dir, "weather.conf")
+        wx_cfg = configparser.ConfigParser()
+        if os.path.exists(wx_path):
+            try:
+                wx_cfg.read(wx_path, encoding="utf-8")
+            except (configparser.Error, OSError):
+                pass
+        if not wx_cfg.has_section("place"):
+            wx_cfg.add_section("place")
+        if not wx_cfg.has_section("widget"):
+            wx_cfg.add_section("widget")
+
+        def save_wx():
+            os.makedirs(cfg_dir, exist_ok=True)
+            tmp = wx_path + ".tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as fp:
+                    wx_cfg.write(fp)
+                os.replace(tmp, wx_path)
+            except OSError as exc:
+                self.add_toast(Adw.Toast(title=f"Weather save failed: {exc}"))
+
+        city_row = Adw.EntryRow(title="City")
+        city_row.set_text(wx_cfg.get("place", "city", fallback=""))
+        city_row.set_show_apply_button(True)
+
+        def on_city_apply(r):
+            wx_cfg.set("place", "city", r.get_text().strip())
+            save_wx()
+            self.add_toast(Adw.Toast(title="Weather city updated"))
+
+        city_row.connect("apply", on_city_apply)
+        wx_grp.add(city_row)
+
+        wx_scenes = [
+            ("coast", "Coast"),
+            ("castle", "Castle"),
+            ("rivendale", "Rivendale"),
+            ("fuji", "Mount Fuji"),
+            ("paris", "Paris"),
+            ("san-francisco", "San Francisco"),
+            ("da-nang", "Da Nang"),
+        ]
+        scene_ids = [s[0] for s in wx_scenes]
+        scene_row = Adw.ComboRow(
+            title="Scene",
+            model=Gtk.StringList.new([s[1] for s in wx_scenes]),
+        )
+        cur_scene = wx_cfg.get("widget", "scene", fallback="coast").strip().lower()
+        scene_row.set_selected(scene_ids.index(cur_scene) if cur_scene in scene_ids else 0)
+
+        def on_scene(r, _pspec):
+            idx = r.get_selected()
+            if 0 <= idx < len(scene_ids):
+                wx_cfg.set("widget", "scene", scene_ids[idx])
+                save_wx()
+
+        scene_row.connect("notify::selected", on_scene)
+        wx_grp.add(scene_row)
+
+        units_row = Adw.ComboRow(
+            title="Temperature Units",
+            model=Gtk.StringList.new(["Celsius (°C)", "Fahrenheit (°F)"]),
+        )
+        units_row.set_selected(
+            1 if wx_cfg.get("widget", "units", fallback="C").strip().upper() == "F" else 0
+        )
+
+        def on_units(r, _pspec):
+            wx_cfg.set("widget", "units", "F" if r.get_selected() == 1 else "C")
+            save_wx()
+
+        units_row.connect("notify::selected", on_units)
+        wx_grp.add(units_row)
+
+        clk_row = Adw.ComboRow(
+            title="Clock Format",
+            model=Gtk.StringList.new(["24-hour", "12-hour"]),
+        )
+        clk_row.set_selected(
+            1 if wx_cfg.get("widget", "clock", fallback="24").strip() == "12" else 0
+        )
+
+        def on_clk(r, _pspec):
+            wx_cfg.set("widget", "clock", "12" if r.get_selected() == 1 else "24")
+            save_wx()
+
+        clk_row.connect("notify::selected", on_clk)
+        wx_grp.add(clk_row)
+
+        wx_size_row = Adw.SpinRow.new_with_range(120, 560, 8)
+        wx_size_row.set_title("Size (px)")
+        wx_size_row.set_subtitle("Square card size (default 212 × 212, matches Media widget)")
+        try:
+            if wx_cfg.has_option("widget", "size_px"):
+                wx_size_val = int(wx_cfg.get("widget", "size_px"))
+            elif wx_cfg.has_option("widget", "size"):
+                wx_size_val = round(212 * int(wx_cfg.get("widget", "size")) / 100)
+            else:
+                wx_size_val = 212
+        except ValueError:
+            wx_size_val = 212
+        wx_size_row.set_value(max(120, min(560, wx_size_val)))
+
+        def on_wx_size(r, _pspec):
+            wx_cfg.set("widget", "size_px", str(int(r.get_value())))
+            save_wx()
+
+        wx_size_row.connect("notify::value", on_wx_size)
+        wx_grp.add(wx_size_row)
 
     def _build_security_page(self):
         page = Adw.PreferencesPage(

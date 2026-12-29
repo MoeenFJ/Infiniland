@@ -18,7 +18,7 @@ A lightweight, touch-first Wayland compositor (`v0.2.0`) built in C11 on **`wlro
   - **Focus Mode** (`zoom >= 60%` or snapped/focused onto a window): Compositor chrome hides to maximize screen space, the bottom Android-style gesture pill is active, and 1–2 finger touch input goes directly to the focused app.
   - **Unfocused Mode** (`zoom < 60%` without focus snap): Window bodies become draggable, corner-fitted rounded resize grips appear, and HUD widgets, pinned dock, Spatial Islands bar, and the live minimap appear.
   - **All-Windows Overview (`src/shell/overview.c`):** Two-stage upward swipe on the Focus pill (or bottom edge when Unfocused) opens a spatially preserved Exposé-style view of every open window.
-- **Modular Widget System & External C Plugins (`src/shell/widgets.c`, `IL_WIDGET_API_VERSION 2`):** All HUD components (`clock`, `cpu`, `ram`, `battery`, `caffeine`, `controls`, `wifi`, `bluetooth`, `islands`, `minimap`, `toolbar`, `dock`, `media`) can be enabled, disabled, and repositioned on a fine grid (with half-step snapping) via empty-canvas long-press Edit Mode or Settings, plus external `.so` plugins dropped into `~/.config/infiniland/widgets/`.
+- **Modular Widget System & External C Plugins (`src/shell/widgets.c`, `IL_WIDGET_API_VERSION 2`):** All HUD components (`clock`, `cpu`, `ram`, `battery`, `caffeine`, `controls`, `wifi`, `bluetooth`, `islands`, `minimap`, `toolbar`, `dock`, `media`, `weather`) can be enabled, disabled, and repositioned on a fine grid (with half-step snapping) via empty-canvas long-press Edit Mode or Settings, plus external `.so` plugins dropped into `~/.config/infiniland/widgets/`.
 - **Touch + Stylus Ergonomics:** Built directly for bare tablet touchscreens and active styluses (`wlr_tablet_v2`) with palm rejection, rather than adapting a desktop mouse-only WM.
 
 ---
@@ -51,6 +51,8 @@ A lightweight, touch-first Wayland compositor (`v0.2.0`) built in C11 on **`wlro
   - Standalone GTK4/libadwaita companion app editing `~/.config/infiniland/config.conf` atomically with live `inotify` reload (Appearance, Background, Canvas & Gestures, Keyboard, Launcher, Widgets, Security & Power, and **Experimental Tweaks** including force-fullscreen state for hiding internal app titlebars like Firefox).
 - **MPRIS2 Media Control Widget (`src/shell/widgets.c`):**
   - Square rounded album-art card with Play/Pause/Prev/Next controls backed by a dedicated non-blocking worker thread (`500 ms` `sd-bus` timeout, `PropertiesChanged` filtering, in-process Cairo PNG decoding, off-thread `GdkPixbufLoader` fallback for JPEG/WebP).
+- **Pixel Weather Widget (`src/shell/weather_widget.c`):**
+  - Square resizable (`212×212` default, `120–560 px` in Edit Mode) procedural pixel-art weather card with 7 animated scenes (`coast`, `castle`, `rivendale`, `fuji`, `paris`, `san-francisco`, `da-nang`), 11 weather lighting states, interactive hour-bar scrubbing, tap-to-cycle scenes and `°C`/`°F`, and a non-blocking `curl` + pure-C JSON Open-Meteo worker thread. Configured via `~/.config/infiniland/weather.conf` (live `inotify` reload) or Settings.
 - **Lockscreen & Idle Power Management (`src/shell/lockscreen.c`, `src/core/system.c`):**
   - Built-in touch-first lockscreen with **Directional Swipe Sequence** (`↑↓←→`), **2×2 Knock Code** (salted stretched SHA-256 stored in `0600` `lock.secrets`), and async **Linux PAM** password authentication (physical keyboard + built-in OSK), plus screen timeout (with dim preview), lock grace period, auto-suspend, `PrepareForSleep` auto-lock, and Caffeine mode (`Off`/`On`/`30m`/`1h`/`2h`).
 - **Status, Quick Controls & Hardware Keys (`src/core/system.c`):**
@@ -127,6 +129,11 @@ cd packaging/arch && makepkg -si
 ```
 
 ---
+
+## Credits
+
+- **Pixel Weather Widget (`src/shell/weather_widget.c`):** Ported and rewritten in C11 for Infiniland from [ravenZ3/pixel-weather](https://github.com/ravenZ3/pixel-weather) (MIT License, Copyright © 2026 Ramjan Khandelwal).
+- **Weather data:** Provided by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).
 
 ## License
 

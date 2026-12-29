@@ -7,6 +7,7 @@
 #include "infiniland/server.h"
 #include "infiniland/util.h"
 #include "infiniland/view.h"
+#include "infiniland/weather_widget.h"
 #include "infiniland/widgets.h"
 
 #include <ctype.h>
@@ -667,6 +668,7 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 	char buf[4096];
 	bool changed = false;
 	bool widgets_changed = false;
+	bool weather_changed = false;
 	bool lock_cmd = false;
 
 	for (;;) {
@@ -681,6 +683,8 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 				changed = true;
 			} else if (ev->len > 0 && strcmp(ev->name, "widgets.conf") == 0) {
 				widgets_changed = true;
+			} else if (ev->len > 0 && strcmp(ev->name, "weather.conf") == 0) {
+				weather_changed = true;
 			} else if (ev->len > 0 && strcmp(ev->name, "lock.cmd") == 0) {
 				lock_cmd = true;
 			}
@@ -696,6 +700,9 @@ static int on_inotify(int fd, uint32_t mask, void *data)
 		il_widgets_load_config(&cfg->server->widgets);
 		il_sensors_update_claims(&cfg->server->sensors);
 		il_outputs_damage_all(cfg->server);
+	}
+	if (weather_changed && cfg->server) {
+		il_weather_widget_reload_config(cfg->server);
 	}
 	if (lock_cmd && cfg->server) {
 		char cpath[580];

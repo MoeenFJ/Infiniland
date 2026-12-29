@@ -144,6 +144,8 @@ struct il_widgets {
 	bool picker_open;
 	double edit_anim; /* 0..1 smooth fade-in */
 	int drag_idx;
+	int resize_idx;      /* edit-mode corner resize widget index (e.g. weather) */
+	int active_drag_idx; /* non-edit-mode interactive widget drag (e.g. weather hour scrub) */
 	double drag_off_x;
 	double drag_off_y;
 	bool drag_moved;

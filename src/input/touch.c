@@ -509,7 +509,8 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		return;
 	}
 	if (il_widgets_handle_down(server, vp_w, vp_h, sx, sy)) {
-		input->touch_mode = IL_TOUCH_IDLE;
+		input->touch_mode = (server->widgets.active_drag_idx >= 0)
+			? IL_TOUCH_WIDGET_EDIT : IL_TOUCH_IDLE;
 		input->tap_candidate = false;
 		return;
 	}

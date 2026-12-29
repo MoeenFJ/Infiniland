@@ -698,7 +698,8 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		return;
 	}
 	if (il_widgets_handle_down(server, vp_w, vp_h, sx, sy)) {
-		tool->mode = IL_STYLUS_UI_SWALLOW;
+		tool->mode = (server->widgets.active_drag_idx >= 0)
+			? IL_STYLUS_WIDGET_EDIT : IL_STYLUS_UI_SWALLOW;
 		return;
 	}
 	if (il_render_caffeine_hit_test(server, vp_w, sx, sy)) {

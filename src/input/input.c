@@ -684,7 +684,7 @@ static void process_cursor_motion(struct il_server *server, uint32_t time_msec)
 		return;
 	}
 
-	if (server->widgets.edit_mode) {
+	if (server->widgets.edit_mode || server->widgets.active_drag_idx >= 0) {
 		il_widgets_handle_motion(server, vp_w, vp_h, sx, sy);
 		return;
 	}
@@ -787,7 +787,7 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		    il_mixer_panel_handle_up(server, vp_w, vp_h, sx, sy)) {
 			return;
 		}
-		if (server->widgets.edit_mode) {
+		if (server->widgets.edit_mode || server->widgets.active_drag_idx >= 0) {
 			il_widgets_handle_up(server, vp_w, vp_h, sx, sy);
 			return;
 		}
