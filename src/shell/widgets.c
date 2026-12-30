@@ -1,9 +1,12 @@
 #include "infiniland/widgets.h"
+#include "infiniland/aquarium_widget.h"
 #include "infiniland/bluetooth_panel.h"
 #include "infiniland/font.h"
 #include "infiniland/launcher.h"
 #include "infiniland/network_panel.h"
+#include "infiniland/notif_widget.h"
 #include "infiniland/output.h"
+#include "infiniland/progress_widget.h"
 #include "infiniland/render.h"
 #include "infiniland/server.h"
 #include "infiniland/system.h"
@@ -1177,17 +1180,22 @@ void il_widgets_init(struct il_widgets *ws, struct il_server *server)
 		s->is_builtin = true;
 		s->enabled = g_builtins[i].default_enabled;
 	}
-	if (ws->count < IL_WIDGET_MAX) {
-		const struct il_widget_desc *wdesc = il_weather_widget_desc();
-		if (wdesc) {
-			struct il_widget_slot *s = &ws->slots[ws->count++];
-			memset(s, 0, sizeof(*s));
-			s->desc = wdesc;
-			s->is_builtin = true;
-			s->enabled = wdesc->default_enabled;
-			if (wdesc->init) {
-				s->user_data = wdesc->init(ws->server);
-			}
+	const struct il_widget_desc *const desc_builtins[] = {
+		il_weather_widget_desc(),
+		il_progress_widget_desc(),
+		il_aquarium_widget_desc(),
+		il_notif_widget_desc(),
+	};
+	for (size_t i = 0; i < sizeof(desc_builtins) / sizeof(desc_builtins[0]) && ws->count < IL_WIDGET_MAX; i++) {
+		const struct il_widget_desc *wdesc = desc_builtins[i];
+		if (!wdesc) continue;
+		struct il_widget_slot *s = &ws->slots[ws->count++];
+		memset(s, 0, sizeof(*s));
+		s->desc = wdesc;
+		s->is_builtin = true;
+		s->enabled = wdesc->default_enabled;
+		if (wdesc->init) {
+			s->user_data = wdesc->init(ws->server);
 		}
 	}
 
@@ -1395,6 +1403,57 @@ void il_widgets_toggle_edit_mode(struct il_server *server)
 	il_widgets_set_edit_mode(server, !server->widgets.edit_mode);
 }
 
+static bool widget_is_resizable(const char *id)
+{
+	return id && (strcmp(id, "weather") == 0 || strcmp(id, "aquarium") == 0);
+}
+
+static void widget_apply_resize(struct il_server *server, struct il_widget_slot *s,
+		int vp_w, int vp_h, double sx, double sy)
+{
+	if (!s || !s->desc) return;
+	double grid = fmax(4.0, server->config.widget_grid_px);
+	double step = fmax(4.0, grid * 0.5);
+	if (strcmp(s->desc->id, "weather") == 0) {
+		double raw = fmax(sx - s->rx, sy - s->ry);
+		double side = round(raw / step) * step;
+		double max_side = fmin((double)IL_WEATHER_MAX_SIZE,
+				fmin((double)vp_w - s->rx, (double)vp_h - s->ry));
+		if (max_side < (double)IL_WEATHER_MIN_SIZE) max_side = (double)IL_WEATHER_MIN_SIZE;
+		if (side < (double)IL_WEATHER_MIN_SIZE) side = (double)IL_WEATHER_MIN_SIZE;
+		if (side > max_side) side = floor(max_side / step) * step;
+		s->rw = side;
+		s->rh = side;
+		il_weather_widget_set_size(server, side, false);
+	} else if (strcmp(s->desc->id, "aquarium") == 0) {
+		double aspect = (double)IL_AQUARIUM_GRID_H / (double)IL_AQUARIUM_GRID_W;
+		double raw_w = sx - s->rx;
+		double raw_h_as_w = (sy - s->ry) / aspect;
+		double raw = (fabs(raw_w - s->rw) >= fabs(raw_h_as_w - s->rw)) ? raw_w : raw_h_as_w;
+		double w = round(raw / step) * step;
+		double max_w = (double)IL_AQUARIUM_MAX_W;
+		if ((double)vp_w - s->rx < max_w) max_w = (double)vp_w - s->rx;
+		double max_h_as_w = ((double)vp_h - s->ry) / aspect;
+		if (max_h_as_w < max_w) max_w = max_h_as_w;
+		if (max_w < (double)IL_AQUARIUM_MIN_W) max_w = (double)IL_AQUARIUM_MIN_W;
+		if (w < (double)IL_AQUARIUM_MIN_W) w = (double)IL_AQUARIUM_MIN_W;
+		if (w > max_w) w = floor(max_w / step) * step;
+		s->rw = w;
+		s->rh = round(w * aspect);
+		il_aquarium_widget_set_size(server, w, false);
+	}
+}
+
+static void widget_commit_resize(struct il_server *server, struct il_widget_slot *s)
+{
+	if (!s || !s->desc) return;
+	if (strcmp(s->desc->id, "weather") == 0) {
+		il_weather_widget_set_size(server, s->rw, true);
+	} else if (strcmp(s->desc->id, "aquarium") == 0) {
+		il_aquarium_widget_set_size(server, s->rw, true);
+	}
+}
+
 static void edit_banner_rect(int vp_w, double *bx, double *by, double *bw, double *bh)
 {
 	*bw = fmin(460.0, (double)vp_w - 32.0);
@@ -1499,8 +1558,8 @@ bool il_widgets_handle_down(struct il_server *server, int vp_w, int vp_h,
 				il_outputs_damage_all(server);
 				return true;
 			}
-			/* Bottom-right corner resize grip for square resizable widgets */
-			if (s->desc && strcmp(s->desc->id, "weather") == 0 &&
+			/* Bottom-right corner resize grip for resizable widgets (weather, aquarium) */
+			if (s->desc && widget_is_resizable(s->desc->id) &&
 			    sx >= rx + rw - 28.0 && sx <= rx + rw + 12.0 &&
 			    sy >= ry + rh - 28.0 && sy <= ry + rh + 12.0) {
 				ws->resize_idx = i;
@@ -1566,18 +1625,7 @@ bool il_widgets_handle_motion(struct il_server *server, int vp_w, int vp_h,
 	}
 	if (ws->resize_idx >= 0 && (size_t)ws->resize_idx < ws->count) {
 		struct il_widget_slot *s = &ws->slots[ws->resize_idx];
-		double grid = fmax(4.0, server->config.widget_grid_px);
-		double step = fmax(4.0, grid * 0.5);
-		double raw = fmax(sx - s->rx, sy - s->ry);
-		double side = round(raw / step) * step;
-		double max_side = fmin((double)IL_WEATHER_MAX_SIZE,
-				fmin((double)vp_w - s->rx, (double)vp_h - s->ry));
-		if (max_side < (double)IL_WEATHER_MIN_SIZE) max_side = (double)IL_WEATHER_MIN_SIZE;
-		if (side < (double)IL_WEATHER_MIN_SIZE) side = (double)IL_WEATHER_MIN_SIZE;
-		if (side > max_side) side = floor(max_side / step) * step;
-		s->rw = side;
-		s->rh = side;
-		il_weather_widget_set_size(server, side, false);
+		widget_apply_resize(server, s, vp_w, vp_h, sx, sy);
 		ws->drag_moved = true;
 		il_outputs_damage_all(server);
 		return true;
@@ -1625,8 +1673,7 @@ bool il_widgets_handle_up(struct il_server *server, int vp_w, int vp_h,
 	}
 	if (ws->resize_idx >= 0) {
 		if ((size_t)ws->resize_idx < ws->count) {
-			struct il_widget_slot *s = &ws->slots[ws->resize_idx];
-			il_weather_widget_set_size(server, s->rw, true);
+			widget_commit_resize(server, &ws->slots[ws->resize_idx]);
 		}
 		ws->resize_idx = -1;
 		ws->drag_moved = false;
@@ -1713,8 +1760,8 @@ void il_widgets_render_edit_overlay(struct wlr_render_pass *pass, struct il_outp
 				il_wlr_col_a(th->danger, ea));
 		il_font_draw_bold(pass, wo, "×", rx + rw - 5.0, ry - 6.0, 1.4, 16.0,
 				il_wlr_col_a(th->fg, ea));
-		/* Bottom-right corner resize badge (square-locked) for Pixel Weather */
-		if (strcmp(s->desc->id, "weather") == 0) {
+		/* Bottom-right corner resize badge (aspect-locked) for resizable widgets */
+		if (widget_is_resizable(s->desc->id)) {
 			il_render_add_rounded_rect(pass, wo, rx + rw - 12.0, ry + rh - 12.0, 22.0, 22.0, 11.0,
 					il_wlr_col_a(th->accent, ea));
 			il_font_draw_bold(pass, wo, "↘", rx + rw - 6.5, ry + rh - 9.0, 1.3, 18.0,

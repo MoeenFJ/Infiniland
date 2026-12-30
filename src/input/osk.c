@@ -14,9 +14,11 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <string.h>
+#include <wayland-server-core.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/util/box.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -81,7 +83,7 @@ static const struct osk_key ROW_NUM_EN[OSK_MAX_COLS] = {
 	{"0", ")", KEY_0, false, KEY_0, true, 1.0f, OSK_KEY_CHAR},
 	{"-", "_", KEY_MINUS, false, KEY_MINUS, true, 1.0f, OSK_KEY_CHAR},
 	{"=", "+", KEY_EQUAL, false, KEY_EQUAL, true, 1.0f, OSK_KEY_CHAR},
-	{"Bksp", "Bksp", KEY_BACKSPACE, false, KEY_BACKSPACE, false, 1.85f, OSK_KEY_CHAR},
+	{"⌫", "⌫", KEY_BACKSPACE, false, KEY_BACKSPACE, false, 1.85f, OSK_KEY_CHAR},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
@@ -99,12 +101,12 @@ static const struct osk_key ROW_NUM_FA[OSK_MAX_COLS] = {
 	{"۰", "(", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"-", "_", KEY_MINUS, false, KEY_MINUS, true, 1.0f, OSK_KEY_CHAR},
 	{"=", "+", KEY_EQUAL, false, KEY_EQUAL, true, 1.0f, OSK_KEY_CHAR},
-	{"Bksp", "Bksp", KEY_BACKSPACE, false, KEY_BACKSPACE, false, 1.85f, OSK_KEY_CHAR},
+	{"⌫", "⌫", KEY_BACKSPACE, false, KEY_BACKSPACE, false, 1.85f, OSK_KEY_CHAR},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 static const struct osk_key ROW_QWERTY_1[OSK_MAX_COLS] = {
-	{"Tab", "Tab", KEY_TAB, false, KEY_TAB, true, 1.45f, OSK_KEY_CHAR},
+	{"⇥", "⇥", KEY_TAB, false, KEY_TAB, true, 1.45f, OSK_KEY_CHAR},
 	{"q", "Q", KEY_Q, false, KEY_Q, true, 1.0f, OSK_KEY_CHAR},
 	{"w", "W", KEY_W, false, KEY_W, true, 1.0f, OSK_KEY_CHAR},
 	{"e", "E", KEY_E, false, KEY_E, true, 1.0f, OSK_KEY_CHAR},
@@ -122,7 +124,7 @@ static const struct osk_key ROW_QWERTY_1[OSK_MAX_COLS] = {
 };
 
 static const struct osk_key ROW_QWERTY_2[OSK_MAX_COLS] = {
-	{"Caps", "Caps", 0, false, 0, false, 1.75f, OSK_KEY_CAPS},
+	{"⇪", "⇪", 0, false, 0, false, 1.75f, OSK_KEY_CAPS},
 	{"a", "A", KEY_A, false, KEY_A, true, 1.0f, OSK_KEY_CHAR},
 	{"s", "S", KEY_S, false, KEY_S, true, 1.0f, OSK_KEY_CHAR},
 	{"d", "D", KEY_D, false, KEY_D, true, 1.0f, OSK_KEY_CHAR},
@@ -134,12 +136,12 @@ static const struct osk_key ROW_QWERTY_2[OSK_MAX_COLS] = {
 	{"l", "L", KEY_L, false, KEY_L, true, 1.0f, OSK_KEY_CHAR},
 	{";", ":", KEY_SEMICOLON, false, KEY_SEMICOLON, true, 1.0f, OSK_KEY_CHAR},
 	{"'", "\"", KEY_APOSTROPHE, false, KEY_APOSTROPHE, true, 1.0f, OSK_KEY_CHAR},
-	{"Enter", "Enter", KEY_ENTER, false, KEY_ENTER, false, 2.05f, OSK_KEY_CHAR},
+	{"↵", "↵", KEY_ENTER, false, KEY_ENTER, false, 2.05f, OSK_KEY_CHAR},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 static const struct osk_key ROW_QWERTY_3_ARROWS[OSK_MAX_COLS] = {
-	{"Shift", "Shift", 0, false, 0, false, 2.1f, OSK_KEY_SHIFT},
+	{"⇧", "⇧", 0, false, 0, false, 1.75f, OSK_KEY_SHIFT},
 	{"z", "Z", KEY_Z, false, KEY_Z, true, 1.0f, OSK_KEY_CHAR},
 	{"x", "X", KEY_X, false, KEY_X, true, 1.0f, OSK_KEY_CHAR},
 	{"c", "C", KEY_C, false, KEY_C, true, 1.0f, OSK_KEY_CHAR},
@@ -150,13 +152,13 @@ static const struct osk_key ROW_QWERTY_3_ARROWS[OSK_MAX_COLS] = {
 	{",", "<", KEY_COMMA, false, KEY_COMMA, true, 1.0f, OSK_KEY_CHAR},
 	{".", ">", KEY_DOT, false, KEY_DOT, true, 1.0f, OSK_KEY_CHAR},
 	{"/", "?", KEY_SLASH, false, KEY_SLASH, true, 1.0f, OSK_KEY_CHAR},
-	{"↑", "↑", KEY_UP, false, KEY_UP, false, 1.1f, OSK_KEY_CHAR},
-	{"Shift", "Shift", 0, false, 0, false, 1.6f, OSK_KEY_SHIFT},
+	{"↑", "↑", KEY_UP, false, KEY_UP, false, 1.0f, OSK_KEY_CHAR},
+	{"⇧", "⇧", 0, false, 0, false, 1.0f, OSK_KEY_SHIFT},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 static const struct osk_key ROW_QWERTY_3_NOARROWS[OSK_MAX_COLS] = {
-	{"Shift", "Shift", 0, false, 0, false, 2.2f, OSK_KEY_SHIFT},
+	{"⇧", "⇧", 0, false, 0, false, 2.2f, OSK_KEY_SHIFT},
 	{"z", "Z", KEY_Z, false, KEY_Z, true, 1.0f, OSK_KEY_CHAR},
 	{"x", "X", KEY_X, false, KEY_X, true, 1.0f, OSK_KEY_CHAR},
 	{"c", "C", KEY_C, false, KEY_C, true, 1.0f, OSK_KEY_CHAR},
@@ -167,13 +169,13 @@ static const struct osk_key ROW_QWERTY_3_NOARROWS[OSK_MAX_COLS] = {
 	{",", "<", KEY_COMMA, false, KEY_COMMA, true, 1.0f, OSK_KEY_CHAR},
 	{".", ">", KEY_DOT, false, KEY_DOT, true, 1.0f, OSK_KEY_CHAR},
 	{"/", "?", KEY_SLASH, false, KEY_SLASH, true, 1.0f, OSK_KEY_CHAR},
-	{"Shift", "Shift", 0, false, 0, false, 2.6f, OSK_KEY_SHIFT},
+	{"⇧", "⇧", 0, false, 0, false, 2.6f, OSK_KEY_SHIFT},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 /* Persian (ISIRI 9147 inspired standard layout) */
 static const struct osk_key ROW_FA_1[OSK_MAX_COLS] = {
-	{"Tab", "Tab", KEY_TAB, false, KEY_TAB, true, 1.45f, OSK_KEY_CHAR},
+	{"⇥", "⇥", KEY_TAB, false, KEY_TAB, true, 1.45f, OSK_KEY_CHAR},
 	{"ض", "ْ", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"ص", "ٌ", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"ث", "ٍ", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
@@ -191,7 +193,7 @@ static const struct osk_key ROW_FA_1[OSK_MAX_COLS] = {
 };
 
 static const struct osk_key ROW_FA_2[OSK_MAX_COLS] = {
-	{"Caps", "Caps", 0, false, 0, false, 1.75f, OSK_KEY_CAPS},
+	{"⇪", "⇪", 0, false, 0, false, 1.75f, OSK_KEY_CAPS},
 	{"ش", "ؤ", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"س", "ئ", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"ی", "ي", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
@@ -203,12 +205,12 @@ static const struct osk_key ROW_FA_2[OSK_MAX_COLS] = {
 	{"م", "«", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"ک", ":", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"گ", "؛", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
-	{"Enter", "Enter", KEY_ENTER, false, KEY_ENTER, false, 2.05f, OSK_KEY_CHAR},
+	{"↵", "↵", KEY_ENTER, false, KEY_ENTER, false, 2.05f, OSK_KEY_CHAR},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 static const struct osk_key ROW_FA_3_ARROWS[OSK_MAX_COLS] = {
-	{"Shift", "Shift", 0, false, 0, false, 2.1f, OSK_KEY_SHIFT},
+	{"⇧", "⇧", 0, false, 0, false, 1.75f, OSK_KEY_SHIFT},
 	{"ظ", "ك", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"ط", "ٓ", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"ز", "ژ", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
@@ -219,13 +221,13 @@ static const struct osk_key ROW_FA_3_ARROWS[OSK_MAX_COLS] = {
 	{"و", "،", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{".", "؟", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
 	{"/", "\\", 0, false, 0, false, 1.0f, OSK_KEY_UTF8},
-	{"↑", "↑", KEY_UP, false, KEY_UP, false, 1.1f, OSK_KEY_CHAR},
-	{"Shift", "Shift", 0, false, 0, false, 1.6f, OSK_KEY_SHIFT},
+	{"↑", "↑", KEY_UP, false, KEY_UP, false, 1.0f, OSK_KEY_CHAR},
+	{"⇧", "⇧", 0, false, 0, false, 1.0f, OSK_KEY_SHIFT},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 static const struct osk_key ROW_SYM_1[OSK_MAX_COLS] = {
-	{"Tab", "Tab", KEY_TAB, false, KEY_TAB, true, 1.45f, OSK_KEY_CHAR},
+	{"⇥", "⇥", KEY_TAB, false, KEY_TAB, true, 1.45f, OSK_KEY_CHAR},
 	{"!", "!", KEY_1, true, KEY_1, true, 1.0f, OSK_KEY_CHAR},
 	{"@", "@", KEY_2, true, KEY_2, true, 1.0f, OSK_KEY_CHAR},
 	{"#", "#", KEY_3, true, KEY_3, true, 1.0f, OSK_KEY_CHAR},
@@ -238,41 +240,71 @@ static const struct osk_key ROW_SYM_1[OSK_MAX_COLS] = {
 	{")", ")", KEY_0, true, KEY_0, true, 1.0f, OSK_KEY_CHAR},
 	{"_", "_", KEY_MINUS, true, KEY_MINUS, true, 1.0f, OSK_KEY_CHAR},
 	{"+", "+", KEY_EQUAL, true, KEY_EQUAL, true, 1.0f, OSK_KEY_CHAR},
-	{"Bksp", "Bksp", KEY_BACKSPACE, false, KEY_BACKSPACE, false, 1.35f, OSK_KEY_CHAR},
+	{"⌫", "⌫", KEY_BACKSPACE, false, KEY_BACKSPACE, false, 1.35f, OSK_KEY_CHAR},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 static const struct osk_key ROW_BOTTOM_ARROWS[OSK_MAX_COLS] = {
-	{"Ctrl",  "Ctrl",  KEY_LEFTCTRL, false, 0, false, 1.2f, OSK_KEY_CTRL},
-	{"Super", "Super", KEY_LEFTMETA, false, 0, false, 1.1f, OSK_KEY_SUPER},
+	{"Ctrl",  "Ctrl",  KEY_LEFTCTRL, false, 0, false, 1.0f, OSK_KEY_CTRL},
+	{"Super", "Super", KEY_LEFTMETA, false, 0, false, 1.0f, OSK_KEY_SUPER},
 	{"Alt",   "Alt",   KEY_LEFTALT,  false, 0, false, 1.0f, OSK_KEY_ALT},
-	{"EN/FA", "EN/FA", 0,            false, 0, false, 1.1f, OSK_KEY_LANG},
-	{"SYM",   "ABC",   0,            false, 0, false, 1.0f, OSK_KEY_SYM},
-	{"Space", "Space", KEY_SPACE,    false, 0, false, 4.9f, OSK_KEY_CHAR},
+	{"EN/FA", "EN/FA", 0,            false, 0, false, 1.0f, OSK_KEY_LANG},
+	{"Space", "Space", KEY_SPACE,    false, 0, false, 6.0f, OSK_KEY_CHAR},
 	{"←",     "←",     KEY_LEFT,     false, 0, false, 1.0f, OSK_KEY_CHAR},
 	{"↓",     "↓",     KEY_DOWN,     false, 0, false, 1.0f, OSK_KEY_CHAR},
 	{"→",     "→",     KEY_RIGHT,    false, 0, false, 1.0f, OSK_KEY_CHAR},
-	{"PgUp",  "PgDn",  KEY_PAGEUP,   false, KEY_PAGEDOWN, false, 1.0f, OSK_KEY_CHAR},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
 
 static const struct osk_key ROW_BOTTOM_NOARROWS[OSK_MAX_COLS] = {
-	{"Ctrl",  "Ctrl",  KEY_LEFTCTRL, false, 0, false, 1.25f, OSK_KEY_CTRL},
-	{"Super", "Super", KEY_LEFTMETA, false, 0, false, 1.15f, OSK_KEY_SUPER},
-	{"Alt",   "Alt",   KEY_LEFTALT,  false, 0, false, 1.1f, OSK_KEY_ALT},
-	{"EN/FA", "EN/FA", 0,            false, 0, false, 1.15f, OSK_KEY_LANG},
-	{"SYM",   "ABC",   0,            false, 0, false, 1.1f, OSK_KEY_SYM},
-	{"Space", "Space", KEY_SPACE,    false, 0, false, 6.2f, OSK_KEY_CHAR},
+	{"Ctrl",  "Ctrl",  KEY_LEFTCTRL, false, 0, false, 1.0f, OSK_KEY_CTRL},
+	{"Super", "Super", KEY_LEFTMETA, false, 0, false, 1.0f, OSK_KEY_SUPER},
+	{"Alt",   "Alt",   KEY_LEFTALT,  false, 0, false, 1.0f, OSK_KEY_ALT},
+	{"Space", "Space", KEY_SPACE,    false, 0, false, 6.8f, OSK_KEY_CHAR},
+	{"EN/FA", "EN/FA", 0,            false, 0, false, 1.0f, OSK_KEY_LANG},
 	{"←",     "←",     KEY_LEFT,     false, 0, false, 1.0f, OSK_KEY_CHAR},
 	{"→",     "→",     KEY_RIGHT,    false, 0, false, 1.0f, OSK_KEY_CHAR},
 	{NULL, NULL, 0, false, 0, false, 0, 0},
 };
+
+static void stop_repeat(struct il_osk *osk)
+{
+	osk->repeating = false;
+	if (osk->repeat_timer) {
+		wl_event_source_timer_update(osk->repeat_timer, 0);
+	}
+}
+
+static void stop_auto_hide(struct il_osk *osk)
+{
+	if (osk->auto_hide_timer) {
+		wl_event_source_timer_update(osk->auto_hide_timer, 0);
+	}
+}
 
 void il_osk_init(struct il_osk *osk)
 {
 	memset(osk, 0, sizeof(*osk));
 	osk->pressed_row = -1;
 	osk->pressed_col = -1;
+}
+
+void il_osk_fini(struct il_osk *osk)
+{
+	if (!osk) {
+		return;
+	}
+	stop_repeat(osk);
+	stop_auto_hide(osk);
+	if (osk->repeat_timer) {
+		wl_event_source_remove(osk->repeat_timer);
+		osk->repeat_timer = NULL;
+	}
+	if (osk->auto_hide_timer) {
+		wl_event_source_remove(osk->auto_hide_timer);
+		osk->auto_hide_timer = NULL;
+	}
+	osk->server = NULL;
 }
 
 static int collect_rows(const struct il_server *server,
@@ -358,25 +390,111 @@ static void compute_key_box(const struct il_server *server, const struct wlr_box
 		int nrows, const struct osk_key *row, int r, int c, struct wlr_box *out)
 {
 	(void)server;
-	int pad_x = 10;
-	int pad_y = 6;
-	int gap = 5;
+	const double pad_x = 10.0;
+	const double pad_y = 6.0;
+	const double gap = 5.0;
 	double body_y = (double)(kb->y + OSK_BAR_H);
 	double body_h = (double)(kb->height - OSK_BAR_H);
-	double row_h = (body_h - pad_y * 2 - gap * (nrows - 1)) / (double)nrows;
+	double row_h = (body_h - pad_y * 2.0 - gap * (nrows - 1)) / (double)nrows;
+	double ky = body_y + pad_y + (double)r * (row_h + gap);
+	double left = (double)kb->x + pad_x;
+	double right = (double)(kb->x + kb->width) - pad_x;
+	double inner_w = right - left;
+
+	/* Exact pixel alignment for arrows (↑ directly above ↓, ⇧ above →) & dead-center Space */
+	if (row == ROW_BOTTOM_ARROWS) {
+		double aw = round((inner_w - 2.0 * gap) * (1.10 / 14.80));
+		double side_w = 3.0 * aw + 2.0 * gap;
+		double x = 0.0, kw = 0.0;
+		if (c < 4) {
+			/* Left block matches exact pixel width of right arrow cluster */
+			double kw_unit = (side_w - 3.0 * gap) / 4.0;
+			x = left + (double)c * (kw_unit + gap);
+			kw = kw_unit;
+		} else if (c == 4) {
+			/* Spacebar: mathematically centered on kb->x + kb->width * 0.5 */
+			x = left + side_w + gap;
+			kw = inner_w - 2.0 * (side_w + gap);
+		} else {
+			/* c == 5 (←), 6 (↓), 7 (→) anchored flush to right edge */
+			int idx = c - 5;
+			x = right - side_w + (double)idx * (aw + gap);
+			kw = aw;
+		}
+		out->x = (int)llround(x);
+		out->y = (int)llround(ky);
+		out->width = (int)llround(kw);
+		out->height = (int)llround(row_h);
+		return;
+	}
+
+	if (row == ROW_QWERTY_3_ARROWS || row == ROW_FA_3_ARROWS) {
+		double aw = round((inner_w - 2.0 * gap) * (1.10 / 14.80));
+		double right_blk = 2.0 * aw + gap;
+		double x = 0.0, kw = 0.0;
+		if (c == 11) {
+			/* ↑ directly above ↓ */
+			x = right - right_blk;
+			kw = aw;
+		} else if (c == 12) {
+			/* Right ⇧ directly above → */
+			x = right - aw;
+			kw = aw;
+		} else {
+			/* Left ⇧ + 10 character keys fill remaining width cleanly */
+			int left_n = 11;
+			float left_w_sum = 0.0f;
+			for (int i = 0; i < left_n; i++) {
+				left_w_sum += row[i].weight;
+			}
+			double left_avail = inner_w - right_blk - gap - gap * (left_n - 1);
+			x = left;
+			for (int i = 0; i < c; i++) {
+				x += left_avail * ((double)row[i].weight / (double)left_w_sum) + gap;
+			}
+			kw = left_avail * ((double)row[c].weight / (double)left_w_sum);
+		}
+		out->x = (int)llround(x);
+		out->y = (int)llround(ky);
+		out->width = (int)llround(kw);
+		out->height = (int)llround(row_h);
+		return;
+	}
+
+	if (row == ROW_BOTTOM_NOARROWS) {
+		/* 3 equal keys left, dead-center Space, 3 equal keys right */
+		double side_w = round((inner_w - 2.0 * gap) * (3.20 / 14.80));
+		double kw_unit = (side_w - 2.0 * gap) / 3.0;
+		double x = 0.0, kw = 0.0;
+		if (c < 3) {
+			x = left + (double)c * (kw_unit + gap);
+			kw = kw_unit;
+		} else if (c == 3) {
+			x = left + side_w + gap;
+			kw = inner_w - 2.0 * (side_w + gap);
+		} else {
+			int idx = c - 4;
+			x = right - side_w + (double)idx * (kw_unit + gap);
+			kw = kw_unit;
+		}
+		out->x = (int)llround(x);
+		out->y = (int)llround(ky);
+		out->width = (int)llround(kw);
+		out->height = (int)llround(row_h);
+		return;
+	}
 
 	int ncols = count_row_cols(row);
 	float total_w = 0.0f;
 	for (int i = 0; i < ncols; i++) {
 		total_w += row[i].weight;
 	}
-	double avail_w = (double)kb->width - pad_x * 2 - gap * (ncols - 1);
-	double x = (double)(kb->x + pad_x);
+	double avail_w = inner_w - gap * (ncols - 1);
+	double x = left;
 	for (int i = 0; i < c; i++) {
 		x += avail_w * ((double)row[i].weight / (double)total_w) + gap;
 	}
 	double kw = avail_w * ((double)row[c].weight / (double)total_w);
-	double ky = body_y + pad_y + (double)r * (row_h + gap);
 
 	out->x = (int)llround(x);
 	out->y = (int)llround(ky);
@@ -485,9 +603,93 @@ static void emit_utf8_text(struct il_server *server, const char *utf8,
 	il_text_input_commit_string(server, utf8);
 }
 
+#define OSK_AUTO_HIDE_DELAY_MS 150
+
+static int on_osk_auto_hide_timer(void *data)
+{
+	struct il_osk *osk = data;
+	struct il_server *server = osk->server;
+	if (!server || !osk->open || !osk->auto_opened) {
+		return 0;
+	}
+	struct il_text_input *ti = server->text_input_relay.active_text_input;
+	if (ti && ti->wlr_text_input && ti->wlr_text_input->current_enabled) {
+		return 0;
+	}
+	if (server->lockscreen.locked || server->launcher.open ||
+	    server->canvas.editing_bookmark >= 0 || server->network_panel.prompt_active) {
+		return 0;
+	}
+	il_osk_builtin_close(server);
+	return 0;
+}
+
+void il_osk_auto_show(struct il_server *server)
+{
+	if (!server || !server->config.osk_auto_show) {
+		return;
+	}
+	struct il_osk *osk = &server->osk;
+	stop_auto_hide(osk);
+	if (osk->hw_kb_active) {
+		return;
+	}
+	if (server->lockscreen.locked || server->overview.active ||
+	    server->launcher.open || server->power_panel.open ||
+	    server->network_panel.open || server->bluetooth_panel.open ||
+	    server->mixer_panel.open) {
+		return;
+	}
+	if (osk->open) {
+		return;
+	}
+	stop_repeat(osk);
+	osk->server = server;
+	osk->open = true;
+	osk->auto_opened = true;
+	osk->pressed_row = -1;
+	osk->pressed_col = -1;
+	osk->drag_mode = IL_OSK_DRAG_NONE;
+	osk->lang = server->config.osk_lang;
+
+	struct il_output *output = il_output_primary(server);
+	if (output) {
+		int vp_w, vp_h;
+		il_output_logical_size(output, &vp_w, &vp_h);
+		struct wlr_box kb;
+		il_osk_get_box(server, vp_w, vp_h, &kb);
+		il_osk_notify_visibility(server, true, kb.height);
+	}
+	il_outputs_damage_all(server);
+}
+
+void il_osk_auto_hide(struct il_server *server)
+{
+	if (!server) {
+		return;
+	}
+	struct il_osk *osk = &server->osk;
+	if (!osk->open || !osk->auto_opened) {
+		return;
+	}
+	osk->server = server;
+	if (!osk->auto_hide_timer && server->wl_event_loop) {
+		osk->auto_hide_timer = wl_event_loop_add_timer(
+				server->wl_event_loop, on_osk_auto_hide_timer, osk);
+	}
+	if (osk->auto_hide_timer) {
+		wl_event_source_timer_update(osk->auto_hide_timer, OSK_AUTO_HIDE_DELAY_MS);
+	} else {
+		il_osk_builtin_close(server);
+	}
+}
+
 void il_osk_builtin_toggle(struct il_server *server)
 {
 	struct il_osk *osk = &server->osk;
+	stop_repeat(osk);
+	stop_auto_hide(osk);
+	osk->auto_opened = false;
 	osk->open = !osk->open;
 	osk->pressed_row = -1;
 	osk->pressed_col = -1;
@@ -507,6 +709,11 @@ void il_osk_builtin_toggle(struct il_server *server)
 
 void il_osk_builtin_close(struct il_server *server)
 {
+	stop_repeat(&server->osk);
+	stop_auto_hide(&server->osk);
+	server->osk.auto_opened = false;
+	server->osk.pressed_row = -1;
+	server->osk.pressed_col = -1;
 	if (server->osk.open) {
 		server->osk.open = false;
 		server->osk.drag_mode = IL_OSK_DRAG_NONE;
@@ -616,10 +823,57 @@ static void activate_key(struct il_server *server, const struct osk_key *k,
 	}
 }
 
+#define OSK_REPEAT_DELAY_MS 400
+#define OSK_REPEAT_RATE_MS   45
+
+static bool is_repeatable_key(const struct osk_key *k)
+{
+	if (!k || k->kind != OSK_KEY_CHAR) {
+		return false;
+	}
+	switch (k->keycode) {
+	case KEY_BACKSPACE:
+	case KEY_DELETE:
+	case KEY_LEFT:
+	case KEY_RIGHT:
+	case KEY_UP:
+	case KEY_DOWN:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static int on_osk_repeat_timer(void *data)
+{
+	struct il_osk *osk = data;
+	struct il_server *server = osk->server;
+	if (!server || !osk->open || !osk->repeating ||
+	    osk->pressed_row < 0 || osk->pressed_col < 0) {
+		osk->repeating = false;
+		return 0;
+	}
+	const struct osk_key *rows[OSK_MAX_ROWS];
+	int nrows = collect_rows(server, rows);
+	if (osk->pressed_row < nrows) {
+		int ncols = count_row_cols(rows[osk->pressed_row]);
+		if (osk->pressed_col < ncols) {
+			const struct osk_key *k = &rows[osk->pressed_row][osk->pressed_col];
+			if (is_repeatable_key(k)) {
+				osk->repeat_time_msec += OSK_REPEAT_RATE_MS;
+				activate_key(server, k, osk->repeat_time_msec);
+				wl_event_source_timer_update(osk->repeat_timer, OSK_REPEAT_RATE_MS);
+				return 0;
+			}
+		}
+	}
+	osk->repeating = false;
+	return 0;
+}
+
 bool il_osk_handle_touch_down(struct il_server *server, int vp_w, int vp_h,
 		double sx, double sy, uint32_t time_msec)
 {
-	(void)time_msec;
 	struct il_osk *osk = &server->osk;
 	if (!osk->open) {
 		return false;
@@ -670,6 +924,7 @@ bool il_osk_handle_touch_down(struct il_server *server, int vp_w, int vp_h,
 		return true;
 	}
 
+	stop_repeat(osk);
 	const struct osk_key *rows[OSK_MAX_ROWS];
 	int nrows = collect_rows(server, rows);
 	for (int r = 0; r < nrows; r++) {
@@ -678,8 +933,24 @@ bool il_osk_handle_touch_down(struct il_server *server, int vp_w, int vp_h,
 			struct wlr_box b;
 			compute_key_box(server, &kb, nrows, rows[r], r, c, &b);
 			if (sx >= b.x && sx <= b.x + b.width && sy >= b.y && sy <= b.y + b.height) {
+				const struct osk_key *k = &rows[r][c];
 				osk->pressed_row = r;
 				osk->pressed_col = c;
+				if (is_repeatable_key(k)) {
+					osk->server = server;
+					if (!osk->repeat_timer && server->wl_event_loop) {
+						osk->repeat_timer = wl_event_loop_add_timer(
+								server->wl_event_loop, on_osk_repeat_timer, osk);
+					}
+					activate_key(server, k, time_msec);
+					if (osk->repeat_timer) {
+						osk->repeating = true;
+						osk->repeat_time_msec = time_msec;
+						wl_event_source_timer_update(osk->repeat_timer, OSK_REPEAT_DELAY_MS);
+					} else {
+						osk->repeating = true;
+					}
+				}
 				il_outputs_damage_all(server);
 				return true;
 			}
@@ -742,10 +1013,13 @@ bool il_osk_handle_touch_up(struct il_server *server, uint32_t time_msec)
 	}
 	if (osk->drag_mode != IL_OSK_DRAG_NONE) {
 		osk->drag_mode = IL_OSK_DRAG_NONE;
+		stop_repeat(osk);
 		il_config_save(&server->config);
 		return true;
 	}
-	if (osk->pressed_row >= 0 && osk->pressed_col >= 0) {
+	bool already_fired = osk->repeating;
+	stop_repeat(osk);
+	if (!already_fired && osk->pressed_row >= 0 && osk->pressed_col >= 0) {
 		const struct osk_key *rows[OSK_MAX_ROWS];
 		int nrows = collect_rows(server, rows);
 		if (osk->pressed_row < nrows) {
@@ -856,15 +1130,52 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 			bool show_sh = is_alpha ? (osk->shift != osk->caps) : osk->shift;
 			const char *lbl = (show_sh && k->shift_label) ? k->shift_label : k->label;
 			if (k->kind == OSK_KEY_LANG) {
-				lbl = (osk->lang == 1) ? "فارسی" : "EN";
+				lbl = (osk->lang == 1) ? "فا" : "EN";
 			}
 
-			double fpx = (strlen(lbl) > 2 && k->kind != OSK_KEY_UTF8) ? 1.35 : 1.7;
-			if (b.height < 36) fpx *= 0.88;
-			double tw = il_font_measure_width(lbl, fpx);
+			if (k->keycode == KEY_SPACE) {
+				double bar_w = fmin((double)b.width * 0.42, 110.0);
+				double bar_h = 4.5;
+				struct wlr_render_color bcol = pressed
+					? il_wlr_col(th->accent_fg)
+					: il_wlr_col_a(th->osk_key_fg, 0.42f);
+				il_render_add_rounded_rect(pass, output->wlr_output,
+						b.x + (b.width - bar_w) * 0.5,
+						b.y + (b.height - bar_h) * 0.5,
+						bar_w, bar_h, bar_h * 0.5, bcol);
+				continue;
+			}
+
+			bool is_action_sym =
+				(k->kind == OSK_KEY_SHIFT || k->kind == OSK_KEY_CAPS) ||
+				(k->kind == OSK_KEY_CHAR && (
+					k->keycode == KEY_BACKSPACE || k->keycode == KEY_ENTER ||
+					k->keycode == KEY_TAB || k->keycode == KEY_UP ||
+					k->keycode == KEY_DOWN || k->keycode == KEY_LEFT ||
+					k->keycode == KEY_RIGHT));
+			bool single_glyph = (lbl[0] != '\0');
+			if (single_glyph) {
+				const unsigned char *p = (const unsigned char *)lbl + 1;
+				while (*p && (*p & 0xc0) == 0x80) p++;
+				single_glyph = (*p == '\0');
+			}
+
+			double fpx;
+			if (is_action_sym) {
+				fpx = fmin(3.3, fmax(1.9, (double)b.height * 0.062));
+			} else if (single_glyph || k->kind == OSK_KEY_UTF8) {
+				fpx = fmin(3.1, fmax(1.85, (double)b.height * 0.056));
+			} else {
+				fpx = fmin(2.05, fmax(1.25, (double)b.height * 0.040));
+			}
+			double tw = il_font_measure_width_bold(lbl, fpx);
+			for (int iter = 0; iter < 4 && tw > (double)b.width - 6.0 && fpx > 1.1; iter++) {
+				fpx *= fmax(0.75, ((double)b.width - 6.0) / tw);
+				tw = il_font_measure_width_bold(lbl, fpx);
+			}
 			double lh = il_font_line_height(fpx);
-			double y_nudge = (k->kind == OSK_KEY_UTF8) ? -1.0 : 2.0;
-			il_font_draw(pass, output->wlr_output, lbl,
+			double y_nudge = (k->kind == OSK_KEY_UTF8 || k->kind == OSK_KEY_LANG) ? -0.5 : 1.0;
+			il_font_draw_bold(pass, output->wlr_output, lbl,
 					b.x + (b.width - tw) * 0.5,
 					b.y + (b.height - lh) * 0.5 + y_nudge,
 					fpx, b.width - 4.0,
@@ -903,10 +1214,10 @@ void il_osk_render(struct wlr_render_pass *pass, struct il_output *output,
 				il_wlr_col_a(th->surface_alt, 1.0f));
 		il_render_add_rounded_outline(pass, output->wlr_output, px, py, pw, ph, 10.0, 1.8,
 				il_wlr_col(th->accent_border));
-		double tw = il_font_measure_width(preview_lbl, 2.3);
-		double plh = il_font_line_height(2.3);
+		double tw = il_font_measure_width_bold(preview_lbl, 2.9);
+		double plh = il_font_line_height(2.9);
 		il_font_draw_bold(pass, output->wlr_output, preview_lbl,
-				px + (pw - tw) * 0.5, py + (ph - plh) * 0.5 + 1.5, 2.3, pw - 8.0,
+				px + (pw - tw) * 0.5, py + (ph - plh) * 0.5 + 1.0, 2.9, pw - 8.0,
 				il_wlr_col(th->fg));
 	}
 }

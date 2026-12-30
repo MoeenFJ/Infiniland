@@ -226,6 +226,13 @@ void il_text_input_focus_surface(struct il_server *server, struct wlr_surface *s
 		}
 	}
 	update_im_active(relay);
+	if (relay->active_text_input &&
+	    relay->active_text_input->wlr_text_input &&
+	    relay->active_text_input->wlr_text_input->current_enabled) {
+		il_osk_auto_show(server);
+	} else {
+		il_osk_auto_hide(server);
+	}
 }
 
 static void on_ti_enable(struct wl_listener *listener, void *data)
@@ -235,6 +242,7 @@ static void on_ti_enable(struct wl_listener *listener, void *data)
 	struct il_text_input_relay *relay = &ti->server->text_input_relay;
 	if (relay->active_text_input == ti) {
 		update_im_active(relay);
+		il_osk_auto_show(ti->server);
 		apply_osk_auto_pan(ti->server);
 	}
 }
@@ -259,6 +267,7 @@ static void on_ti_disable(struct wl_listener *listener, void *data)
 	struct il_text_input_relay *relay = &ti->server->text_input_relay;
 	if (relay->active_text_input == ti) {
 		update_im_active(relay);
+		il_osk_auto_hide(ti->server);
 	}
 }
 
@@ -270,6 +279,7 @@ static void on_ti_destroy(struct wl_listener *listener, void *data)
 	if (relay->active_text_input == ti) {
 		relay->active_text_input = NULL;
 		update_im_active(relay);
+		il_osk_auto_hide(ti->server);
 	}
 	wl_list_remove(&ti->enable.link);
 	wl_list_remove(&ti->commit.link);

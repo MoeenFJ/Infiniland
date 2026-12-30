@@ -606,6 +606,7 @@ static void handle_tip_down(struct il_tablet *tablet, struct il_tablet_tool *too
 		tool->mode = IL_STYLUS_UI_SWALLOW;
 		return;
 	}
+	server->osk.hw_kb_active = false;
 	if (server->lockscreen.locked) {
 		if (server->osk.open &&
 		    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, time_msec)) {

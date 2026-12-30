@@ -320,6 +320,7 @@ void il_touch_on_down(struct wl_listener *listener, void *data)
 		input->tap_candidate = false;
 		return;
 	}
+	server->osk.hw_kb_active = false;
 
 	/* Lockscreen captures all touch input (except OSK when password view opened it) */
 	if (server->lockscreen.locked) {

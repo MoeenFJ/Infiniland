@@ -7,6 +7,7 @@
 
 struct il_output;
 struct il_server;
+struct wl_event_source;
 struct wlr_render_pass;
 
 enum il_osk_drag_mode {
@@ -16,6 +17,7 @@ enum il_osk_drag_mode {
 };
 
 struct il_osk {
+	struct il_server *server;
 	bool open;
 	bool shift;
 	bool caps;
@@ -27,6 +29,13 @@ struct il_osk {
 
 	int pressed_row;
 	int pressed_col;
+	bool repeating;
+	uint32_t repeat_time_msec;
+	struct wl_event_source *repeat_timer;
+
+	bool auto_opened;
+	bool hw_kb_active;
+	struct wl_event_source *auto_hide_timer;
 
 	enum il_osk_drag_mode drag_mode;
 	double drag_start_sx, drag_start_sy;
@@ -35,8 +44,11 @@ struct il_osk {
 };
 
 void il_osk_init(struct il_osk *osk);
+void il_osk_fini(struct il_osk *osk);
 void il_osk_builtin_toggle(struct il_server *server);
 void il_osk_builtin_close(struct il_server *server);
+void il_osk_auto_show(struct il_server *server);
+void il_osk_auto_hide(struct il_server *server);
 int il_osk_height(int vp_w, int vp_h);
 void il_osk_get_box(const struct il_server *server, int vp_w, int vp_h, struct wlr_box *out);
 

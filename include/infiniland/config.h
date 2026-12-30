@@ -132,6 +132,7 @@ struct il_config {
 	bool osk_show_num_row;
 	bool osk_show_arrows;
 	bool osk_key_preview;
+	bool osk_auto_show;
 	int osk_lang; /* 0 = EN, 1 = FA */
 	struct il_color osk_bg_color;
 	struct il_color osk_key_color;

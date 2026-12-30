@@ -18,7 +18,7 @@ A lightweight, touch-first Wayland compositor (`v0.2.0`) built in C11 on **`wlro
   - **Focus Mode** (`zoom >= 60%` or snapped/focused onto a window): Compositor chrome hides to maximize screen space, the bottom Android-style gesture pill is active, and 1–2 finger touch input goes directly to the focused app.
   - **Unfocused Mode** (`zoom < 60%` without focus snap): Window bodies become draggable, corner-fitted rounded resize grips appear, and HUD widgets, pinned dock, Spatial Islands bar, and the live minimap appear.
   - **All-Windows Overview (`src/shell/overview.c`):** Two-stage upward swipe on the Focus pill (or bottom edge when Unfocused) opens a spatially preserved Exposé-style view of every open window.
-- **Modular Widget System & External C Plugins (`src/shell/widgets.c`, `IL_WIDGET_API_VERSION 2`):** All HUD components (`clock`, `cpu`, `ram`, `battery`, `caffeine`, `controls`, `wifi`, `bluetooth`, `islands`, `minimap`, `toolbar`, `dock`, `media`, `weather`) can be enabled, disabled, and repositioned on a fine grid (with half-step snapping) via empty-canvas long-press Edit Mode or Settings, plus external `.so` plugins dropped into `~/.config/infiniland/widgets/`.
+- **Modular Widget System & External C Plugins (`src/shell/widgets.c`, `IL_WIDGET_API_VERSION 2`):** All HUD components (`clock`, `cpu`, `ram`, `battery`, `caffeine`, `controls`, `wifi`, `bluetooth`, `islands`, `minimap`, `toolbar`, `dock`, `media`, `weather`, `aquarium`, `notifications`, `year_progress`) can be enabled, disabled, and repositioned on a fine grid (with half-step snapping) via empty-canvas long-press Edit Mode or Settings, plus external `.so` plugins dropped into `~/.config/infiniland/widgets/`.
 - **Touch + Stylus Ergonomics:** Built directly for bare tablet touchscreens and active styluses (`wlr_tablet_v2`) with palm rejection, rather than adapting a desktop mouse-only WM.
 
 ---
@@ -53,6 +53,12 @@ A lightweight, touch-first Wayland compositor (`v0.2.0`) built in C11 on **`wlro
   - Square rounded album-art card with Play/Pause/Prev/Next controls backed by a dedicated non-blocking worker thread (`500 ms` `sd-bus` timeout, `PropertiesChanged` filtering, in-process Cairo PNG decoding, off-thread `GdkPixbufLoader` fallback for JPEG/WebP).
 - **Pixel Weather Widget (`src/shell/weather_widget.c`):**
   - Square resizable (`212×212` default, `120–560 px` in Edit Mode) procedural pixel-art weather card with 7 animated scenes (`coast`, `castle`, `rivendale`, `fuji`, `paris`, `san-francisco`, `da-nang`), 11 weather lighting states, interactive hour-bar scrubbing, tap-to-cycle scenes and `°C`/`°F`, and a non-blocking `curl` + pure-C JSON Open-Meteo worker thread. Configured via `~/.config/infiniland/weather.conf` (live `inotify` reload) or Settings.
+- **Pixel Aquarium Widget (`src/shell/aquarium_widget.c`):**
+  - Animated procedural pixel-art aquarium reacting live to time of day, MPRIS2 playback (floating musical notes), battery charging (aerator bubbles), CPU load (current sway), and idle time (nap mode). Tap the water to drop sinking fish food flakes or cycle Reef / Koi Pond / Deep Abyss scenes.
+- **Notification Inbox Widget (`src/shell/notif_widget.c`):**
+  - Lightweight single-threaded `org.freedesktop.Notifications` D-Bus listener via `sd-bus` keeping the latest 32 notifications with unread badge, top-3 card stack, tap-to-mark-read, swipe/close-to-dismiss, and `[CLEAR]` all (gracefully defers if another daemon owns the bus name).
+- **Year / Month / Week / Day Progress Widget (`src/shell/progress_widget.c`):**
+  - Interactive theme-aware progress card with a `53×7` dot matrix (Year), weekday-aligned mini calendar (Month), 7 day capsules with intra-day fill (Week), and 24-hour solar arc (Day). Tap the percentage to toggle elapsed/remaining, switch D/W/M/Y modes with milestones, persisted to `~/.config/infiniland/progress.conf`.
 - **Lockscreen & Idle Power Management (`src/shell/lockscreen.c`, `src/core/system.c`):**
   - Built-in touch-first lockscreen with **Directional Swipe Sequence** (`↑↓←→`), **2×2 Knock Code** (salted stretched SHA-256 stored in `0600` `lock.secrets`), and async **Linux PAM** password authentication (physical keyboard + built-in OSK), plus screen timeout (with dim preview), lock grace period, auto-suspend, `PrepareForSleep` auto-lock, and Caffeine mode (`Off`/`On`/`30m`/`1h`/`2h`).
 - **Status, Quick Controls & Hardware Keys (`src/core/system.c`):**
@@ -62,7 +68,7 @@ A lightweight, touch-first Wayland compositor (`v0.2.0`) built in C11 on **`wlro
 - **Screen Recording & Portals (`src/core/screencast.c`):**
   - Built-in fullscreen `org.freedesktop.impl.portal.ScreenCast` & `Screenshot` backend streaming upright visible display frames over PipeWire + `zwlr_screencopy_v1`.
 - **Built-In On-Screen Keyboard (`src/input/osk.c`, `src/input/text_input.c`):**
-  - Docked or floating (draggable/resizable) touch keyboard with English + Persian layouts, terminal nav/Fn/arrow rows, `text-input-v3` / `input-method-v2` relay, key preview popup, and smart canvas auto-pan.
+  - Docked or floating (draggable/resizable) touch keyboard with English + Persian layouts, large bold key labels and action symbols (`⌫`, `↵`, `⇧`, `⇪`, `⇥`), hold-to-repeat Backspace/Delete/arrows (`400 ms` delay / `45 ms` rate), centered spacebar pill with aligned `↑`/`↓` arrows, terminal nav/Fn rows, key preview popup, smart canvas auto-pan, and GNOME-style `zwp_text_input_v3` auto show/hide (`150 ms` hide debounce, manual-open protection, hardware-keyboard suppression, configurable via `osk_auto_show` in Settings).
 - **Session & Power Panel (`src/shell/power_panel.c`):**
   - Two-tap timed arming guard (`LOCK`, `LOGOUT`, `RESTART`, `REBOOT`, `SHUTDOWN`).
 - **Workspace Persistence (`src/core/persistence.c`):**

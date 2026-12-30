@@ -296,6 +296,7 @@ void il_config_set_defaults(struct il_config *cfg)
 	cfg->osk_show_num_row = true;
 	cfg->osk_show_arrows = true;
 	cfg->osk_key_preview = true;
+	cfg->osk_auto_show = true;
 	cfg->osk_lang = 0;
 	cfg->osk_bg_color = (struct il_color){0.07f, 0.085f, 0.12f, 0.96f};
 	cfg->osk_key_color = (struct il_color){0.13f, 0.16f, 0.22f, 0.98f};
@@ -498,6 +499,8 @@ bool il_config_load(struct il_config *cfg)
 			cfg->osk_show_arrows = parse_bool(v, cfg->osk_show_arrows);
 		} else if (strcmp(k, "osk_key_preview") == 0) {
 			cfg->osk_key_preview = parse_bool(v, cfg->osk_key_preview);
+		} else if (strcmp(k, "osk_auto_show") == 0) {
+			cfg->osk_auto_show = parse_bool(v, cfg->osk_auto_show);
 		} else if (strcmp(k, "osk_lang") == 0) {
 			cfg->osk_lang = clampi(atoi(v), 0, 1);
 		} else if (strcmp(k, "osk_bg_color") == 0) {
@@ -626,6 +629,7 @@ bool il_config_save(const struct il_config *cfg)
 	fprintf(fp, "osk_show_num_row=%d\n", cfg->osk_show_num_row ? 1 : 0);
 	fprintf(fp, "osk_show_arrows=%d\n", cfg->osk_show_arrows ? 1 : 0);
 	fprintf(fp, "osk_key_preview=%d\n", cfg->osk_key_preview ? 1 : 0);
+	fprintf(fp, "osk_auto_show=%d\n", cfg->osk_auto_show ? 1 : 0);
 	fprintf(fp, "osk_lang=%d\n", cfg->osk_lang);
 	fprintf(fp, "osk_bg_color=%s\n", obg);
 	fprintf(fp, "osk_key_color=%s\n\n", okey);

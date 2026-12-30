@@ -329,6 +329,7 @@ void il_server_fini(struct il_server *server)
 	il_screencast_fini(&server->screencast);
 	il_whiteboard_fini(&server->whiteboard);
 	il_launcher_fini(&server->launcher);
+	il_osk_fini(&server->osk);
 	il_system_fini(server);
 	il_gamepad_fini(&server->gamepad);
 	il_sensors_fini(&server->sensors);

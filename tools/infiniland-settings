@@ -74,6 +74,7 @@ DEFAULTS = {
     "osk_show_num_row": True,
     "osk_show_arrows": True,
     "osk_key_preview": True,
+    "osk_auto_show": True,
     "osk_lang": 0,
     "osk_bg_color": "#12161f",
     "osk_key_color": "#212938",
@@ -245,6 +246,7 @@ BOOL_KEYS = {
     "osk_show_num_row",
     "osk_show_arrows",
     "osk_key_preview",
+    "osk_auto_show",
     "launcher_auto_osk",
     "launcher_show_pinned",
     "lock_on_suspend",
@@ -420,6 +422,7 @@ def save_config(cfg):
         f"osk_show_num_row={b('osk_show_num_row')}",
         f"osk_show_arrows={b('osk_show_arrows')}",
         f"osk_key_preview={b('osk_key_preview')}",
+        f"osk_auto_show={b('osk_auto_show')}",
         f"osk_lang={int(cfg['osk_lang'])}",
         f"osk_bg_color={cfg['osk_bg_color']}",
         f"osk_key_color={cfg['osk_key_color']}",
@@ -957,6 +960,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._add_switch(mode_grp, "osk_show_num_row", "Show number row")
         self._add_switch(mode_grp, "osk_show_arrows", "Show arrow keys")
         self._add_switch(mode_grp, "osk_key_preview", "Show key preview popup")
+        self._add_switch(mode_grp, "osk_auto_show", "Auto-show for text fields (Wayland)")
 
         size_grp = Adw.PreferencesGroup(title="Sizing & Appearance")
         page.add(size_grp)
@@ -1078,6 +1082,9 @@ class SettingsWindow(Adw.PreferencesWindow):
             "dock": "Pinned Apps Dock",
             "media": "Media Controls",
             "weather": "Pixel Weather",
+            "year_progress": "Year Progress",
+            "aquarium": "Pixel Aquarium",
+            "notifications": "Notifications",
         }
 
         cfg_dir, _ = config_paths()

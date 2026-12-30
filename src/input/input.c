@@ -349,6 +349,10 @@ static void on_keyboard_key(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		server->osk.hw_kb_active = true;
+	}
+
 	bool is_super_key = (event->keycode == KEY_LEFTMETA || event->keycode == KEY_RIGHTMETA);
 	for (int i = 0; !is_super_key && i < nsyms; i++) {
 		if (syms[i] == XKB_KEY_Super_L || syms[i] == XKB_KEY_Super_R) {
@@ -743,11 +747,14 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 	if (server->lockscreen.locked) {
 		if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED) {
 			if (ev->button == BTN_LEFT && server->osk.open &&
-			    il_osk_handle_click(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
+			    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
 				return;
 			}
 			il_lockscreen_handle_touch_down(server, vp_w, vp_h, sx, sy);
 			il_lockscreen_handle_touch_up(server, vp_w, vp_h, sx, sy);
+		} else if (ev->button == BTN_LEFT && server->osk.open &&
+		           (server->osk.drag_mode != IL_OSK_DRAG_NONE || server->osk.pressed_row >= 0)) {
+			il_osk_handle_touch_up(server, ev->time_msec);
 		}
 		return;
 	}
@@ -791,7 +798,8 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 			il_widgets_handle_up(server, vp_w, vp_h, sx, sy);
 			return;
 		}
-		if (server->osk.open && server->osk.drag_mode != IL_OSK_DRAG_NONE) {
+		if (server->osk.open &&
+		    (server->osk.drag_mode != IL_OSK_DRAG_NONE || server->osk.pressed_row >= 0)) {
 			il_osk_handle_touch_up(server, ev->time_msec);
 			return;
 		}
@@ -807,7 +815,7 @@ static void on_cursor_button(struct wl_listener *listener, void *data)
 		return;
 	}
 	if (ev->button == BTN_LEFT && server->osk.open &&
-	    il_osk_handle_click(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
+	    il_osk_handle_touch_down(server, vp_w, vp_h, sx, sy, ev->time_msec)) {
 		return;
 	}
 	if (ev->button == BTN_LEFT && server->overview.active) {
